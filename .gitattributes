@@ -1,0 +1,22 @@
+# Normalize line endings: LF in the repository and in the working copy
+* text=auto eol=lf
+
+# Windows-only files that need CRLF
+*.sln text eol=crlf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
+# Binary files: never convert
+*.pdf binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.woff binary
+*.woff2 binary
+*.ttf binary
+*.zip binary
+*.dll binary
+*.exe binary
+*.bak binary

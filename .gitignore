@@ -1,0 +1,61 @@
+# ---------- .NET build output ----------
+bin/
+obj/
+artifacts/
+publish/
+*.nupkg
+*.snupkg
+
+# ---------- IDE ----------
+.vs/
+.idea/
+*.user
+*.suo
+*.userosscache
+*.rsuser
+.vscode/*
+!.vscode/extensions.json
+
+# ---------- Tests and coverage ----------
+TestResults/
+coverage/
+*.trx
+*.coverage
+*.coveragexml
+coverage*.json
+coverage*.xml
+
+# ---------- Logs ----------
+logs/
+*.log
+
+# ---------- Secrets (never commit) ----------
+.env
+.env.*
+!.env.example
+secrets.json
+appsettings.Local.json
+appsettings.*.Local.json
+appsettings.Production.json
+*.pfx
+*.p12
+*.pem
+*.key
+*.publishsettings
+*.pubxml
+
+# ---------- Databases and backups ----------
+*.mdf
+*.ndf
+*.ldf
+*.bak
+
+# ---------- Angular / Node ----------
+node_modules/
+dist/
+.angular/
+
+# ---------- OS ----------
+Thumbs.db
+Desktop.ini
+.DS_Store
