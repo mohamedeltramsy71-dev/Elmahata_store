@@ -10,6 +10,17 @@ builder.Services.AddSingleton<ICurrentUser, AnonymousCurrentUser>();
 
 var app = builder.Build();
 
+// On by default. The integration tests turn it off and seed their own database.
+if (app.Configuration.GetValue("Seed:Enabled", true))
+{
+    var isDevelopment = app.Environment.IsDevelopment();
+
+    // Production applies migrations during deployment, never on start.
+    await app.Services.InitializeDatabaseAsync(
+        applyMigrations: isDevelopment,
+        requireOwner: !isDevelopment);
+}
+
 app.MapControllers();
 
 app.Run();

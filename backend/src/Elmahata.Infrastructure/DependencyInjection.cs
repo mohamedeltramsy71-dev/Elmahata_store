@@ -1,6 +1,8 @@
 using Elmahata.Application.Abstractions;
 using Elmahata.Infrastructure.Persistence;
 using Elmahata.Infrastructure.Persistence.Interceptors;
+using Elmahata.Infrastructure.Persistence.Seeding;
+using Elmahata.Infrastructure.Security;
 using Elmahata.Infrastructure.Time;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -18,11 +20,13 @@ public static class DependencyInjection
         ArgumentNullException.ThrowIfNull(services);
 
         services.AddSingleton<IClock, SystemClock>();
+        services.AddSingleton<IPasswordHasher, Pbkdf2PasswordHasher>();
         services.AddScoped<AuditInterceptor>();
         services.AddScoped<AppendOnlyGuard>();
         services.AddScoped<ClosedShiftGuard>();
         services.AddDbContext<AppDbContext>(ConfigureDatabase);
         services.AddScoped<IAppDbContext>(provider => provider.GetRequiredService<AppDbContext>());
+        services.AddScoped<DatabaseSeeder>();
 
         return services;
     }

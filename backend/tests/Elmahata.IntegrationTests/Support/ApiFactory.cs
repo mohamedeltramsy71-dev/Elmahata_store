@@ -27,6 +27,9 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
 
     public TestCurrentUser CurrentUser { get; } = new();
 
+    /// <summary>Generated for every run, so no password is stored in the repository.</summary>
+    public string OwnerPassword { get; } = Guid.NewGuid().ToString("N");
+
     public async ValueTask InitializeAsync()
     {
         await using var scope = Services.CreateAsyncScope();
@@ -71,7 +74,14 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         builder.UseEnvironment("Testing");
 
         builder.ConfigureAppConfiguration(configuration => configuration.AddInMemoryCollection(
-            new Dictionary<string, string?> { ["ConnectionStrings:Default"] = connectionString }));
+            new Dictionary<string, string?>
+            {
+                ["ConnectionStrings:Default"] = connectionString,
+                ["Seed:Enabled"] = "false",
+                ["Seed:Owner:FullName"] = "Test Owner",
+                ["Seed:Owner:UserName"] = "Owner",
+                ["Seed:Owner:Password"] = OwnerPassword,
+            }));
 
         builder.ConfigureTestServices(services =>
         {

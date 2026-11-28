@@ -1,0 +1,68 @@
+using Elmahata.Application.Authorization;
+using Elmahata.Domain.Identity;
+using Shouldly;
+
+namespace Elmahata.UnitTests.Authorization;
+
+public class PermissionCatalogTests
+{
+    [Fact]
+    public void Codes_are_unique()
+    {
+        var all = PermissionCatalog.All;
+
+        all.Select(permission => permission.Code).Distinct().Count().ShouldBe(all.Count);
+    }
+
+    [Fact]
+    public void Catalog_has_every_desktop_and_web_permission()
+    {
+        var all = PermissionCatalog.All;
+
+        all.Count(permission => permission.Scope == PermissionScope.Desktop).ShouldBe(104);
+        all.Count(permission => permission.Scope == PermissionScope.Web).ShouldBe(36);
+    }
+
+    [Fact]
+    public void Only_the_agreed_permissions_are_owner_only()
+    {
+        var ownerOnly = PermissionCatalog.All
+            .Where(permission => permission.IsOwnerOnly)
+            .Select(permission => permission.Code)
+            .ToArray();
+
+        string[] expected =
+        [
+            "Users.Manage",
+            "ActivityLogs.View",
+            "Terminals.Manage",
+            "Shifts.CloseAny",
+            "Sales.SellBelowMinPrice",
+        ];
+
+        ownerOnly.ShouldBe(expected, ignoreOrder: true);
+    }
+
+    [Fact]
+    public void Cashier_defaults_are_regular_desktop_permissions()
+    {
+        var defaults = SystemRoles.CashierPermissions
+            .Select(code => PermissionCatalog.All.Single(permission => permission.Code == code))
+            .ToList();
+
+        defaults.Count.ShouldBe(11);
+        defaults.ShouldAllBe(permission =>
+            permission.Scope == PermissionScope.Desktop && !permission.IsOwnerOnly);
+    }
+
+    [Fact]
+    public void Values_fit_the_database_columns()
+    {
+        PermissionCatalog.All.ShouldAllBe(permission =>
+            permission.Code.StartsWith(permission.Page + ".", StringComparison.Ordinal)
+            && permission.Code.Length <= 100
+            && permission.Module.Length <= 50
+            && permission.Page.Length <= 50
+            && permission.NameAr.Length <= 150);
+    }
+}

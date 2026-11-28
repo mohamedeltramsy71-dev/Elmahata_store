@@ -1,0 +1,186 @@
+using Elmahata.Application.Abstractions;
+using Elmahata.Domain.Printing;
+using Elmahata.Infrastructure;
+using Elmahata.Infrastructure.Persistence;
+using Elmahata.Infrastructure.Persistence.Seeding;
+using Elmahata.Infrastructure.Security;
+using Elmahata.IntegrationTests.Support;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Shouldly;
+
+namespace Elmahata.IntegrationTests;
+
+[Collection(DatabaseTestGroup.Name)]
+public class DatabaseSeederTests : DatabaseTest
+{
+    public DatabaseSeederTests(ApiFactory factory)
+        : base(factory)
+    {
+    }
+
+    [Fact]
+    public async Task Seeding_creates_the_foundation_data()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+
+        await SeedAsync(cancellationToken);
+
+        (await CountAsync(cancellationToken)).ShouldBe(new Counts(1, 140, 3, 151, 2, 5, 1, 2));
+        await using var scope = CreateScope();
+        var context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var owner = await context.Users.SingleAsync(cancellationToken);
+        owner.UserName.ShouldBe("owner");
+        owner.MustChangePassword.ShouldBeTrue();
+        scope.ServiceProvider
+            .GetRequiredService<IPasswordHasher>()
+            .Verify(Factory.OwnerPassword, owner.PasswordHash!)
+            .ShouldBeTrue();
+        var label = await context.PrintProfiles
+            .IgnoreQueryFilters()
+            .SingleAsync(profile => profile.Kind == PrintKind.BarcodeLabel, cancellationToken);
+        label.WidthMm.ShouldBe(32);
+        label.HeightMm.ShouldBe(25);
+    }
+
+    [Fact]
+    public async Task Seeding_twice_changes_nothing()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await SeedAsync(cancellationToken);
+        var first = await CountAsync(cancellationToken);
+        var firstHash = await ReadOwnerHashAsync(cancellationToken);
+
+        await SeedAsync(cancellationToken);
+
+        (await CountAsync(cancellationToken)).ShouldBe(first);
+        (await ReadOwnerHashAsync(cancellationToken)).ShouldBe(firstHash);
+    }
+
+    [Fact]
+    public async Task Removed_cashier_permission_stays_removed()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await SeedAsync(cancellationToken);
+        await using (var scope = CreateScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<AppDbContext>()
+                .RolePermissions
+                .Where(link => link.Role.Name == "Cashier" && link.Permission.Code == "Printing.Use")
+                .ExecuteDeleteAsync(cancellationToken);
+        }
+
+        await SeedAsync(cancellationToken);
+
+        (await CashierHasAsync("Printing.Use", cancellationToken)).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task New_permission_is_granted_to_the_cashier()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await SeedAsync(cancellationToken);
+
+        // Deleting the permission makes it new for the next run.
+        await using (var scope = CreateScope())
+        {
+            var context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            await context.RolePermissions
+                .Where(link => link.Permission.Code == "Printing.Use")
+                .ExecuteDeleteAsync(cancellationToken);
+            await context.Permissions
+                .Where(permission => permission.Code == "Printing.Use")
+                .ExecuteDeleteAsync(cancellationToken);
+        }
+
+        await SeedAsync(cancellationToken);
+
+        (await CashierHasAsync("Printing.Use", cancellationToken)).ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task Missing_owner_fails_when_required_and_saves_nothing()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var scope = CreateScope();
+        var seeder = CreateSeederWithoutOwner(scope);
+
+        await Should.ThrowAsync<InvalidOperationException>(
+            () => seeder.SeedAsync(requireOwner: true, cancellationToken));
+
+        (await CountAsync(cancellationToken)).ShouldBe(new Counts(0, 0, 0, 0, 0, 0, 0, 0));
+    }
+
+    [Fact]
+    public async Task Missing_owner_is_allowed_when_not_required()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using var scope = CreateScope();
+        var seeder = CreateSeederWithoutOwner(scope);
+
+        await seeder.SeedAsync(requireOwner: false, cancellationToken);
+
+        (await CountAsync(cancellationToken)).ShouldBe(new Counts(1, 140, 3, 151, 2, 5, 0, 0));
+    }
+
+    private static DatabaseSeeder CreateSeederWithoutOwner(AsyncServiceScope scope) => new(
+        scope.ServiceProvider.GetRequiredService<AppDbContext>(),
+        new Pbkdf2PasswordHasher(),
+        new ConfigurationBuilder().Build(),
+        NullLogger<DatabaseSeeder>.Instance);
+
+    private Task SeedAsync(CancellationToken cancellationToken) =>
+        Factory.Services.InitializeDatabaseAsync(
+            applyMigrations: false,
+            requireOwner: true,
+            cancellationToken);
+
+    private async Task<Counts> CountAsync(CancellationToken cancellationToken)
+    {
+        await using var scope = CreateScope();
+        var context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+
+        return new Counts(
+            await context.Branches.CountAsync(cancellationToken),
+            await context.Permissions.CountAsync(cancellationToken),
+            await context.Roles.CountAsync(cancellationToken),
+            await context.RolePermissions.CountAsync(cancellationToken),
+            await context.PrintProfiles.IgnoreQueryFilters().CountAsync(cancellationToken),
+            await context.AppSettings.IgnoreQueryFilters().CountAsync(cancellationToken),
+            await context.Users.CountAsync(cancellationToken),
+            await context.UserRoles.CountAsync(cancellationToken));
+    }
+
+    private async Task<string?> ReadOwnerHashAsync(CancellationToken cancellationToken)
+    {
+        await using var scope = CreateScope();
+
+        return await scope.ServiceProvider.GetRequiredService<AppDbContext>()
+            .Users
+            .Select(user => user.PasswordHash)
+            .SingleAsync(cancellationToken);
+    }
+
+    private async Task<bool> CashierHasAsync(string code, CancellationToken cancellationToken)
+    {
+        await using var scope = CreateScope();
+
+        return await scope.ServiceProvider.GetRequiredService<AppDbContext>()
+            .RolePermissions
+            .AnyAsync(
+                link => link.Role.Name == "Cashier" && link.Permission.Code == code,
+                cancellationToken);
+    }
+
+    private sealed record Counts(
+        int Branches,
+        int Permissions,
+        int Roles,
+        int RolePermissions,
+        int PrintProfiles,
+        int Settings,
+        int Users,
+        int UserRoles);
+}
