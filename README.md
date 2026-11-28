@@ -20,7 +20,13 @@ dotnet --version
 dotnet tool restore
 ```
 
-أوامر البناء والاختبار تُضاف بعد إنشاء الحل (الخطوة 0.2).
+البناء والاختبار:
+
+```powershell
+cd backend
+dotnet build
+dotnet test
+```
 
 ## هيكل المستودع
 
