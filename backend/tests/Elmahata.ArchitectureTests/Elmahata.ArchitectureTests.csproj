@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="Shouldly" />
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Elmahata.Domain\Elmahata.Domain.csproj" />
+    <ProjectReference Include="..\..\src\Elmahata.Application\Elmahata.Application.csproj" />
+    <ProjectReference Include="..\..\src\Elmahata.Infrastructure\Elmahata.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\Elmahata.API\Elmahata.API.csproj" />
+  </ItemGroup>
+
+</Project>
