@@ -1,0 +1,82 @@
+using Elmahata.Application.Abstractions;
+using Elmahata.Infrastructure.Persistence;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Respawn;
+using Respawn.Graph;
+
+namespace Elmahata.IntegrationTests.Support;
+
+/// <summary>Runs the application against a test database that is rebuilt for every test run.</summary>
+public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
+{
+    private const string ConnectionStringVariable = "ConnectionStrings__Default";
+
+    // Used on a developer machine. The build server sets the environment variable.
+    private const string LocalConnectionString =
+        @"Server=.\SQLEXPRESS;Database=Elmahata_Test;Trusted_Connection=True;TrustServerCertificate=True";
+
+    private string _connectionString = string.Empty;
+    private Respawner? _respawner;
+
+    public TestCurrentUser CurrentUser { get; } = new();
+
+    public async ValueTask InitializeAsync()
+    {
+        await using var scope = Services.CreateAsyncScope();
+        var database = scope.ServiceProvider.GetRequiredService<AppDbContext>().Database;
+
+        // Read before any connection is opened, and checked before anything is deleted:
+        // this is the string the application really uses.
+        _connectionString = database.GetConnectionString()
+            ?? throw new InvalidOperationException("The test connection string is missing.");
+        TestDatabaseGuard.EnsureTestDatabase(_connectionString);
+
+        await database.EnsureDeletedAsync();
+        await database.MigrateAsync();
+
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+        _respawner = await Respawner.CreateAsync(
+            connection,
+            new RespawnerOptions { TablesToIgnore = [new Table("__EFMigrationsHistory")] });
+    }
+
+    /// <summary>Empties every table and makes the current user anonymous again.</summary>
+    public async Task ResetAsync()
+    {
+        if (_respawner is null)
+        {
+            throw new InvalidOperationException("The test database is not initialized.");
+        }
+
+        CurrentUser.Reset();
+
+        await using var connection = new SqlConnection(_connectionString);
+        await connection.OpenAsync();
+        await _respawner.ResetAsync(connection);
+    }
+
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        var connectionString =
+            Environment.GetEnvironmentVariable(ConnectionStringVariable) ?? LocalConnectionString;
+
+        builder.UseEnvironment("Testing");
+
+        builder.ConfigureAppConfiguration(configuration => configuration.AddInMemoryCollection(
+            new Dictionary<string, string?> { ["ConnectionStrings:Default"] = connectionString }));
+
+        builder.ConfigureTestServices(services =>
+        {
+            services.RemoveAll<ICurrentUser>();
+            services.AddSingleton<ICurrentUser>(CurrentUser);
+        });
+    }
+}
