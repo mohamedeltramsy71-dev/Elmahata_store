@@ -18,6 +18,7 @@ public static class ErrorCodes
     public const string UnsupportedMediaType = "unsupported_media_type";
     public const string ConcurrencyConflict = "concurrency_conflict";
     public const string DuplicateValue = "duplicate_value";
+    public const string TooManyRequests = "too_many_requests";
     public const string InternalError = "internal_error";
 
     // Authentication

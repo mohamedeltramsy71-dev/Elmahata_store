@@ -117,6 +117,11 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
                 ["Seed:Enabled"] = "false",
                 ["Api:MinClientVersion"] = MinClientVersion,
                 ["Logs:Folder"] = LogFolder,
+
+                // All tests share one address. The limits have their own tests.
+                ["RateLimits:LoginPerMinute"] = "100000",
+                ["RateLimits:RefreshPerMinute"] = "100000",
+                ["RateLimits:GeneralPerMinute"] = "100000",
                 ["Seed:Owner:FullName"] = "Test Owner",
                 ["Seed:Owner:UserName"] = "Owner",
                 ["Seed:Owner:Password"] = OwnerPassword,
