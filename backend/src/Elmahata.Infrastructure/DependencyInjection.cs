@@ -7,6 +7,7 @@ using Elmahata.Infrastructure.Time;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace Elmahata.Infrastructure;
 
@@ -21,6 +22,7 @@ public static class DependencyInjection
 
         services.AddSingleton<IClock, SystemClock>();
         services.AddSingleton<IPasswordHasher, Pbkdf2PasswordHasher>();
+        AddTokens(services);
         services.AddScoped<AuditInterceptor>();
         services.AddScoped<AppendOnlyGuard>();
         services.AddScoped<ClosedShiftGuard>();
@@ -29,6 +31,22 @@ public static class DependencyInjection
         services.AddScoped<DatabaseSeeder>();
 
         return services;
+    }
+
+    private static void AddTokens(IServiceCollection services)
+    {
+        services.AddSingleton<IValidateOptions<JwtSettings>, JwtSettingsValidator>();
+        services.AddOptions<JwtSettings>()
+            .Configure<IConfiguration>((settings, configuration) =>
+            {
+                var section = configuration.GetSection(JwtSettings.SectionName);
+
+                settings.SigningKey = section[nameof(JwtSettings.SigningKey)] ?? string.Empty;
+                settings.Issuer = section[nameof(JwtSettings.Issuer)] ?? settings.Issuer;
+                settings.Audience = section[nameof(JwtSettings.Audience)] ?? settings.Audience;
+            })
+            .ValidateOnStart();
+        services.AddSingleton<ITokenService, JwtTokenService>();
     }
 
     // The configuration is read when a context is created, so the host can still override it.

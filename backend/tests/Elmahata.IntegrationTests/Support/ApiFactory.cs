@@ -22,13 +22,15 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
     private const string LocalConnectionString =
         @"Server=.\SQLEXPRESS;Database=Elmahata_Test;Trusted_Connection=True;TrustServerCertificate=True";
 
+    private readonly string _signingKey = Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N");
+
     private string _connectionString = string.Empty;
     private Respawner? _respawner;
 
     public TestCurrentUser CurrentUser { get; } = new();
 
     /// <summary>Generated for every run, so no password is stored in the repository.</summary>
-    public string OwnerPassword { get; } = Guid.NewGuid().ToString("N");
+    public string OwnerPassword { get; } = $"Aa1-{Guid.NewGuid():N}";
 
     public async ValueTask InitializeAsync()
     {
@@ -77,6 +79,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
             new Dictionary<string, string?>
             {
                 ["ConnectionStrings:Default"] = connectionString,
+                ["Jwt:SigningKey"] = _signingKey,
                 ["Seed:Enabled"] = "false",
                 ["Seed:Owner:FullName"] = "Test Owner",
                 ["Seed:Owner:UserName"] = "Owner",

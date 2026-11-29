@@ -262,6 +262,14 @@ public sealed class DatabaseSeeder
             return null;
         }
 
+        var violations = PasswordPolicy.Check(password, userName);
+
+        if (violations.Count > 0)
+        {
+            throw new InvalidOperationException(
+                $"Seed:Owner:Password breaks these rules: {string.Join(", ", violations)}.");
+        }
+
         return new User
         {
             FullName = fullName.Trim(),
