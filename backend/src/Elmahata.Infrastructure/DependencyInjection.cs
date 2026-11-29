@@ -1,4 +1,6 @@
+using System.Globalization;
 using Elmahata.Application.Abstractions;
+using Elmahata.Application.Authentication;
 using Elmahata.Infrastructure.Persistence;
 using Elmahata.Infrastructure.Persistence.Interceptors;
 using Elmahata.Infrastructure.Persistence.Seeding;
@@ -7,6 +9,7 @@ using Elmahata.Infrastructure.Time;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace Elmahata.Infrastructure;
 
@@ -21,14 +24,51 @@ public static class DependencyInjection
 
         services.AddSingleton<IClock, SystemClock>();
         services.AddSingleton<IPasswordHasher, Pbkdf2PasswordHasher>();
+        AddTokens(services);
         services.AddScoped<AuditInterceptor>();
         services.AddScoped<AppendOnlyGuard>();
         services.AddScoped<ClosedShiftGuard>();
         services.AddDbContext<AppDbContext>(ConfigureDatabase);
         services.AddScoped<IAppDbContext>(provider => provider.GetRequiredService<AppDbContext>());
+        services.AddScoped<IUserLock, UserRowLock>();
         services.AddScoped<DatabaseSeeder>();
 
         return services;
+    }
+
+    private static void AddTokens(IServiceCollection services)
+    {
+        services.AddSingleton<IValidateOptions<JwtSettings>, JwtSettingsValidator>();
+        services.AddOptions<JwtSettings>()
+            .Configure<IConfiguration>((settings, configuration) =>
+            {
+                var section = configuration.GetSection(JwtSettings.SectionName);
+
+                settings.SigningKey = section[nameof(JwtSettings.SigningKey)] ?? string.Empty;
+                settings.Issuer = section[nameof(JwtSettings.Issuer)] ?? settings.Issuer;
+                settings.Audience = section[nameof(JwtSettings.Audience)] ?? settings.Audience;
+                settings.RefreshTokenDays = ReadNumber(
+                    section[nameof(JwtSettings.RefreshTokenDays)],
+                    settings.RefreshTokenDays);
+            })
+            .ValidateOnStart();
+        services.AddSingleton<ITokenService, JwtTokenService>();
+        services.AddSingleton<IRefreshTokenGenerator, RefreshTokenGenerator>();
+        services.AddSingleton(provider => new SessionSettings(TimeSpan.FromDays(
+            provider.GetRequiredService<IOptions<JwtSettings>>().Value.RefreshTokenDays)));
+    }
+
+    // A value that is not a number becomes zero, which the validator rejects.
+    private static int ReadNumber(string? value, int defaultValue)
+    {
+        if (value is null)
+        {
+            return defaultValue;
+        }
+
+        return int.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out var number)
+            ? number
+            : 0;
     }
 
     // The configuration is read when a context is created, so the host can still override it.

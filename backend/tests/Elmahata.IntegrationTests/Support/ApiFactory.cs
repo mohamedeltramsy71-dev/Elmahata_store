@@ -1,6 +1,7 @@
 using Elmahata.Application.Abstractions;
 using Elmahata.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Data.SqlClient;
@@ -22,13 +23,17 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
     private const string LocalConnectionString =
         @"Server=.\SQLEXPRESS;Database=Elmahata_Test;Trusted_Connection=True;TrustServerCertificate=True";
 
+    private readonly string _signingKey = Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N");
+
     private string _connectionString = string.Empty;
     private Respawner? _respawner;
 
     public TestCurrentUser CurrentUser { get; } = new();
 
+    public TestClock Clock { get; } = new();
+
     /// <summary>Generated for every run, so no password is stored in the repository.</summary>
-    public string OwnerPassword { get; } = Guid.NewGuid().ToString("N");
+    public string OwnerPassword { get; } = $"Aa1-{Guid.NewGuid():N}";
 
     public async ValueTask InitializeAsync()
     {
@@ -51,7 +56,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
             new RespawnerOptions { TablesToIgnore = [new Table("__EFMigrationsHistory")] });
     }
 
-    /// <summary>Empties every table and makes the current user anonymous again.</summary>
+    /// <summary>Empties every table, resets the clock and makes the current user anonymous again.</summary>
     public async Task ResetAsync()
     {
         if (_respawner is null)
@@ -60,6 +65,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         }
 
         CurrentUser.Reset();
+        Clock.Reset();
 
         await using var connection = new SqlConnection(_connectionString);
         await connection.OpenAsync();
@@ -77,6 +83,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
             new Dictionary<string, string?>
             {
                 ["ConnectionStrings:Default"] = connectionString,
+                ["Jwt:SigningKey"] = _signingKey,
                 ["Seed:Enabled"] = "false",
                 ["Seed:Owner:FullName"] = "Test Owner",
                 ["Seed:Owner:UserName"] = "Owner",
@@ -86,7 +93,14 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         builder.ConfigureTestServices(services =>
         {
             services.RemoveAll<ICurrentUser>();
-            services.AddSingleton<ICurrentUser>(CurrentUser);
+            services.AddSingleton<ICurrentUser>(provider => new RequestAwareCurrentUser(
+                provider.GetRequiredService<IHttpContextAccessor>(),
+                CurrentUser));
+            services.RemoveAll<IClock>();
+            services.AddSingleton<IClock>(Clock);
+
+            // Endpoints that exist only to test authorization.
+            services.AddControllers().AddApplicationPart(typeof(AccessProbeController).Assembly);
         });
     }
 }

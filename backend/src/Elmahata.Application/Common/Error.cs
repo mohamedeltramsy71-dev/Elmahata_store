@@ -26,4 +26,7 @@ public sealed record Error(
 
     public static Error Conflict(string message, string code = ErrorCodes.Conflict) =>
         new(code, message, ErrorType.Conflict);
+
+    public static Error Locked(string message, string code) =>
+        new(code, message, ErrorType.Locked);
 }

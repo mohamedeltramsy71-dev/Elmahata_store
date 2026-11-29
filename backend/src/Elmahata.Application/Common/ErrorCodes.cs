@@ -11,4 +11,12 @@ public static class ErrorCodes
     public const string Forbidden = "forbidden";
     public const string NotFound = "not_found";
     public const string Conflict = "conflict";
+
+    // Authentication
+    public const string InvalidCredentials = "invalid_credentials";
+    public const string AccountLocked = "account_locked";
+    public const string AccountDisabled = "account_disabled";
+    public const string InvalidRefreshToken = "invalid_refresh_token";
+    public const string WrongCurrentPassword = "wrong_current_password";
+    public const string PasswordUnchanged = "password_unchanged";
 }
