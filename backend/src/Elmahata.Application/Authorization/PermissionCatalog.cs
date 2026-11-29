@@ -1,0 +1,120 @@
+using Elmahata.Domain.Identity;
+using static Elmahata.Domain.Identity.PermissionAction;
+
+namespace Elmahata.Application.Authorization;
+
+/// <summary>The single source of truth for permissions. Codes are formatted as Page.Action.</summary>
+public static class PermissionCatalog
+{
+    private const PermissionScope Desktop = PermissionScope.Desktop;
+    private const PermissionScope Web = PermissionScope.Web;
+
+    // Must be declared before All, which uses it while being initialized.
+    private static readonly PermissionAction[] Crud = [View, Create, Update, Delete];
+
+    public static IReadOnlyList<PermissionDefinition> All { get; } =
+        [.. DesktopPermissions(), .. WebPermissions()];
+
+    private static List<PermissionDefinition> DesktopPermissions() =>
+    [
+        Custom("Administration", "Users", "Manage", "إدارة الموظفين والصلاحيات", ownerOnly: true),
+        .. Screen(Desktop, "Administration", "Settings", "الإعدادات", View, Update),
+        new("ActivityLogs.View", Desktop, "Administration", "ActivityLogs", View, "عرض سجل النشاط", true),
+        .. Screen(Desktop, "Operations", "Terminals", "أجهزة الكاشير", View),
+        Custom("Operations", "Terminals", "Manage", "تسجيل وتعديل أجهزة الكاشير", ownerOnly: true),
+        .. Screen(Desktop, "Operations", "Shifts", "الورديات", View),
+        Custom("Operations", "Shifts", "Open", "فتح وردية"),
+        Custom("Operations", "Shifts", "Close", "إغلاق الوردية"),
+        Custom("Operations", "Shifts", "CloseAny", "إغلاق وردية موظف آخر", ownerOnly: true),
+        Custom("Operations", "Printing", "Use", "استخدام إعدادات الطباعة"),
+
+        .. Screen(Desktop, "Products", "Products", "المنتجات", [.. Crud, Print]),
+        .. Screen(Desktop, "Products", "Categories", "الفئات", Crud),
+        .. Screen(Desktop, "Products", "Brands", "الماركات", Crud),
+        .. Screen(Desktop, "Products", "ProductDiscounts", "خصومات المنتجات", Crud),
+
+        .. Screen(Desktop, "Purchasing", "Suppliers", "الموردين", [.. Crud, Print, Export]),
+        .. Screen(Desktop, "Purchasing", "SupplierPayments", "دفعات الموردين", View, Create),
+        .. Screen(Desktop, "Purchasing", "Purchases", "فواتير الشراء", [.. Crud, Print]),
+        .. Screen(Desktop, "Purchasing", "PurchaseReturns", "مرتجعات الشراء", View, Create, Print),
+
+        .. Screen(Desktop, "Inventory", "Stock", "المخزون", View, Create, Update),
+        Custom("Inventory", "Stock", "Adjust", "تعديل كمية المخزون"),
+        .. Screen(Desktop, "Inventory", "Stocktake", "الجرد", View, Create, Approve),
+
+        .. Screen(Desktop, "Sales", "Sales", "المبيعات", View, Create, Print),
+        Custom("Sales", "Sales", "SellBelowMinPrice", "البيع بأقل من الحد الأدنى", ownerOnly: true),
+        .. Screen(Desktop, "Sales", "SalesReturns", "مرتجعات البيع", View, Create, Print),
+        .. Screen(Desktop, "Sales", "Invoices", "الفواتير", View, Print, Export),
+        Custom("Sales", "Invoices", "EditApproved", "تعديل فاتورة معتمدة"),
+        Custom("Sales", "Invoices", "CancelApproved", "إلغاء فاتورة معتمدة"),
+        Custom("Sales", "Discounts", "Apply", "منح خصم على الفاتورة"),
+        .. Screen(Desktop, "Sales", "PaymentMethods", "طرق الدفع", Crud),
+        .. Screen(Desktop, "Sales", "Warranties", "الضمان", View, Print),
+
+        .. Screen(Desktop, "Customers", "Customers", "العملاء", [.. Crud, Print]),
+        .. Screen(Desktop, "Customers", "CustomerPayments", "دفعات العملاء", View, Create),
+
+        .. Screen(Desktop, "Shipping", "ShippingCompanies", "شركات الشحن", Crud),
+        .. Screen(Desktop, "Shipping", "ShippingRates", "أسعار الشحن", View, Update),
+        .. Screen(Desktop, "Shipping", "ShippingOrders", "الشحنات", View, Update, Approve),
+
+        .. Screen(Desktop, "Finance", "Cashbox", "الخزنة", View, Create),
+        .. Screen(Desktop, "Finance", "Expenses", "المصاريف", Crud),
+        .. Screen(Desktop, "Finance", "Employees", "مرتبات الموظفين", Crud),
+        .. Screen(Desktop, "Finance", "ServiceProviders", "شركات الخدمات", Crud),
+
+        .. Screen(Desktop, "Reports", "Reports", "التقارير", View, Print, Export),
+        Custom("Reports", "Reports", "ViewProfit", "رؤية الأرباح"),
+    ];
+
+    private static List<PermissionDefinition> WebPermissions() =>
+    [
+        .. Screen(Web, "Website", "WebDashboard", "لوحة تحكم الموقع", View),
+        .. Screen(Web, "Website", "WebProducts", "منتجات الموقع", Crud),
+        .. Screen(Web, "Website", "WebCategories", "أقسام الموقع", Crud),
+        .. Screen(Web, "Website", "WebDiscounts", "خصومات الموقع", Crud),
+        .. Screen(Web, "Website", "Coupons", "القسايم", Crud),
+        .. Screen(Web, "Website", "Offers", "العروض", Crud),
+        .. Screen(Web, "Website", "WebPages", "صفحات الموقع", Crud),
+        .. Screen(Web, "Website", "Videos", "الفيديوهات", Crud),
+        .. Screen(Web, "Website", "WebOrders", "طلبات الموقع", View, Update, Approve),
+        .. Screen(Web, "Website", "Deliveries", "التوصيل", View, Approve),
+        .. Screen(Web, "Website", "Reviews", "التقييمات", View, Delete),
+    ];
+
+    private static IEnumerable<PermissionDefinition> Screen(
+        PermissionScope scope,
+        string module,
+        string page,
+        string pageNameAr,
+        params PermissionAction[] actions) =>
+        actions.Select(action => new PermissionDefinition(
+            $"{page}.{action}",
+            scope,
+            module,
+            page,
+            action,
+            $"{VerbAr(action)} {pageNameAr}"));
+
+    // Special actions exist only in the desktop application.
+    private static PermissionDefinition Custom(
+        string module,
+        string page,
+        string name,
+        string nameAr,
+        bool ownerOnly = false) =>
+        new($"{page}.{name}", Desktop, module, page, Special, nameAr, ownerOnly);
+
+    private static string VerbAr(PermissionAction action) => action switch
+    {
+        View => "عرض",
+        Create => "إضافة",
+        Update => "تعديل",
+        Delete => "حذف",
+        Print => "طباعة",
+        Export => "تصدير",
+        Approve => "اعتماد",
+        _ => throw new ArgumentOutOfRangeException(nameof(action), action, "The action has no standard name."),
+    };
+}

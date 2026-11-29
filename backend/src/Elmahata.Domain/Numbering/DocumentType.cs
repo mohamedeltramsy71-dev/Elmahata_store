@@ -1,0 +1,12 @@
+namespace Elmahata.Domain.Numbering;
+
+public enum DocumentType : byte
+{
+    SaleInvoice = 1,
+    PurchaseInvoice = 2,
+    SaleReturn = 3,
+    PurchaseReturn = 4,
+    ShippingOrder = 5,
+    WebOrder = 6,
+    Exchange = 7,
+}
