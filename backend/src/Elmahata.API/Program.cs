@@ -1,6 +1,7 @@
 using System.Text.Json.Serialization;
 using Elmahata.API.Common;
 using Elmahata.API.Errors;
+using Elmahata.API.Logging;
 using Elmahata.API.Security;
 using Elmahata.API.Versioning;
 using Elmahata.Application.Authentication;
@@ -8,6 +9,7 @@ using Elmahata.Infrastructure;
 using Microsoft.AspNetCore.Mvc.ApplicationModels;
 
 var builder = WebApplication.CreateBuilder(args);
+builder.AddApiLogging();
 
 // Enums travel as names, which clients can read and which survive renumbering.
 builder.Services
@@ -35,7 +37,11 @@ if (app.Configuration.GetValue("Seed:Enabled", true))
         requireOwner: !isDevelopment);
 }
 
-// First, so that every failure further down is answered in the same shape.
+// The request is logged outside the error handling, so the entry has the final status.
+app.UseCorrelationId();
+app.UseRequestLogging();
+
+// Every failure further down is answered in the same shape.
 app.UseApiErrorHandling();
 
 // Before authentication, so an old client is told to update rather than to sign in.

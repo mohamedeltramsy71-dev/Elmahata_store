@@ -20,9 +20,12 @@ internal static class ErrorHandlingRegistration
         return services;
     }
 
+    /// <summary>Comes first, so that everything after it knows the id.</summary>
+    public static IApplicationBuilder UseCorrelationId(this IApplicationBuilder app) =>
+        app.UseMiddleware<CorrelationIdMiddleware>();
+
     public static IApplicationBuilder UseApiErrorHandling(this IApplicationBuilder app)
     {
-        app.UseMiddleware<CorrelationIdMiddleware>();
         app.UseExceptionHandler();
         app.UseStatusCodePages(StatusCodeProblems.WriteAsync);
 

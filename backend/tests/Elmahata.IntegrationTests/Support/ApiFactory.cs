@@ -35,6 +35,9 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
 
     public TestClock Clock { get; } = new();
 
+    /// <summary>A new folder for every run, removed at its end.</summary>
+    public string LogFolder { get; } = Path.Combine(Path.GetTempPath(), $"elmahata-logs-{Guid.NewGuid():N}");
+
     /// <summary>Generated for every run, so no password is stored in the repository.</summary>
     public string OwnerPassword { get; } = $"Aa1-{Guid.NewGuid():N}";
 
@@ -75,6 +78,24 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         await _respawner.ResetAsync(connection);
     }
 
+    public override async ValueTask DisposeAsync()
+    {
+        // The log files are closed together with the application.
+        await base.DisposeAsync();
+
+        try
+        {
+            if (Directory.Exists(LogFolder))
+            {
+                Directory.Delete(LogFolder, recursive: true);
+            }
+        }
+        catch (IOException)
+        {
+            // A file that is still locked stays in the temporary folder, which does no harm.
+        }
+    }
+
     protected override void ConfigureClient(HttpClient client)
     {
         base.ConfigureClient(client);
@@ -95,6 +116,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
                 ["Jwt:SigningKey"] = _signingKey,
                 ["Seed:Enabled"] = "false",
                 ["Api:MinClientVersion"] = MinClientVersion,
+                ["Logs:Folder"] = LogFolder,
                 ["Seed:Owner:FullName"] = "Test Owner",
                 ["Seed:Owner:UserName"] = "Owner",
                 ["Seed:Owner:Password"] = OwnerPassword,
