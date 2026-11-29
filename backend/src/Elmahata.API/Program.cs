@@ -1,5 +1,4 @@
 using Elmahata.API.Security;
-using Elmahata.Application.Abstractions;
 using Elmahata.Application.Authentication;
 using Elmahata.Infrastructure;
 
@@ -7,7 +6,7 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddControllers();
 builder.Services.AddInfrastructure();
-builder.Services.AddSingleton<ICurrentUser, AnonymousCurrentUser>();
+builder.Services.AddApiSecurity();
 builder.Services.AddSingleton<UnknownUserPasswordHash>();
 builder.Services.AddScoped<AuthService>();
 
@@ -24,6 +23,8 @@ if (app.Configuration.GetValue("Seed:Enabled", true))
         requireOwner: !isDevelopment);
 }
 
+app.UseAuthentication();
+app.UseAuthorization();
 app.MapControllers();
 
 app.Run();

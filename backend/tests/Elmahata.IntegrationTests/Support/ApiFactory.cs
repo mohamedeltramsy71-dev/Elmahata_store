@@ -95,6 +95,9 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
             services.AddSingleton<ICurrentUser>(CurrentUser);
             services.RemoveAll<IClock>();
             services.AddSingleton<IClock>(Clock);
+
+            // Endpoints that exist only to test authorization.
+            services.AddControllers().AddApplicationPart(typeof(AccessProbeController).Assembly);
         });
     }
 }
