@@ -1,14 +1,18 @@
+using System.Text.Json.Serialization;
 using Elmahata.API.Security;
 using Elmahata.Application.Authentication;
 using Elmahata.Infrastructure;
 
 var builder = WebApplication.CreateBuilder(args);
 
-builder.Services.AddControllers();
+// Enums travel as names, which clients can read and which survive renumbering.
+builder.Services.AddControllers()
+    .AddJsonOptions(options => options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 builder.Services.AddInfrastructure();
 builder.Services.AddApiSecurity();
 builder.Services.AddSingleton<UnknownUserPasswordHash>();
 builder.Services.AddScoped<AuthService>();
+builder.Services.AddScoped<ProfileService>();
 
 var app = builder.Build();
 

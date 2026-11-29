@@ -1,6 +1,7 @@
 using Elmahata.Application.Abstractions;
 using Elmahata.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Data.SqlClient;
@@ -92,7 +93,9 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         builder.ConfigureTestServices(services =>
         {
             services.RemoveAll<ICurrentUser>();
-            services.AddSingleton<ICurrentUser>(CurrentUser);
+            services.AddSingleton<ICurrentUser>(provider => new RequestAwareCurrentUser(
+                provider.GetRequiredService<IHttpContextAccessor>(),
+                CurrentUser));
             services.RemoveAll<IClock>();
             services.AddSingleton<IClock>(Clock);
 
