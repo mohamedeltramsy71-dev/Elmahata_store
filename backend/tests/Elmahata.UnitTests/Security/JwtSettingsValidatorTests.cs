@@ -38,6 +38,23 @@ public class JwtSettingsValidatorTests
     }
 
     [Fact]
+    public void Sessions_last_fourteen_days_by_default()
+    {
+        new JwtSettings().RefreshTokenDays.ShouldBe(14);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(366)]
+    public void Session_length_outside_the_limits_is_rejected(int days)
+    {
+        var settings = ValidSettings();
+        settings.RefreshTokenDays = days;
+
+        _validator.Validate(null, settings).Failed.ShouldBeTrue();
+    }
+
+    [Fact]
     public void Failure_message_does_not_show_the_key()
     {
         var settings = ValidSettings();

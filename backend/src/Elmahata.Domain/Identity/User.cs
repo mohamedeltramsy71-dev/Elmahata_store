@@ -18,11 +18,7 @@ public class User : LoginAccount
     public string UserName
     {
         get => _userName;
-        set
-        {
-            ArgumentNullException.ThrowIfNull(value);
-            _userName = value.Trim().ToLowerInvariant();
-        }
+        set => _userName = NormalizeUserName(value);
     }
 
     public string? Email { get; set; }
@@ -41,4 +37,12 @@ public class User : LoginAccount
     public ICollection<UserRole> UserRoles { get; } = [];
 
     public ICollection<UserPermission> UserPermissions { get; } = [];
+
+    /// <summary>The form a user name is stored and searched in.</summary>
+    public static string NormalizeUserName(string userName)
+    {
+        ArgumentNullException.ThrowIfNull(userName);
+
+        return userName.Trim().ToLowerInvariant();
+    }
 }

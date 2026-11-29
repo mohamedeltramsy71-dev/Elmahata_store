@@ -28,6 +28,11 @@ public sealed class JwtSettingsValidator : IValidateOptions<JwtSettings>
             errors.Add("Jwt:Audience is required.");
         }
 
+        if (options.RefreshTokenDays is < 1 or > JwtSettings.MaxRefreshTokenDays)
+        {
+            errors.Add($"Jwt:RefreshTokenDays must be between 1 and {JwtSettings.MaxRefreshTokenDays}.");
+        }
+
         return errors.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(errors);
     }
 }
