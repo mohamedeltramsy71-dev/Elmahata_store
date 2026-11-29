@@ -32,6 +32,7 @@ public static class DependencyInjection
         services.AddScoped<IAppDbContext>(provider => provider.GetRequiredService<AppDbContext>());
         services.AddScoped<IUserLock, UserRowLock>();
         services.AddSingleton<ISaveConflictDetector, SaveConflictDetector>();
+        services.AddScoped<IDatabasePing, DatabasePing>();
         services.AddScoped<DatabaseSeeder>();
 
         return services;

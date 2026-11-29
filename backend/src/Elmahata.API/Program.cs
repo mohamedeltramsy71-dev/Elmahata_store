@@ -1,6 +1,9 @@
 using System.Text.Json.Serialization;
 using Elmahata.API.Common;
+using Elmahata.API.Dates;
+using Elmahata.API.Documentation;
 using Elmahata.API.Errors;
+using Elmahata.API.Health;
 using Elmahata.API.Logging;
 using Elmahata.API.Security;
 using Elmahata.API.Versioning;
@@ -18,12 +21,15 @@ builder.WebHost.ConfigureKestrel(options => options.AddServerHeader = false);
 builder.Services
     .AddControllers(options => options.Conventions.Add(
         new RouteTokenTransformerConvention(new KebabCaseParameterTransformer())))
-    .AddJsonOptions(options => options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
+    .AddJsonOptions(options => options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter()))
+    .AddUtcDates();
 builder.Services.AddApiErrorHandling();
 builder.Services.AddInfrastructure();
 builder.Services.AddApiSecurity();
 builder.Services.AddClientVersioning();
 builder.Services.AddNetworkProtection();
+builder.Services.AddApiHealth();
+builder.Services.AddApiDocumentation();
 builder.Services.AddSingleton<UnknownUserPasswordHash>();
 builder.Services.AddScoped<AuthService>();
 builder.Services.AddScoped<ProfileService>();
@@ -52,8 +58,12 @@ app.UseSecurityHeaders();
 // Every failure further down is answered in the same shape.
 app.UseApiErrorHandling();
 
-// In development the website and the cashier may use plain HTTP.
-if (!app.Environment.IsDevelopment())
+// Development has the documentation, and lets the website and the cashier use plain HTTP.
+if (app.Environment.IsDevelopment())
+{
+    app.UseApiDocumentation();
+}
+else
 {
     app.UseHsts();
     app.UseHttpsRedirection();
@@ -68,6 +78,7 @@ app.UseClientVersionGate();
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapControllers();
+app.MapApiHealth();
 
 app.Run();
 
