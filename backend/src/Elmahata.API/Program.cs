@@ -1,5 +1,6 @@
 using System.Text.Json.Serialization;
 using Elmahata.API.Common;
+using Elmahata.API.Errors;
 using Elmahata.API.Security;
 using Elmahata.API.Versioning;
 using Elmahata.Application.Authentication;
@@ -13,6 +14,7 @@ builder.Services
     .AddControllers(options => options.Conventions.Add(
         new RouteTokenTransformerConvention(new KebabCaseParameterTransformer())))
     .AddJsonOptions(options => options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
+builder.Services.AddApiErrorHandling();
 builder.Services.AddInfrastructure();
 builder.Services.AddApiSecurity();
 builder.Services.AddClientVersioning();
@@ -32,6 +34,9 @@ if (app.Configuration.GetValue("Seed:Enabled", true))
         applyMigrations: isDevelopment,
         requireOwner: !isDevelopment);
 }
+
+// First, so that every failure further down is answered in the same shape.
+app.UseApiErrorHandling();
 
 // Before authentication, so an old client is told to update rather than to sign in.
 app.UseClientVersionGate();

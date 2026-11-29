@@ -1,3 +1,4 @@
+using Elmahata.API.Errors;
 using Elmahata.API.Security;
 using Elmahata.Application.Common;
 using Microsoft.Extensions.Options;
@@ -12,7 +13,6 @@ internal sealed class ClientVersionGate
 {
     public const string HeaderName = "X-Client-Version";
     private const string ApiPath = "/api";
-    private const string CodeKey = "code";
 
     private readonly RequestDelegate _next;
     private readonly Version _minimum;
@@ -29,7 +29,9 @@ internal sealed class ClientVersionGate
     {
         var rejection = IsChecked(context) ? Check(context.Request) : null;
 
-        return rejection is null ? _next(context) : rejection.ExecuteAsync(context);
+        return rejection is null
+            ? _next(context)
+            : ApiProblem.WriteAsync(context, rejection.Status, rejection.Code, rejection.Message);
     }
 
     private static bool IsChecked(HttpContext context) =>
@@ -37,13 +39,13 @@ internal sealed class ClientVersionGate
         && context.GetEndpoint()?.Metadata.GetMetadata<AllowAnyClientVersionAttribute>() is null
         && !RefreshCookie.IsWebClient(context.Request);
 
-    private IResult? Check(HttpRequest request)
+    private Rejection? Check(HttpRequest request)
     {
         var header = request.Headers[HeaderName].ToString();
 
         if (header.Length == 0)
         {
-            return Reject(
+            return new Rejection(
                 StatusCodes.Status400BadRequest,
                 ErrorCodes.ClientVersionRequired,
                 "الطلب لا يحدد نسخة البرنامج.");
@@ -51,23 +53,19 @@ internal sealed class ClientVersionGate
 
         if (!ClientVersion.TryParse(header, out var version))
         {
-            return Reject(
+            return new Rejection(
                 StatusCodes.Status400BadRequest,
                 ErrorCodes.InvalidClientVersion,
                 "نسخة البرنامج مكتوبة بشكل غير صحيح.");
         }
 
         return version < _minimum
-            ? Reject(
+            ? new Rejection(
                 StatusCodes.Status426UpgradeRequired,
                 ErrorCodes.ClientUpgradeRequired,
                 "هذه النسخة من البرنامج قديمة. حدّث البرنامج ثم حاول مرة أخرى.")
             : null;
     }
 
-    private static IResult Reject(int status, string code, string message) =>
-        Results.Problem(
-            statusCode: status,
-            title: message,
-            extensions: new Dictionary<string, object?> { [CodeKey] = code });
+    private sealed record Rejection(int Status, string Code, string Message);
 }

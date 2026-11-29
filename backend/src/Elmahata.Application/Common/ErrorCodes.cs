@@ -12,6 +12,14 @@ public static class ErrorCodes
     public const string NotFound = "not_found";
     public const string Conflict = "conflict";
 
+    // Requests and unexpected failures
+    public const string BadRequest = "bad_request";
+    public const string MethodNotAllowed = "method_not_allowed";
+    public const string UnsupportedMediaType = "unsupported_media_type";
+    public const string ConcurrencyConflict = "concurrency_conflict";
+    public const string DuplicateValue = "duplicate_value";
+    public const string InternalError = "internal_error";
+
     // Authentication
     public const string InvalidCredentials = "invalid_credentials";
     public const string AccountLocked = "account_locked";
