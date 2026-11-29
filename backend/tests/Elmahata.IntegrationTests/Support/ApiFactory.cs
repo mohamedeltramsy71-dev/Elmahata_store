@@ -17,6 +17,9 @@ namespace Elmahata.IntegrationTests.Support;
 /// <summary>Runs the application against a test database that is rebuilt for every test run.</summary>
 public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
 {
+    /// <summary>The oldest client the application under test accepts, and what its clients send.</summary>
+    public const string MinClientVersion = "1.5.0";
+
     private const string ConnectionStringVariable = "ConnectionStrings__Default";
 
     // Used on a developer machine. The build server sets the environment variable.
@@ -72,6 +75,12 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         await _respawner.ResetAsync(connection);
     }
 
+    protected override void ConfigureClient(HttpClient client)
+    {
+        base.ConfigureClient(client);
+        client.DefaultRequestHeaders.Add("X-Client-Version", MinClientVersion);
+    }
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         var connectionString =
@@ -85,6 +94,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
                 ["ConnectionStrings:Default"] = connectionString,
                 ["Jwt:SigningKey"] = _signingKey,
                 ["Seed:Enabled"] = "false",
+                ["Api:MinClientVersion"] = MinClientVersion,
                 ["Seed:Owner:FullName"] = "Test Owner",
                 ["Seed:Owner:UserName"] = "Owner",
                 ["Seed:Owner:Password"] = OwnerPassword,

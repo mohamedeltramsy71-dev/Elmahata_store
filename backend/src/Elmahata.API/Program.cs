@@ -1,15 +1,21 @@
 using System.Text.Json.Serialization;
+using Elmahata.API.Common;
 using Elmahata.API.Security;
+using Elmahata.API.Versioning;
 using Elmahata.Application.Authentication;
 using Elmahata.Infrastructure;
+using Microsoft.AspNetCore.Mvc.ApplicationModels;
 
 var builder = WebApplication.CreateBuilder(args);
 
 // Enums travel as names, which clients can read and which survive renumbering.
-builder.Services.AddControllers()
+builder.Services
+    .AddControllers(options => options.Conventions.Add(
+        new RouteTokenTransformerConvention(new KebabCaseParameterTransformer())))
     .AddJsonOptions(options => options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 builder.Services.AddInfrastructure();
 builder.Services.AddApiSecurity();
+builder.Services.AddClientVersioning();
 builder.Services.AddSingleton<UnknownUserPasswordHash>();
 builder.Services.AddScoped<AuthService>();
 builder.Services.AddScoped<ProfileService>();
@@ -27,6 +33,8 @@ if (app.Configuration.GetValue("Seed:Enabled", true))
         requireOwner: !isDevelopment);
 }
 
+// Before authentication, so an old client is told to update rather than to sign in.
+app.UseClientVersionGate();
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapControllers();

@@ -19,4 +19,9 @@ public static class ErrorCodes
     public const string InvalidRefreshToken = "invalid_refresh_token";
     public const string WrongCurrentPassword = "wrong_current_password";
     public const string PasswordUnchanged = "password_unchanged";
+
+    // Client version
+    public const string ClientVersionRequired = "client_version_required";
+    public const string InvalidClientVersion = "invalid_client_version";
+    public const string ClientUpgradeRequired = "client_upgrade_required";
 }

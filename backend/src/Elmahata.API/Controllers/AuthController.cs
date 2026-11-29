@@ -8,10 +8,8 @@ using Microsoft.AspNetCore.Mvc.ModelBinding;
 
 namespace Elmahata.API.Controllers;
 
-[ApiController]
-[Route("api/v1/auth")]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-public sealed class AuthController : ControllerBase
+public sealed class AuthController : ApiControllerBase
 {
     private readonly AuthService _auth;
     private readonly ProfileService _profiles;
