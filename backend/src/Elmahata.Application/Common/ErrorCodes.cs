@@ -29,6 +29,11 @@ public static class ErrorCodes
     public const string WrongCurrentPassword = "wrong_current_password";
     public const string PasswordUnchanged = "password_unchanged";
 
+    // Repeated operations
+    public const string IdempotencyKeyRequired = "idempotency_key_required";
+    public const string InvalidIdempotencyKey = "invalid_idempotency_key";
+    public const string IdempotencyKeyReused = "idempotency_key_reused";
+
     // Client version
     public const string ClientVersionRequired = "client_version_required";
     public const string InvalidClientVersion = "invalid_client_version";

@@ -117,7 +117,8 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
                 ["Seed:Enabled"] = "false",
                 ["Api:MinClientVersion"] = MinClientVersion,
                 ["Logs:Folder"] = LogFolder,
-
+                // Nothing changes the data behind the tests. The cleanup has its own test.
+                ["Idempotency:CleanupEnabled"] = "false",
                 // All tests share one address. The limits have their own tests.
                 ["RateLimits:LoginPerMinute"] = "100000",
                 ["RateLimits:RefreshPerMinute"] = "100000",
