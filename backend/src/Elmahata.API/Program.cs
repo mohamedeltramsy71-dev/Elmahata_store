@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using Elmahata.API.Activity;
 using Elmahata.API.Common;
 using Elmahata.API.Dates;
 using Elmahata.API.Documentation;
@@ -32,6 +33,7 @@ builder.Services.AddNetworkProtection();
 builder.Services.AddApiHealth();
 builder.Services.AddApiDocumentation();
 builder.Services.AddIdempotency();
+builder.Services.AddActivityLog();
 builder.Services.AddSingleton<UnknownUserPasswordHash>();
 builder.Services.AddScoped<AuthService>();
 builder.Services.AddScoped<ProfileService>();

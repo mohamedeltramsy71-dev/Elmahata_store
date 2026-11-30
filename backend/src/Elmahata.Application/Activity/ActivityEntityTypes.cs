@@ -1,0 +1,7 @@
+namespace Elmahata.Application.Activity;
+
+/// <summary>The kinds of things a record is about. Existing values never change.</summary>
+public static class ActivityEntityTypes
+{
+    public const string User = "User";
+}
