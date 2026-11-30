@@ -1,5 +1,7 @@
 using Elmahata.Domain.Activity;
+using Elmahata.Domain.Branches;
 using Elmahata.Domain.Idempotency;
+using Elmahata.Domain.Terminals;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
@@ -24,6 +26,17 @@ internal sealed class AuditConfigurations :
         builder.HasOne(log => log.User)
             .WithMany()
             .HasForeignKey(log => log.UserId)
+            .OnDelete(DeleteBehavior.Restrict);
+
+        // No navigations: a record is read by these ids and never loads what they name.
+        builder.HasOne<Branch>()
+            .WithMany()
+            .HasForeignKey(log => log.BranchId)
+            .OnDelete(DeleteBehavior.Restrict);
+
+        builder.HasOne<Terminal>()
+            .WithMany()
+            .HasForeignKey(log => log.TerminalId)
             .OnDelete(DeleteBehavior.Restrict);
     }
 

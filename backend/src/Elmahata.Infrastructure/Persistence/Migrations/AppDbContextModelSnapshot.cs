@@ -72,7 +72,11 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("BranchId");
+
                     b.HasIndex("CreatedAtUtc");
+
+                    b.HasIndex("TerminalId");
 
                     b.HasIndex("EntityType", "EntityId");
 
@@ -958,6 +962,16 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("Elmahata.Domain.Activity.ActivityLog", b =>
                 {
+                    b.HasOne("Elmahata.Domain.Branches.Branch", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Elmahata.Domain.Terminals.Terminal", null)
+                        .WithMany()
+                        .HasForeignKey("TerminalId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("Elmahata.Domain.Identity.User", "User")
                         .WithMany()
                         .HasForeignKey("UserId")

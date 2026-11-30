@@ -67,12 +67,13 @@ public class ActivityLogTests : AccessTest
     {
         var user = await AddStaffAsync(UserType.DesktopStaff);
         var other = await AddStaffAsync(UserType.DesktopStaff);
+        var branchId = await AddBranchAsync();
         await using var scope = CreateScope();
         var context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var logger = new ActivityLogger(
             context,
             Factory.Clock,
-            new SomeUser(user.Id, 7),
+            new SomeUser(user.Id, branchId),
             new SomeOrigin("203.0.113.9"));
 
         logger.Add(Entry());
@@ -82,9 +83,33 @@ public class ActivityLogTests : AccessTest
         // Found by their user, because one save does not promise the order of the new ids.
         var records = await ReadRecordsAsync();
         var current = records.Single(record => record.UserId == user.Id);
-        current.BranchId.ShouldBe(7);
+        current.BranchId.ShouldBe(branchId);
         current.IpAddress.ShouldBe("203.0.113.9");
         records.Single(record => record.UserId == other.Id).BranchId.ShouldBeNull();
+    }
+
+    [Theory]
+    [InlineData("FK_ActivityLogs_Branches_BranchId", 999999, null)]
+    [InlineData("FK_ActivityLogs_Terminals_TerminalId", null, 999999)]
+    public async Task Record_cannot_name_a_branch_or_terminal_that_does_not_exist(
+        string constraint,
+        int? branchId,
+        int? terminalId)
+    {
+        await using var scope = CreateScope();
+        var context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        context.ActivityLogs.Add(new ActivityLog
+        {
+            Action = "Test.Done",
+            EntityType = "Item",
+            CreatedAtUtc = Noon,
+            BranchId = branchId,
+            TerminalId = terminalId,
+        });
+
+        var failure = await Should.ThrowAsync<DbUpdateException>(() => context.SaveChangesAsync(Token));
+
+        failure.InnerException.ShouldNotBeNull().Message.ShouldContain(constraint);
     }
 
     [Fact]
