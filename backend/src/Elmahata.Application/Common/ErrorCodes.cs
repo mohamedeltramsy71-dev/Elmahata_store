@@ -29,6 +29,12 @@ public static class ErrorCodes
     public const string WrongCurrentPassword = "wrong_current_password";
     public const string PasswordUnchanged = "password_unchanged";
 
+    // User management
+    public const string UserNameTaken = "user_name_taken";
+    public const string EmailTaken = "email_taken";
+    public const string OwnerProtected = "owner_protected";
+    public const string CannotDeactivateSelf = "cannot_deactivate_self";
+
     // Repeated operations
     public const string IdempotencyKeyRequired = "idempotency_key_required";
     public const string InvalidIdempotencyKey = "invalid_idempotency_key";

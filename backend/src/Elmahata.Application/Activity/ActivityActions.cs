@@ -9,4 +9,10 @@ public static class ActivityActions
     public const string UserSignedIn = "User.SignedIn";
     public const string UserLockedOut = "User.LockedOut";
     public const string UserPasswordChanged = "User.PasswordChanged";
+    public const string UserCreated = "User.Created";
+    public const string UserUpdated = "User.Updated";
+    public const string UserActivated = "User.Activated";
+    public const string UserDeactivated = "User.Deactivated";
+    public const string UserPasswordReset = "User.PasswordReset";
+    public const string UserPermissionsChanged = "User.PermissionsChanged";
 }
