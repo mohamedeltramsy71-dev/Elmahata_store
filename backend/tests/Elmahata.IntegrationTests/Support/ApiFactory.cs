@@ -17,6 +17,9 @@ namespace Elmahata.IntegrationTests.Support;
 /// <summary>Runs the application against a test database that is rebuilt for every test run.</summary>
 public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
 {
+    /// <summary>The oldest client the application under test accepts, and what its clients send.</summary>
+    public const string MinClientVersion = "1.5.0";
+
     private const string ConnectionStringVariable = "ConnectionStrings__Default";
 
     // Used on a developer machine. The build server sets the environment variable.
@@ -31,6 +34,9 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
     public TestCurrentUser CurrentUser { get; } = new();
 
     public TestClock Clock { get; } = new();
+
+    /// <summary>A new folder for every run, removed at its end.</summary>
+    public string LogFolder { get; } = Path.Combine(Path.GetTempPath(), $"elmahata-logs-{Guid.NewGuid():N}");
 
     /// <summary>Generated for every run, so no password is stored in the repository.</summary>
     public string OwnerPassword { get; } = $"Aa1-{Guid.NewGuid():N}";
@@ -72,6 +78,30 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         await _respawner.ResetAsync(connection);
     }
 
+    public override async ValueTask DisposeAsync()
+    {
+        // The log files are closed together with the application.
+        await base.DisposeAsync();
+
+        try
+        {
+            if (Directory.Exists(LogFolder))
+            {
+                Directory.Delete(LogFolder, recursive: true);
+            }
+        }
+        catch (IOException)
+        {
+            // A file that is still locked stays in the temporary folder, which does no harm.
+        }
+    }
+
+    protected override void ConfigureClient(HttpClient client)
+    {
+        base.ConfigureClient(client);
+        client.DefaultRequestHeaders.Add("X-Client-Version", MinClientVersion);
+    }
+
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         var connectionString =
@@ -85,6 +115,14 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
                 ["ConnectionStrings:Default"] = connectionString,
                 ["Jwt:SigningKey"] = _signingKey,
                 ["Seed:Enabled"] = "false",
+                ["Api:MinClientVersion"] = MinClientVersion,
+                ["Logs:Folder"] = LogFolder,
+                // Nothing changes the data behind the tests. The cleanup has its own test.
+                ["Idempotency:CleanupEnabled"] = "false",
+                // All tests share one address. The limits have their own tests.
+                ["RateLimits:LoginPerMinute"] = "100000",
+                ["RateLimits:RefreshPerMinute"] = "100000",
+                ["RateLimits:GeneralPerMinute"] = "100000",
                 ["Seed:Owner:FullName"] = "Test Owner",
                 ["Seed:Owner:UserName"] = "Owner",
                 ["Seed:Owner:Password"] = OwnerPassword,

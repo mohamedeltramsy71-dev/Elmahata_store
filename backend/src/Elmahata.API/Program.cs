@@ -1,15 +1,37 @@
 using System.Text.Json.Serialization;
+using Elmahata.API.Common;
+using Elmahata.API.Dates;
+using Elmahata.API.Documentation;
+using Elmahata.API.Errors;
+using Elmahata.API.Health;
+using Elmahata.API.Idempotency;
+using Elmahata.API.Logging;
 using Elmahata.API.Security;
+using Elmahata.API.Versioning;
 using Elmahata.Application.Authentication;
 using Elmahata.Infrastructure;
+using Microsoft.AspNetCore.Mvc.ApplicationModels;
 
 var builder = WebApplication.CreateBuilder(args);
+builder.AddApiLogging();
+
+// The server does not name itself in its responses.
+builder.WebHost.ConfigureKestrel(options => options.AddServerHeader = false);
 
 // Enums travel as names, which clients can read and which survive renumbering.
-builder.Services.AddControllers()
-    .AddJsonOptions(options => options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter()));
+builder.Services
+    .AddControllers(options => options.Conventions.Add(
+        new RouteTokenTransformerConvention(new KebabCaseParameterTransformer())))
+    .AddJsonOptions(options => options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter()))
+    .AddUtcDates();
+builder.Services.AddApiErrorHandling();
 builder.Services.AddInfrastructure();
 builder.Services.AddApiSecurity();
+builder.Services.AddClientVersioning();
+builder.Services.AddNetworkProtection();
+builder.Services.AddApiHealth();
+builder.Services.AddApiDocumentation();
+builder.Services.AddIdempotency();
 builder.Services.AddSingleton<UnknownUserPasswordHash>();
 builder.Services.AddScoped<AuthService>();
 builder.Services.AddScoped<ProfileService>();
@@ -27,9 +49,38 @@ if (app.Configuration.GetValue("Seed:Enabled", true))
         requireOwner: !isDevelopment);
 }
 
+// First, so that everything after it sees the address of the client rather than of a proxy.
+app.UseForwardedHeaders();
+
+// The request is logged outside the error handling, so the entry has the final status.
+app.UseCorrelationId();
+app.UseRequestLogging();
+app.UseSecurityHeaders();
+
+// Every failure further down is answered in the same shape.
+app.UseApiErrorHandling();
+
+// Development has the documentation, and lets the website and the cashier use plain HTTP.
+if (app.Environment.IsDevelopment())
+{
+    app.UseApiDocumentation();
+}
+else
+{
+    app.UseHsts();
+    app.UseHttpsRedirection();
+}
+
+// Before the checks below, so a browser can read their answers and its preflight passes.
+app.UseCors();
+app.UseRateLimiter();
+
+// Before authentication, so an old client is told to update rather than to sign in.
+app.UseClientVersionGate();
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapControllers();
+app.MapApiHealth();
 
 app.Run();
 
