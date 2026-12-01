@@ -24,6 +24,10 @@ public static class UserErrors
         "لا يمكنك إيقاف حسابك.",
         ErrorCodes.CannotDeactivateSelf);
 
+    public static Error HasOpenShift { get; } = Error.Conflict(
+        "على الموظف وردية مفتوحة. أغلقها أولاً.",
+        ErrorCodes.UserHasOpenShift);
+
     public static Error UserTypeNotAllowed { get; } = Field(
         "userType",
         "اختر موظف محل أو موظف موقع.");

@@ -4,6 +4,7 @@ using Elmahata.Application.Activity;
 using Elmahata.Application.Authorization;
 using Elmahata.Application.Common;
 using Elmahata.Domain.Identity;
+using Elmahata.Domain.Shifts;
 using Microsoft.EntityFrameworkCore;
 
 namespace Elmahata.Application.Users;
@@ -187,6 +188,12 @@ public sealed class UserService
                     return Result<UserDetails>.Failure(UserErrors.InvalidRoles);
                 }
 
+                // An open shift ties the user to the branch it was opened in.
+                if (resolved != user.BranchId && await HasOpenShiftAsync(id, cancellationToken))
+                {
+                    return Result<UserDetails>.Failure(UserErrors.HasOpenShift);
+                }
+
                 branchId = resolved;
                 newRoles = found;
             }
@@ -257,6 +264,11 @@ public sealed class UserService
 
         if (user!.IsActive)
         {
+            if (await HasOpenShiftAsync(id, cancellationToken))
+            {
+                return Result.Failure(UserErrors.HasOpenShift);
+            }
+
             user.IsActive = false;
             await RevokeAllSessionsAsync(id, cancellationToken);
             Record(ActivityActions.UserDeactivated, id, new { IsActive = true }, new { IsActive = false });
@@ -497,6 +509,14 @@ public sealed class UserService
             ? Task.FromResult(false)
             : _context.Users.AnyAsync(
                 user => user.Email == email && user.Id != exceptUserId,
+                cancellationToken);
+
+    // The owner has no branch, so the filter is set aside to see the shift wherever it is.
+    private Task<bool> HasOpenShiftAsync(int userId, CancellationToken cancellationToken) =>
+        _context.Shifts
+            .IgnoreQueryFilters()
+            .AnyAsync(
+                shift => shift.CashierId == userId && shift.Status == ShiftStatus.Open,
                 cancellationToken);
 
     private async Task<User?> LockUserAsync(int userId, CancellationToken cancellationToken)

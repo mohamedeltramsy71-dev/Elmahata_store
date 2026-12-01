@@ -20,4 +20,9 @@ public static class ActivityActions
     public const string RoleDeleted = "Role.Deleted";
     public const string BranchCreated = "Branch.Created";
     public const string BranchUpdated = "Branch.Updated";
+    public const string TerminalCreated = "Terminal.Created";
+    public const string TerminalUpdated = "Terminal.Updated";
+    public const string ShiftOpened = "Shift.Opened";
+    public const string ShiftCloseRejected = "Shift.CloseRejected";
+    public const string ShiftClosed = "Shift.Closed";
 }

@@ -899,17 +899,23 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("BranchId");
-
                     b.HasIndex("CashierId")
                         .IsUnique()
                         .HasFilter("[Status] = 1");
 
                     b.HasIndex("ClosedById");
 
+                    b.HasIndex("OpenedAtUtc");
+
                     b.HasIndex("TerminalId")
                         .IsUnique()
                         .HasFilter("[Status] = 1");
+
+                    b.HasIndex("BranchId", "OpenedAtUtc");
+
+                    b.HasIndex("CashierId", "OpenedAtUtc");
+
+                    b.HasIndex("TerminalId", "OpenedAtUtc");
 
                     b.ToTable("Shifts");
                 });

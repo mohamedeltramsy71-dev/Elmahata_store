@@ -46,6 +46,17 @@ public static class ErrorCodes
     public const string BranchHasActiveUsers = "branch_has_active_users";
     public const string BranchHasOpenShift = "branch_has_open_shift";
 
+    // Terminals and shifts
+    public const string MachineKeyTaken = "machine_key_taken";
+    public const string TerminalInactive = "terminal_inactive";
+    public const string TerminalHasOpenShift = "terminal_has_open_shift";
+    public const string BranchInactive = "branch_inactive";
+    public const string ShiftAlreadyOpen = "shift_already_open";
+    public const string TerminalBusy = "terminal_busy";
+    public const string ShiftAlreadyClosed = "shift_already_closed";
+    public const string CloseNoteRequired = "close_note_required";
+    public const string UserHasOpenShift = "user_has_open_shift";
+
     // Repeated operations
     public const string IdempotencyKeyRequired = "idempotency_key_required";
     public const string InvalidIdempotencyKey = "invalid_idempotency_key";
