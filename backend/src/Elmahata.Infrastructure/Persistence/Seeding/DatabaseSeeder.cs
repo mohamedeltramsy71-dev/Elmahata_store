@@ -1,5 +1,6 @@
 using Elmahata.Application.Abstractions;
 using Elmahata.Application.Authorization;
+using Elmahata.Application.Numbering;
 using Elmahata.Application.Printing;
 using Elmahata.Application.Settings;
 using Elmahata.Domain.Branches;
@@ -51,6 +52,7 @@ public sealed class DatabaseSeeder
         await _context.SaveChangesAsync(cancellationToken);
 
         await AddMissingPrintProfilesAsync(branch.Id, cancellationToken);
+        await AddMissingSequencesAsync(branch.Id, cancellationToken);
         await AddMissingSettingsAsync(cancellationToken);
         await SyncOwnerUsersAsync(ownerRoles, requireOwner, cancellationToken);
         await _context.SaveChangesAsync(cancellationToken);
@@ -189,6 +191,20 @@ public sealed class DatabaseSeeder
         _context.PrintProfiles.AddRange(
             DefaultPrintProfiles.Create(branchId)
                 .Where(profile => !existingKinds.Contains(profile.Kind)));
+    }
+
+    // An existing sequence keeps the last number it reached.
+    private async Task AddMissingSequencesAsync(int branchId, CancellationToken cancellationToken)
+    {
+        var existingTypes = await _context.DocumentSequences
+            .Where(sequence => sequence.BranchId == branchId
+                && sequence.Year == DefaultDocumentSequences.ContinuousYear)
+            .Select(sequence => sequence.DocType)
+            .ToListAsync(cancellationToken);
+
+        _context.DocumentSequences.AddRange(
+            DefaultDocumentSequences.Create(branchId)
+                .Where(sequence => !existingTypes.Contains(sequence.DocType)));
     }
 
     private async Task AddMissingSettingsAsync(CancellationToken cancellationToken)

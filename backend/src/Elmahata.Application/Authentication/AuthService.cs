@@ -1,4 +1,6 @@
+using System.Globalization;
 using Elmahata.Application.Abstractions;
+using Elmahata.Application.Activity;
 using Elmahata.Application.Common;
 using Elmahata.Domain.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -24,6 +26,7 @@ public sealed class AuthService
     private readonly SessionSettings _settings;
     private readonly IClock _clock;
     private readonly ICurrentUser _currentUser;
+    private readonly IActivityLogger _activity;
 
     public AuthService(
         IAppDbContext context,
@@ -34,7 +37,8 @@ public sealed class AuthService
         IRefreshTokenGenerator refreshTokens,
         SessionSettings settings,
         IClock clock,
-        ICurrentUser currentUser)
+        ICurrentUser currentUser,
+        IActivityLogger activity)
     {
         _context = context;
         _userLock = userLock;
@@ -45,6 +49,7 @@ public sealed class AuthService
         _settings = settings;
         _clock = clock;
         _currentUser = currentUser;
+        _activity = activity;
     }
 
     public async Task<Result<AuthTokens>> LoginAsync(
@@ -81,7 +86,7 @@ public sealed class AuthService
 
         if (!PasswordMatches(user, password))
         {
-            user.RegisterFailedLogin(now);
+            RegisterFailedAttempt(user, now);
             await _context.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
 
@@ -96,6 +101,7 @@ public sealed class AuthService
 
         user.RegisterSuccessfulLogin(now);
         var (_, tokens) = StartSession(user, client, now);
+        Record(ActivityActions.UserSignedIn, user, ActivityActor.Of(user));
         await _context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
 
@@ -217,7 +223,7 @@ public sealed class AuthService
 
         if (!PasswordMatches(user, currentPassword))
         {
-            user.RegisterFailedLogin(now);
+            RegisterFailedAttempt(user, now);
             await _context.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
 
@@ -241,6 +247,7 @@ public sealed class AuthService
         user.RegisterSuccessfulLogin(now);
         await RevokeAllSessionsAsync(user.Id, now, cancellationToken);
         var (_, tokens) = StartSession(user, client, now);
+        Record(ActivityActions.UserPasswordChanged, user, ActivityActor.Of(user));
         await _context.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
 
@@ -271,6 +278,27 @@ public sealed class AuthService
             .Where(token => token.TokenHash == tokenHash)
             .Select(token => token.UserId)
             .SingleOrDefaultAsync(cancellationToken);
+
+    // Attempts while locked end earlier, so a lock is recorded once, when it begins.
+    private void RegisterFailedAttempt(User user, DateTime now)
+    {
+        user.RegisterFailedLogin(now);
+
+        if (user.IsLockedOut(now))
+        {
+            // Whoever guessed is not known to be the user, so the system is the actor.
+            Record(ActivityActions.UserLockedOut, user, ActivityActor.Automatic(user.BranchId));
+        }
+    }
+
+    private void Record(string action, User user, ActivityActor actor) =>
+        _activity.Add(new ActivityEntry(
+            action,
+            ActivityEntityTypes.User,
+            user.Id.ToString(CultureInfo.InvariantCulture))
+        {
+            Actor = actor,
+        });
 
     private bool PasswordMatches(User user, string password) =>
         user.PasswordHash is null

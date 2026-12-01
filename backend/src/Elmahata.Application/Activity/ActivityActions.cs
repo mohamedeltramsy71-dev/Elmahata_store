@@ -1,0 +1,28 @@
+namespace Elmahata.Application.Activity;
+
+/// <summary>
+/// The recorded operations. Records keep these values and clients filter by them,
+/// so existing values never change. Each feature adds its own.
+/// </summary>
+public static class ActivityActions
+{
+    public const string UserSignedIn = "User.SignedIn";
+    public const string UserLockedOut = "User.LockedOut";
+    public const string UserPasswordChanged = "User.PasswordChanged";
+    public const string UserCreated = "User.Created";
+    public const string UserUpdated = "User.Updated";
+    public const string UserActivated = "User.Activated";
+    public const string UserDeactivated = "User.Deactivated";
+    public const string UserPasswordReset = "User.PasswordReset";
+    public const string UserPermissionsChanged = "User.PermissionsChanged";
+    public const string RoleCreated = "Role.Created";
+    public const string RoleUpdated = "Role.Updated";
+    public const string RoleDeleted = "Role.Deleted";
+    public const string BranchCreated = "Branch.Created";
+    public const string BranchUpdated = "Branch.Updated";
+    public const string TerminalCreated = "Terminal.Created";
+    public const string TerminalUpdated = "Terminal.Updated";
+    public const string ShiftOpened = "Shift.Opened";
+    public const string ShiftCloseRejected = "Shift.CloseRejected";
+    public const string ShiftClosed = "Shift.Closed";
+}

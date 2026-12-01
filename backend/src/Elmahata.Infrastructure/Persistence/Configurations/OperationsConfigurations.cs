@@ -34,6 +34,12 @@ internal sealed class OperationsConfigurations :
         builder.HasIndex(shift => shift.CashierId).IsUnique().HasFilter(OpenShiftFilter);
         builder.HasIndex(shift => shift.TerminalId).IsUnique().HasFilter(OpenShiftFilter);
 
+        // Lists are ordered by opening time, alone or within a branch, cashier or terminal.
+        builder.HasIndex(shift => shift.OpenedAtUtc);
+        builder.HasIndex(shift => new { shift.BranchId, shift.OpenedAtUtc });
+        builder.HasIndex(shift => new { shift.CashierId, shift.OpenedAtUtc });
+        builder.HasIndex(shift => new { shift.TerminalId, shift.OpenedAtUtc });
+
         builder.HasOne<Branch>()
             .WithMany()
             .HasForeignKey(shift => shift.BranchId)

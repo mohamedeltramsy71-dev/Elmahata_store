@@ -31,7 +31,7 @@ public abstract class LoginAccount : AuditableEntity
         // A lock that has ended starts a new count.
         if (LockoutEndUtc is not null)
         {
-            ClearLockout();
+            Unlock();
         }
 
         FailedLoginCount++;
@@ -44,11 +44,12 @@ public abstract class LoginAccount : AuditableEntity
 
     public void RegisterSuccessfulLogin(DateTime nowUtc)
     {
-        ClearLockout();
+        Unlock();
         LastLoginAtUtc = nowUtc;
     }
 
-    private void ClearLockout()
+    /// <summary>Ends a lock and forgets the failed attempts.</summary>
+    public void Unlock()
     {
         FailedLoginCount = 0;
         LockoutEndUtc = null;

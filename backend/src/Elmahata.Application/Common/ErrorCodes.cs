@@ -29,6 +29,34 @@ public static class ErrorCodes
     public const string WrongCurrentPassword = "wrong_current_password";
     public const string PasswordUnchanged = "password_unchanged";
 
+    // User management
+    public const string UserNameTaken = "user_name_taken";
+    public const string EmailTaken = "email_taken";
+    public const string OwnerProtected = "owner_protected";
+    public const string CannotDeactivateSelf = "cannot_deactivate_self";
+
+    // Roles
+    public const string RoleNameTaken = "role_name_taken";
+    public const string SystemRoleLocked = "system_role_locked";
+    public const string RoleInUse = "role_in_use";
+
+    // Branches
+    public const string BranchNameTaken = "branch_name_taken";
+    public const string MainBranchProtected = "main_branch_protected";
+    public const string BranchHasActiveUsers = "branch_has_active_users";
+    public const string BranchHasOpenShift = "branch_has_open_shift";
+
+    // Terminals and shifts
+    public const string MachineKeyTaken = "machine_key_taken";
+    public const string TerminalInactive = "terminal_inactive";
+    public const string TerminalHasOpenShift = "terminal_has_open_shift";
+    public const string BranchInactive = "branch_inactive";
+    public const string ShiftAlreadyOpen = "shift_already_open";
+    public const string TerminalBusy = "terminal_busy";
+    public const string ShiftAlreadyClosed = "shift_already_closed";
+    public const string CloseNoteRequired = "close_note_required";
+    public const string UserHasOpenShift = "user_has_open_shift";
+
     // Repeated operations
     public const string IdempotencyKeyRequired = "idempotency_key_required";
     public const string InvalidIdempotencyKey = "invalid_idempotency_key";

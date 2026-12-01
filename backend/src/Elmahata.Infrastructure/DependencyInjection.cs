@@ -24,6 +24,7 @@ public static class DependencyInjection
 
         services.AddSingleton<IClock, SystemClock>();
         services.AddSingleton<IPasswordHasher, Pbkdf2PasswordHasher>();
+        services.AddSingleton<ITemporaryPasswordGenerator, TemporaryPasswordGenerator>();
         AddTokens(services);
         services.AddScoped<AuditInterceptor>();
         services.AddScoped<AppendOnlyGuard>();

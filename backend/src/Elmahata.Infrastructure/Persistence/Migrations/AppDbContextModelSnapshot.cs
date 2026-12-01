@@ -72,7 +72,11 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("BranchId");
+
                     b.HasIndex("CreatedAtUtc");
+
+                    b.HasIndex("TerminalId");
 
                     b.HasIndex("EntityType", "EntityId");
 
@@ -895,17 +899,23 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("BranchId");
-
                     b.HasIndex("CashierId")
                         .IsUnique()
                         .HasFilter("[Status] = 1");
 
                     b.HasIndex("ClosedById");
 
+                    b.HasIndex("OpenedAtUtc");
+
                     b.HasIndex("TerminalId")
                         .IsUnique()
                         .HasFilter("[Status] = 1");
+
+                    b.HasIndex("BranchId", "OpenedAtUtc");
+
+                    b.HasIndex("CashierId", "OpenedAtUtc");
+
+                    b.HasIndex("TerminalId", "OpenedAtUtc");
 
                     b.ToTable("Shifts");
                 });
@@ -958,6 +968,16 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("Elmahata.Domain.Activity.ActivityLog", b =>
                 {
+                    b.HasOne("Elmahata.Domain.Branches.Branch", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Elmahata.Domain.Terminals.Terminal", null)
+                        .WithMany()
+                        .HasForeignKey("TerminalId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("Elmahata.Domain.Identity.User", "User")
                         .WithMany()
                         .HasForeignKey("UserId")
