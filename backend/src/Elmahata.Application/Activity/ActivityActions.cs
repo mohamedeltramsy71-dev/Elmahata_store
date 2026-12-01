@@ -15,4 +15,7 @@ public static class ActivityActions
     public const string UserDeactivated = "User.Deactivated";
     public const string UserPasswordReset = "User.PasswordReset";
     public const string UserPermissionsChanged = "User.PermissionsChanged";
+    public const string RoleCreated = "Role.Created";
+    public const string RoleUpdated = "Role.Updated";
+    public const string RoleDeleted = "Role.Deleted";
 }

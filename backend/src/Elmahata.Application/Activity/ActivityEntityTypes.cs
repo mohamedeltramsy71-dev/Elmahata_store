@@ -4,4 +4,5 @@ namespace Elmahata.Application.Activity;
 public static class ActivityEntityTypes
 {
     public const string User = "User";
+    public const string Role = "Role";
 }

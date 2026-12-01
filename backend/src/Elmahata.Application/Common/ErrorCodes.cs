@@ -35,6 +35,11 @@ public static class ErrorCodes
     public const string OwnerProtected = "owner_protected";
     public const string CannotDeactivateSelf = "cannot_deactivate_self";
 
+    // Roles
+    public const string RoleNameTaken = "role_name_taken";
+    public const string SystemRoleLocked = "system_role_locked";
+    public const string RoleInUse = "role_in_use";
+
     // Repeated operations
     public const string IdempotencyKeyRequired = "idempotency_key_required";
     public const string InvalidIdempotencyKey = "invalid_idempotency_key";
