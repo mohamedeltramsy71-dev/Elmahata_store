@@ -40,6 +40,12 @@ public static class ErrorCodes
     public const string SystemRoleLocked = "system_role_locked";
     public const string RoleInUse = "role_in_use";
 
+    // Branches
+    public const string BranchNameTaken = "branch_name_taken";
+    public const string MainBranchProtected = "main_branch_protected";
+    public const string BranchHasActiveUsers = "branch_has_active_users";
+    public const string BranchHasOpenShift = "branch_has_open_shift";
+
     // Repeated operations
     public const string IdempotencyKeyRequired = "idempotency_key_required";
     public const string InvalidIdempotencyKey = "invalid_idempotency_key";

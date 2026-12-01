@@ -1,0 +1,30 @@
+using Elmahata.Application.Numbering;
+using Elmahata.Domain.Numbering;
+using Shouldly;
+
+namespace Elmahata.UnitTests.Numbering;
+
+public class DefaultDocumentSequencesTests
+{
+    [Fact]
+    public void Every_kind_of_document_has_a_continuous_sequence_of_the_branch()
+    {
+        var sequences = DefaultDocumentSequences.Create(7);
+
+        sequences.Select(sequence => sequence.DocType)
+            .ShouldBe(Enum.GetValues<DocumentType>(), ignoreOrder: true);
+        sequences.ShouldAllBe(sequence =>
+            sequence.BranchId == 7 && sequence.Year == 0 && sequence.LastNumber == 0);
+    }
+
+    [Fact]
+    public void Every_kind_of_document_has_its_own_prefix()
+    {
+        var prefixes = DefaultDocumentSequences.Create(1)
+            .Select(sequence => sequence.Prefix)
+            .ToList();
+
+        prefixes.ShouldBeUnique();
+        prefixes.ShouldAllBe(prefix => !string.IsNullOrWhiteSpace(prefix));
+    }
+}

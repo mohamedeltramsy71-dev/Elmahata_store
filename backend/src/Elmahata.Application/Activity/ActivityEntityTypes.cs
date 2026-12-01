@@ -5,4 +5,5 @@ public static class ActivityEntityTypes
 {
     public const string User = "User";
     public const string Role = "Role";
+    public const string Branch = "Branch";
 }

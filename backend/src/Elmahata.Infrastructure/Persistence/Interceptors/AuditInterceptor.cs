@@ -1,4 +1,5 @@
 using Elmahata.Application.Abstractions;
+using Elmahata.Domain.Branches;
 using Elmahata.Domain.Common;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
@@ -38,6 +39,10 @@ public sealed class AuditInterceptor : ChangeInspectionInterceptor
         property.IsModified = false;
     }
 
+    private static bool BelongsToNewBranch(EntityEntry entry) =>
+        entry.References.Any(reference =>
+            reference.TargetEntry is { Entity: Branch, State: EntityState.Added });
+
     private void Stamp(EntityEntry<AuditableEntity> entry, DateTime now)
     {
         if (entry.State == EntityState.Added)
@@ -59,6 +64,13 @@ public sealed class AuditInterceptor : ChangeInspectionInterceptor
     private void ApplyBranch(EntityEntry<IBranchOwned> entry)
     {
         if (entry.State is not (EntityState.Added or EntityState.Modified or EntityState.Deleted))
+        {
+            return;
+        }
+
+        // A branch that is being created together with its data has no id and no staff yet,
+        // so whoever may create it also writes that data.
+        if (entry.State == EntityState.Added && BelongsToNewBranch(entry))
         {
             return;
         }

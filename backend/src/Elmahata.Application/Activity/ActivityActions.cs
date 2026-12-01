@@ -18,4 +18,6 @@ public static class ActivityActions
     public const string RoleCreated = "Role.Created";
     public const string RoleUpdated = "Role.Updated";
     public const string RoleDeleted = "Role.Deleted";
+    public const string BranchCreated = "Branch.Created";
+    public const string BranchUpdated = "Branch.Updated";
 }
