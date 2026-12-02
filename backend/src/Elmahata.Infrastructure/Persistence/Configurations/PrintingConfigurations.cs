@@ -23,6 +23,9 @@ internal sealed class PrintingConfigurations :
             .IsUnique()
             .HasFilter("[IsDefault] = 1");
 
+        // A name is used once per kind in a branch.
+        builder.HasIndex(profile => new { profile.BranchId, profile.Kind, profile.Name }).IsUnique();
+
         builder.HasOne(profile => profile.Branch)
             .WithMany()
             .HasForeignKey(profile => profile.BranchId)

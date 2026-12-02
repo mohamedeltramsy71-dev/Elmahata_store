@@ -57,6 +57,11 @@ public static class ErrorCodes
     public const string CloseNoteRequired = "close_note_required";
     public const string UserHasOpenShift = "user_has_open_shift";
 
+    // Print profiles
+    public const string PrintProfileNameTaken = "print_profile_name_taken";
+    public const string PrintProfileIsDefault = "print_profile_is_default";
+    public const string PrintProfileInactive = "print_profile_inactive";
+
     // Repeated operations
     public const string IdempotencyKeyRequired = "idempotency_key_required";
     public const string InvalidIdempotencyKey = "invalid_idempotency_key";

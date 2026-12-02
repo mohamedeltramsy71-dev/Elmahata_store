@@ -717,6 +717,9 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                         .IsUnique()
                         .HasFilter("[IsDefault] = 1");
 
+                    b.HasIndex("BranchId", "Kind", "Name")
+                        .IsUnique();
+
                     b.ToTable("PrintProfiles");
                 });
 
