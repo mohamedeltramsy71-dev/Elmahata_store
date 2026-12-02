@@ -8,6 +8,8 @@ internal static class PrintProfileRegistration
     {
         services.AddScoped<PrintProfileReader>();
         services.AddScoped<PrintProfileService>();
+        services.AddScoped<TerminalPrinterReader>();
+        services.AddScoped<TerminalPrinterService>();
 
         return services;
     }

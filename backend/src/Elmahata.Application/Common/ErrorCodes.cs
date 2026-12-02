@@ -61,6 +61,7 @@ public static class ErrorCodes
     public const string PrintProfileNameTaken = "print_profile_name_taken";
     public const string PrintProfileIsDefault = "print_profile_is_default";
     public const string PrintProfileInactive = "print_profile_inactive";
+    public const string PrintProfileInUse = "print_profile_in_use";
 
     // Repeated operations
     public const string IdempotencyKeyRequired = "idempotency_key_required";

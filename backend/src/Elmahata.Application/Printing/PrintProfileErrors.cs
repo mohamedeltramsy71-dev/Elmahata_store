@@ -22,6 +22,10 @@ public static class PrintProfileErrors
         "القالب موقوف، فلا يمكن جعله افتراضياً.",
         ErrorCodes.PrintProfileInactive);
 
+    public static Error InUse { get; } = Error.Conflict(
+        "القالب مستخدم في طابعة جهاز. غيّر قالب الجهاز أولاً.",
+        ErrorCodes.PrintProfileInUse);
+
     public static Error BranchUnavailable { get; } = Field("branchId", "الفرع غير موجود.");
 
     public static Error NotReceipt { get; } = Field("profile", "اللوجو للإيصال فقط.");

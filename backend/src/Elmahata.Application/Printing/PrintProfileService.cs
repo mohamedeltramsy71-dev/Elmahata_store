@@ -186,6 +186,11 @@ public sealed class PrintProfileService
             return Result.Failure(PrintProfileErrors.IsDefault);
         }
 
+        if (await _context.TerminalPrinters.AnyAsync(printer => printer.PrintProfileId == id, cancellationToken))
+        {
+            return Result.Failure(PrintProfileErrors.InUse);
+        }
+
         Record(
             ActivityActions.PrintProfileDeleted,
             loaded.Profile,
