@@ -1,6 +1,8 @@
 using System.Globalization;
 using Elmahata.Application.Abstractions;
 using Elmahata.Application.Authentication;
+using Elmahata.Application.Numbering;
+using Elmahata.Infrastructure.Numbering;
 using Elmahata.Infrastructure.Persistence;
 using Elmahata.Infrastructure.Persistence.Interceptors;
 using Elmahata.Infrastructure.Persistence.Seeding;
@@ -32,6 +34,7 @@ public static class DependencyInjection
         services.AddDbContext<AppDbContext>(ConfigureDatabase);
         services.AddScoped<IAppDbContext>(provider => provider.GetRequiredService<AppDbContext>());
         services.AddScoped<IUserLock, UserRowLock>();
+        services.AddScoped<IDocumentNumberService, DocumentNumberService>();
         services.AddSingleton<ISaveConflictDetector, SaveConflictDetector>();
         services.AddScoped<IDatabasePing, DatabasePing>();
         services.AddScoped<DatabaseSeeder>();
