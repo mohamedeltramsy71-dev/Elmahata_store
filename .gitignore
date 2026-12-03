@@ -59,3 +59,5 @@ dist/
 Thumbs.db
 Desktop.ini
 .DS_Store
+docs/deploy/artifacts/
+docs/deploy/artifacts/

@@ -1,0 +1,176 @@
+using System.Net;
+using System.Reflection;
+using System.Text.RegularExpressions;
+using Elmahata.API.Controllers;
+using Elmahata.API.Security;
+using Elmahata.Application.Authorization;
+using Elmahata.IntegrationTests.Support;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Routing;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.DependencyInjection;
+using Shouldly;
+
+namespace Elmahata.IntegrationTests;
+
+/// <summary>
+/// Gates for the whole API: every endpoint is protected, and every permission code that an
+/// endpoint asks for exists in the catalog.
+/// </summary>
+[Collection(DatabaseTestGroup.Name)]
+public partial class PlatformQualityTests : AccessTest
+{
+    // The only endpoints a client may call without signing in.
+    private static readonly string[] AnonymousEndpoints =
+    [
+        "GET api/v1/app/info",
+        "POST api/v1/auth/login",
+        "POST api/v1/auth/refresh",
+        "POST api/v1/auth/logout",
+    ];
+
+    // The only endpoints that need no permission, just a signed-in user.
+    private static readonly string[] SignedInOnlyActions =
+    [
+        "AuthController.ChangePassword",
+        "AuthController.Me",
+    ];
+
+    public PlatformQualityTests(ApiFactory factory)
+        : base(factory)
+    {
+    }
+
+    [Fact]
+    public void Every_action_asks_for_a_permission_or_is_a_declared_exception()
+    {
+        var unprotected = new List<string>();
+
+        foreach (var (type, method) in Actions())
+        {
+            var name = $"{type.Name}.{method.Name}";
+            var anonymous = Has<AllowAnonymousAttribute>(type, method);
+            var permission = Has<HasPermissionAttribute>(type, method);
+
+            if (anonymous && permission)
+            {
+                unprotected.Add($"{name}: both anonymous and permission");
+            }
+            else if (anonymous)
+            {
+                // Checked against the route table in the next test.
+            }
+            else if (!permission && !SignedInOnlyActions.Contains(name))
+            {
+                unprotected.Add($"{name}: no permission");
+            }
+        }
+
+        unprotected.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void Signed_in_only_actions_are_the_declared_ones()
+    {
+        var found = Actions()
+            .Where(action => !Has<AllowAnonymousAttribute>(action.Type, action.Method)
+                && !Has<HasPermissionAttribute>(action.Type, action.Method))
+            .Select(action => $"{action.Type.Name}.{action.Method.Name}")
+            .Order()
+            .ToList();
+
+        found.ShouldBe(SignedInOnlyActions.Order().ToList());
+    }
+
+    [Fact]
+    public void Every_permission_code_an_endpoint_asks_for_is_in_the_catalog()
+    {
+        var catalog = PermissionCatalog.All.Select(item => item.Code).ToHashSet(StringComparer.Ordinal);
+        var unknown = new List<string>();
+
+        foreach (var (type, method) in Actions())
+        {
+            foreach (var attribute in Attributes<HasPermissionAttribute>(type, method))
+            {
+                var code = attribute.Policy![HasPermissionAttribute.PolicyPrefix.Length..];
+
+                if (!catalog.Contains(code))
+                {
+                    unknown.Add($"{type.Name}.{method.Name}: {code}");
+                }
+            }
+        }
+
+        unknown.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void Anonymous_endpoints_are_exactly_the_declared_ones()
+    {
+        var anonymous = Endpoints()
+            .Where(endpoint => endpoint.Metadata.GetMetadata<IAllowAnonymous>() is not null)
+            .Select(Describe)
+            .Order()
+            .ToList();
+
+        anonymous.ShouldBe(AnonymousEndpoints.Order().ToList());
+    }
+
+    [Fact]
+    public async Task Every_other_endpoint_refuses_a_request_without_a_token()
+    {
+        var protectedEndpoints = Endpoints()
+            .Where(endpoint => endpoint.Metadata.GetMetadata<IAllowAnonymous>() is null)
+            .ToList();
+        protectedEndpoints.ShouldNotBeEmpty();
+        using var client = Factory.CreateClient();
+        var answered = new List<string>();
+
+        foreach (var endpoint in protectedEndpoints)
+        {
+            var method = endpoint.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods.First();
+            var path = "/" + RouteParameter().Replace(endpoint.RoutePattern.RawText!, "1");
+            using var request = new HttpRequestMessage(new HttpMethod(method), new Uri(path, UriKind.Relative));
+            using var response = await client.SendAsync(request, Token);
+
+            if (response.StatusCode != HttpStatusCode.Unauthorized)
+            {
+                answered.Add($"{method} {path}: {(int)response.StatusCode}");
+            }
+        }
+
+        answered.ShouldBeEmpty();
+    }
+
+    [GeneratedRegex(@"\{[^}]+\}")]
+    private static partial Regex RouteParameter();
+
+    private static IEnumerable<(Type Type, MethodInfo Method)> Actions() =>
+        typeof(ApiControllerBase).Assembly.GetTypes()
+            .Where(type => !type.IsAbstract && typeof(ControllerBase).IsAssignableFrom(type))
+            .SelectMany(type => type
+                .GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
+                .Where(method => method.GetCustomAttributes<HttpMethodAttribute>(inherit: true).Any())
+                .Select(method => (type, method)));
+
+    private static bool Has<T>(Type type, MethodInfo method)
+        where T : Attribute =>
+        Attributes<T>(type, method).Any();
+
+    private static IEnumerable<T> Attributes<T>(Type type, MethodInfo method)
+        where T : Attribute =>
+        method.GetCustomAttributes<T>(inherit: true)
+            .Concat(type.GetCustomAttributes<T>(inherit: true));
+
+    private List<RouteEndpoint> Endpoints() =>
+        Factory.Services.GetRequiredService<EndpointDataSource>().Endpoints
+            .OfType<RouteEndpoint>()
+            .Where(endpoint => endpoint.RoutePattern.RawText!.StartsWith("api/", StringComparison.OrdinalIgnoreCase))
+            .ToList();
+
+    private static string Describe(RouteEndpoint endpoint) =>
+        $"{endpoint.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods.First()} "
+        + endpoint.RoutePattern.RawText!.ToLowerInvariant();
+}

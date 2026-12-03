@@ -8,6 +8,8 @@ public class TestDatabaseGuardTests
     [Theory]
     [InlineData("Server=unused;Database=Elmahata")]
     [InlineData("Server=unused;Database=Elmahata_Test_Copy")]
+    [InlineData("Server=unused;Database=Elmahata_test")]
+    [InlineData("Server=unused;Initial Catalog=Elmahata")]
     [InlineData("Server=unused")]
     public void Other_databases_are_refused(string connectionString)
     {
@@ -15,10 +17,11 @@ public class TestDatabaseGuardTests
             () => TestDatabaseGuard.EnsureTestDatabase(connectionString));
     }
 
-    [Fact]
-    public void Test_database_is_accepted()
+    [Theory]
+    [InlineData("Server=unused;Database=Elmahata_Test")]
+    [InlineData("Server=unused;Initial Catalog=Elmahata_Test")]
+    public void Test_database_is_accepted(string connectionString)
     {
-        Should.NotThrow(
-            () => TestDatabaseGuard.EnsureTestDatabase("Server=unused;Database=Elmahata_Test"));
+        Should.NotThrow(() => TestDatabaseGuard.EnsureTestDatabase(connectionString));
     }
 }
