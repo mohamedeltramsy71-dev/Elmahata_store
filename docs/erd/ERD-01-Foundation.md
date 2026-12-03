@@ -2,7 +2,7 @@
 
 > المشروع: نظام محل إكسسوارات الموبايلات (WPF + Angular + ASP.NET Core 8 + SQL Server)
 > المرجع: وثيقة المتطلبات v4
-> الحالة: **الإصدار 4** — نموذج البيانات المعتمد للبناء الجديد (20 جدولاً). الخطة التنفيذية: `docs/plans/PLAN-01-Foundation.md`.
+> الحالة: **الإصدار 5** — نموذج البيانات كما نُفِّذ في المجموعة 1 (20 جدولاً، و21 في القاعدة مع `__EFMigrationsHistory`). الخطة التنفيذية: `docs/plans/PLAN-01-Foundation.md`. تعديلات الإصدار 5 على الإصدار 4 مجمَّعة في القسم 9.
 
 ---
 
@@ -12,7 +12,7 @@
 |---|---|
 | المستودع (GitHub) | https://github.com/mohamedeltramsy71-dev/Elmahata_store.git |
 | الباك إند | داخل فولدر `backend/` (مشاريع `Elmahata.Domain/Application/Infrastructure/API` وثلاثة مشاريع اختبار) |
-| الوثائق | `docs/erd/` (هذا الملف) و`docs/plans/` |
+| الوثائق | `docs/erd/` (هذا الملف) و`docs/plans/` و`docs/deploy/` (النشر) و`docs/PROJECT-STATE.md` |
 | الرفع | أول بأول: commit مستقل لكل خطوة، والهيكل الكامل في `PLAN-01-Foundation.md` (القسم 4) |
 
 ---
@@ -44,7 +44,7 @@
 | التواريخ | `datetime2` بتوقيت UTC، والعرض بتوقيت Africa/Cairo |
 | الـ Enums | `tinyint` في القاعدة، ونص في الـ API |
 | الحذف | Soft Delete (`IsDeleted`) للجداول الرئيسية **ما عدا `Users`** (يُعطَّل بـ `IsActive` ولا يُحذف)، مع Query Filter |
-| التتبع | `CreatedAtUtc`، `CreatedById`، `UpdatedAtUtc`، `UpdatedById` في الجداول التي يعدّلها المستخدمون |
+| التتبع | `CreatedAtUtc`، `CreatedById`، `UpdatedAtUtc`، `UpdatedById` في **كل** جدول Auditable (`Branches` و`Users` و`CustomerAccounts` و`Terminals` و`Shifts` و`PrintProfiles`)، وتُملأ تلقائياً من الـ Interceptor |
 | التزامن | `RowVersion` للجداول الحساسة (الورديات، التسلسلات، المخزون لاحقاً) |
 | الفرع | كل جدول تشغيلي يحمل `BranchId` (الفواتير، الورديات، الخزنة، المخزون ...) |
 | أسماء الأعمدة | إنجليزي PascalCase، والوصف بالعربي في هذه الوثيقة |
@@ -94,7 +94,8 @@ erDiagram
 | Phone | nvarchar(20) | نعم | |
 | IsMain | bit | لا | فرع واحد فقط `IsMain = 1` |
 | IsActive | bit | لا | |
-| CreatedAtUtc | datetime2 | لا | |
+| CreatedAtUtc / CreatedById | datetime2 / int | | أعمدة التتبع الأربعة |
+| UpdatedAtUtc / UpdatedById | datetime2 / int | نعم | |
 
 **Seed:** فرع واحد باسم «الفرع الرئيسي».
 
@@ -163,8 +164,8 @@ erDiagram
 | الكود | المعنى | Owner فقط؟ |
 |---|---|---|
 | `Sales.SellBelowMinPrice` | البيع بأقل من الحد الأدنى | نعم |
-| `Invoices.EditApproved` | تعديل فاتورة معتمدة | نعم (افتراضي) |
-| `Invoices.CancelApproved` | إلغاء فاتورة معتمدة | نعم (افتراضي) |
+| `Invoices.EditApproved` | تعديل فاتورة معتمدة | لا (يمنحها الصاحب لمن يريد) |
+| `Invoices.CancelApproved` | إلغاء فاتورة معتمدة | لا (يمنحها الصاحب لمن يريد) |
 | `Stock.Adjust` | تعديل كمية المخزون | لا |
 | `Discounts.Apply` | منح خصم على الفاتورة | لا |
 | `Reports.ViewProfit` | رؤية الأرباح | لا |
@@ -173,6 +174,12 @@ erDiagram
 | `Terminals.View` | عرض أجهزة الكاشير | لا |
 | `Shifts.View` | عرض الورديات | لا |
 | `Printing.Use` | استخدام إعدادات الطباعة من الكاشير (`print-config`) | لا |
+| `Shifts.Open` / `Shifts.Close` | فتح وإغلاق وردية | لا |
+| `Users.Manage` | إدارة الموظفين والأدوار والصلاحيات | نعم |
+| `ActivityLogs.View` | عرض سجل النشاط | نعم |
+| `Settings.View` / `Settings.Update` | عرض وتعديل الإعدادات والفروع وقوالب الطباعة وطابعات الأجهزة | لا |
+
+الكتالوج المنفَّذ: 140 صلاحية (104 Desktop و36 Web)، مصدرها الوحيد `PermissionCatalog`، وصلاحيات الصاحب فقط هي: `Users.Manage` و`ActivityLogs.View` و`Terminals.Manage` و`Shifts.CloseAny` و`Sales.SellBelowMinPrice`.
 
 ---
 
@@ -231,7 +238,8 @@ erDiagram
 | Name | nvarchar(100) | لا | مثل «كاشير 1» |
 | MachineKey | nvarchar(100) | لا | فريد، يُولَّد عند أول تشغيل على الجهاز |
 | IsActive | bit | لا | |
-| CreatedAtUtc | datetime2 | لا | |
+| CreatedAtUtc / CreatedById | datetime2 / int | | أعمدة التتبع الأربعة |
+| UpdatedAtUtc / UpdatedById | datetime2 / int | نعم | |
 
 ---
 
@@ -244,6 +252,7 @@ erDiagram
 | TerminalId | int FK | لا | |
 | CashierId | int FK → Users | لا | |
 | OpenedAtUtc | datetime2 | لا | |
+| CreatedAtUtc / CreatedById | datetime2 / int | | أعمدة التتبع الأربعة، وكذلك `UpdatedAtUtc / UpdatedById` (نعم) |
 | OpeningCash | decimal(18,2) | لا | الرصيد الافتتاحي في الدرج |
 | ClosedAtUtc | datetime2 | نعم | |
 | ClosedById | int FK → Users | نعم | |
@@ -281,7 +290,7 @@ erDiagram
 | IpAddress | nvarchar(45) | نعم | |
 
 **فهارس:** `(EntityType, EntityId)`، و`(UserId, CreatedAtUtc)`، و`(CreatedAtUtc)`.
-**الحماية:** لا `UPDATE` ولا `DELETE` من التطبيق، ويُفضّل منع ذلك على مستوى القاعدة (حساب التطبيق بلا صلاحية حذف/تعديل على الجدول).
+**الحماية:** لا `UPDATE` ولا `DELETE` من التطبيق (يرفضهما الـ Interceptor)، ويُمنعان على مستوى القاعدة في الإنتاج بـ `DENY UPDATE, DELETE` لحساب التشغيل (`docs/deploy/sql/01-app-login.sql`). `BranchId` و`TerminalId` مفاتيح أجنبية فعلية. الصاحب فقط يقرأ السجل، وتُسجَّل فيه كل محاولة إغلاق وردية.
 
 **العمليات المطلوب تسجيلها (SHP-46):** إضافة منتج، تعديل سعر، خصم، إلغاء فاتورة، مرتجع، تعديل كمية، استلام فلوس من عميل، فتح وإغلاق وردية، وتعديل الصلاحيات.
 
@@ -299,9 +308,10 @@ erDiagram
 | HeightMm | decimal(6,2) | نعم | |
 | IsDefault | bit | لا | |
 | IsActive | bit | لا | |
-| CreatedAtUtc / UpdatedAtUtc | datetime2 | | |
+| CreatedAtUtc / CreatedById | datetime2 / int | | أعمدة التتبع الأربعة |
+| UpdatedAtUtc / UpdatedById | datetime2 / int | نعم | | |
 
-**قيد:** Unique Filtered على `(BranchId, Kind) WHERE IsDefault = 1`.
+**قيود:** Unique Filtered على `(BranchId, Kind) WHERE IsDefault = 1`، وفريد على `(BranchId, Kind, Name)`. النوع والفرع لا يتغيّران بعد الإنشاء، وأول قالب من نوعه في الفرع يصبح الافتراضي.
 **اسم الطابعة** لا يُحفظ هنا بل في `TerminalPrinters` (4.19) لكل جهاز، لأن أجهزة الكاشير تختلف في أسماء الطابعات (مثل Xprinter XP-370B).
 
 ### 4.13 `BarcodeLabelSettings` — تفاصيل الملصق (1:1 مع PrintProfiles)
@@ -352,7 +362,8 @@ erDiagram
 | Value | nvarchar(2000) | نعم | |
 
 **قيد:** فريد على `(BranchId, Key)`.
-**المفاتيح المسموحة فقط:** `StoreName`, `StorePhone`, `Currency` (الافتراضي `EGP`), `TaxEnabled` (الافتراضي `false`), `TaxRate` (الافتراضي `0`), `BusinessDayStartHour` (الافتراضي `0`، لأن المحل يقفل 12 منتصف الليل بتوقيت القاهرة). وقيمها تُطبَّع عند الحفظ.
+**المفاتيح المسموحة فقط:** `StoreName`, `StorePhone`, `Currency` (الافتراضي `EGP`), `TaxEnabled` (الافتراضي `false`), `TaxRate` (الافتراضي `0`), `BusinessDayStartHour` (الافتراضي `0`، لأن المحل يقفل 12 منتصف الليل بتوقيت القاهرة). وقيمها تُطبَّع عند الحفظ: الاسم 1–100، الهاتف أرقام و`+` ومسافة وشرطة حتى 20، العملة 3 حروف كبيرة، الضريبة 0–100 بخانتين عشريتين، بداية اليوم 0–23.
+**القراءة:** تجاوز الفرع ثم العام ثم الافتراضي. الجدول بلا Query Filter، والخدمة هي التي تقيّد موظف الفرع بفرعه. `null` يزيل تجاوز الفرع، ولا يُحذف الإعداد العام.
 
 ---
 
@@ -369,9 +380,9 @@ erDiagram
 | RowVersion | rowversion | لا | |
 
 **قيد:** فريد على `(BranchId, DocType, Year)`.
-**الصيغة:** `{Prefix}{Year}-{Number:000000}`، وعند `Year = 0` يُحذف جزء السنة فيطلع `S-000001`.
+**الصيغة:** `{Prefix}{Year}-{Number:000000}`، وعند `Year = 0` يُحذف جزء السنة فيطلع `S-000001`. التنفيذ الحالي يستخدم `Year = 0` فقط (ترقيم متصل بلا إعادة سنوية)، والـ Seeder وإضافة فرع جديد ينشئان صفاً لكل نوع مستند، وغياب الصف يرمي استثناء ولا يُنشأ عند الطلب.
 **البادئات:** `S` فاتورة بيع، `P` شراء، `SR` مرتجع بيع، `PR` مرتجع شراء، `SH` شحن، `W` طلب موقع، `EX` استبدال.
-**الزيادة** تتم داخل المعاملة نفسها التي تحفظ المستند (`UPDATE ... OUTPUT inserted.LastNumber`) لضمان عدم تكرار الرقم مع وجود أكثر من كاشير.
+**الزيادة** تتم داخل المعاملة نفسها التي تحفظ المستند (`UPDATE ... OUTPUT inserted.LastNumber`) لضمان عدم تكرار الرقم مع وجود أكثر من كاشير، وتخدمها `IDocumentNumberService` التي ترفض العمل خارج معاملة (مُثبت باختبار 50 معاملة متوازية). في المجموعة 4: تُؤخذ الأرقام آخر المعاملة لتقليل خطر الـ deadlock.
 
 ### 4.17 `CustomerAccounts` — حسابات عملاء الموقع
 
@@ -380,7 +391,7 @@ erDiagram
 | العمود | النوع | Null | ملاحظات |
 |---|---|---|---|
 | Id | int PK | لا | |
-| CustomerId | int FK → Customers | لا | فريد (1:1)، والجدول في المجموعة 4 |
+| CustomerId | int | لا | فريد (1:1). لا Foreign Key حتى المجموعة 4 التي تنشئ `Customers` |
 | Email | nvarchar(256) | لا | فريد |
 | PasswordHash | nvarchar(500) | نعم | `NULL` لمن دخل بجوجل فقط |
 | GoogleSubject | nvarchar(100) | نعم | فريد (Filtered) |
@@ -459,8 +470,12 @@ erDiagram
 16. أدوار الصاحب مخفية ومقفولة (لا تظهر في القوائم ولا تُعدَّل أو تُحذف من الـ API).
 17. اسم دور النظام (`Cashier`) مقفول ولا يُحذف، ولا يُحذف دور معيَّن لموظفين.
 18. الـ Seeder يمنح قالب `Cashier` الصلاحيات **الجديدة فقط**، فلا يمسح تعديلات الصاحب على الدور.
-19. الكيانات التشغيلية (`Terminal`, `Shift`, `PrintProfile`) تطبّق `IBranchOwned`، وفلتر عام يعزل الفروع، و`BranchId` يُملأ تلقائياً عند الإنشاء.
+19. الكيانات التشغيلية (`Terminal`, `Shift`, `PrintProfile`) و`ActivityLog` تطبّق `IBranchOwned`، وفلتر عام يعزل الفروع، و`BranchId` يُملأ تلقائياً عند الإنشاء. موظف الفرع لا يرى ولا يعدّل موارد فرع آخر (النتيجة `404`)، والصاحب يرى كل الفروع.
 20. العمليات المالية (المجموعات 3 و4 وما بعدها) تدعم `Idempotency-Key` لمنع تكرارها عند إعادة المحاولة.
+21. لا يُعطَّل فرع به موظفون فعّالون أو وردية مفتوحة، ولا جهاز عليه وردية مفتوحة، ولا موظف بوردية مفتوحة (ولا يُنقل لفرع آخر).
+22. ملاحظة الإغلاق إلزامية عند وجود فرق بين المتوقع والفعلي، وكل محاولة إغلاق تُسجَّل ويراجعها الصاحب. الكاشير يرى المتوقع والفرق بعد الإغلاق فقط، ويرى ورديته فقط.
+23. قالب الطباعة لا يُحذف وهو الافتراضي أو مستخدَم في طابعة جهاز، والحذف حقيقي و`IsActive` يتغيّر بالتعديل.
+24. اسم المستخدم ونوعه لا يتغيّران بعد الإنشاء، ونطاق الدور ثابت، والدور يحتاج صلاحية واحدة على الأقل.
 
 ---
 
@@ -495,6 +510,23 @@ erDiagram
 
 ---
 
-## 8. الخطوة التالية
+## 8. تعديلات التنفيذ على الإصدار 4 (الإصدار 5)
 
-ننتقل إلى **المجموعة 2: المنتجات والمخزون**.
+| # | التعديل | سببه |
+|---|---|---|
+| 1 | أعمدة التتبع الأربعة على كل جدول Auditable | قرار قبل 2.1 |
+| 2 | `CustomerAccounts.CustomerId` إجباري وفريد بدون Foreign Key | `Customers` تأتي في المجموعة 4 |
+| 3 | `Invoices.EditApproved` و`Invoices.CancelApproved` تُمنحان | قرار قبل 2.6: الصاحب يقرر |
+| 4 | كتالوج الصلاحيات: 140 صلاحية، وصاحب فقط: 5 | 2.6 |
+| 5 | `ActivityLogs.BranchId` و`TerminalId` مفاتيح أجنبية، وفلتر الفرع على السجل | 5.1 |
+| 6 | فريد على `PrintProfiles (BranchId, Kind, Name)` | 6.1 (Migration `AddPrintProfileNameIndex`) |
+| 7 | مفاتيح `AppSettings` المسموحة وتطبيع القيم وتجاوز الفرع | 6.3 |
+| 8 | ترقيم متصل (`Year = 0`) وخدمة ترقيم بمعاملة إلزامية | 5.4 و6.4 |
+| 9 | `DENY UPDATE, DELETE` على `ActivityLogs` في الإنتاج | 7.3 |
+| 10 | القواعد 21 إلى 24 | 5.2 إلى 5.5 و6.1 |
+
+---
+
+## 9. الخطوة التالية
+
+ننتقل إلى **المجموعة 2: المنتجات والمخزون** بعد مراجعة ERD لها.
