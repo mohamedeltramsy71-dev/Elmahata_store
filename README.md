@@ -42,6 +42,7 @@ dotnet test
 ## التوثيق
 
 - [حالة المشروع](docs/PROJECT-STATE.md)
+- [هيكل المشروع وأماكن الملفات](docs/PROJECT-STRUCTURE.md)
 - [خطة المجموعة 1](docs/plans/PLAN-01-Foundation.md)
 - [ERD المجموعة 1](docs/erd/ERD-01-Foundation.md)
 - [وثيقة المتطلبات v4](docs/v4.pdf)
