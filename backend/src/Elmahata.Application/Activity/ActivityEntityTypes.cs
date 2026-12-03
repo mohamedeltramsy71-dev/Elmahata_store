@@ -8,4 +8,6 @@ public static class ActivityEntityTypes
     public const string Branch = "Branch";
     public const string Terminal = "Terminal";
     public const string Shift = "Shift";
+    public const string PrintProfile = "PrintProfile";
+    public const string Settings = "Settings";
 }

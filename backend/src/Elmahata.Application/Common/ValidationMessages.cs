@@ -12,6 +12,11 @@ public static class ValidationMessages
     public const string MinItems = "اختر عنصراً واحداً على الأقل.";
     public const string CashAmount =
         "اكتب مبلغاً من صفر إلى مليار، بخانتين عشريتين على الأكثر.";
+    public const string Millimeters =
+        "اكتب مقاساً بالمليمتر أكبر من صفر وحتى 1000، بخانتين عشريتين على الأكثر.";
+    public const string MillimetersOrZero =
+        "اكتب مقاساً بالمليمتر من صفر إلى 1000، بخانتين عشريتين على الأكثر.";
+    public const string EnumValue = "القيمة المختارة غير صحيحة.";
     public const string Email = "البريد الإلكتروني غير صحيح.";
     public const string DateTimeWithZone =
         "اكتب التاريخ والوقت مع المنطقة الزمنية، مثل 2026-01-05T10:00:00Z.";

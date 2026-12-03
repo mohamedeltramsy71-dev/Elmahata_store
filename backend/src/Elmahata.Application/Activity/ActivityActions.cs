@@ -22,7 +22,16 @@ public static class ActivityActions
     public const string BranchUpdated = "Branch.Updated";
     public const string TerminalCreated = "Terminal.Created";
     public const string TerminalUpdated = "Terminal.Updated";
+    public const string TerminalPrinterChanged = "Terminal.PrinterChanged";
+    public const string TerminalPrinterRemoved = "Terminal.PrinterRemoved";
     public const string ShiftOpened = "Shift.Opened";
     public const string ShiftCloseRejected = "Shift.CloseRejected";
     public const string ShiftClosed = "Shift.Closed";
+    public const string SettingsUpdated = "Settings.Updated";
+    public const string PrintProfileCreated = "PrintProfile.Created";
+    public const string PrintProfileUpdated = "PrintProfile.Updated";
+    public const string PrintProfileDeleted = "PrintProfile.Deleted";
+    public const string PrintProfileDefaultChanged = "PrintProfile.DefaultChanged";
+    public const string PrintProfileLogoChanged = "PrintProfile.LogoChanged";
+    public const string PrintProfileLogoRemoved = "PrintProfile.LogoRemoved";
 }
