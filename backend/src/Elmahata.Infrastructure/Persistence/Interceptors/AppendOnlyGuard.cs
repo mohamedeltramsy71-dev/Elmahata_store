@@ -1,20 +1,21 @@
-using Elmahata.Domain.Activity;
+using Elmahata.Domain.Common;
 using Microsoft.EntityFrameworkCore;
 
 namespace Elmahata.Infrastructure.Persistence.Interceptors;
 
-/// <summary>Activity logs can only be added.</summary>
+/// <summary>Entities marked as append only can only be added.</summary>
 public sealed class AppendOnlyGuard : ChangeInspectionInterceptor
 {
     protected override void Inspect(DbContext context)
     {
         var changed = context.ChangeTracker
-            .Entries<ActivityLog>()
-            .Any(entry => entry.State is EntityState.Modified or EntityState.Deleted);
+            .Entries<IAppendOnly>()
+            .FirstOrDefault(entry => entry.State is EntityState.Modified or EntityState.Deleted);
 
-        if (changed)
+        if (changed is not null)
         {
-            throw new InvalidOperationException("Activity logs cannot be changed or deleted.");
+            throw new InvalidOperationException(
+                $"{changed.Metadata.ClrType.Name} is append only and cannot be changed or deleted.");
         }
     }
 }

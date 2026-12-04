@@ -1,9 +1,10 @@
+using Elmahata.Domain.Common;
 using Elmahata.Domain.Identity;
 
 namespace Elmahata.Domain.Activity;
 
 /// <summary>An audit record. Records are only added, never changed or deleted.</summary>
-public class ActivityLog
+public class ActivityLog : IAppendOnly
 {
     public long Id { get; init; }
 
