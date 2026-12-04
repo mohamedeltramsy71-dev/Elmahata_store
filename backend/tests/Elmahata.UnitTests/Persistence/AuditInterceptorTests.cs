@@ -117,7 +117,9 @@ public class AuditInterceptorTests
 
         auditable.ShouldBe(new[]
         {
-            "Branch", "CustomerAccount", "PrintProfile", "Shift", "Terminal", "User",
+            "Branch", "Brand", "Category", "CustomerAccount", "ImportBatch", "PrintProfile",
+            "Product", "ProductUnit", "ProductVariant", "Shift", "StockCount", "Terminal", "User",
+            "VariantAttribute", "VariantAttributeValue",
         });
     }
 

@@ -24,7 +24,7 @@ public class AppendOnlyTests
     {
         var names = AppendOnlyTypes().Select(type => type.Name).Order().ToArray();
 
-        names.ShouldBe(new[] { "ActivityLog" });
+        names.ShouldBe(new[] { "ActivityLog", "StockMovement" });
     }
 
     [Fact]
