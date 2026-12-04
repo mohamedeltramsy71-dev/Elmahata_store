@@ -2,6 +2,7 @@ using System.Globalization;
 using Elmahata.Application.Abstractions;
 using Elmahata.Application.Authentication;
 using Elmahata.Application.Numbering;
+using Elmahata.Application.Time;
 using Elmahata.Infrastructure.Numbering;
 using Elmahata.Infrastructure.Persistence;
 using Elmahata.Infrastructure.Persistence.Interceptors;
@@ -25,6 +26,7 @@ public static class DependencyInjection
         ArgumentNullException.ThrowIfNull(services);
 
         services.AddSingleton<IClock, SystemClock>();
+        services.AddScoped<IBusinessCalendarProvider, BusinessCalendarProvider>();
         services.AddSingleton<IPasswordHasher, Pbkdf2PasswordHasher>();
         services.AddSingleton<ITemporaryPasswordGenerator, TemporaryPasswordGenerator>();
         AddTokens(services);

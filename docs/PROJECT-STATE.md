@@ -208,7 +208,7 @@
 ## بنود مفتوحة
 
 - حماية `main` غير مفروضة لأن الريبو private على الخطة الحالية: نلتزم يدوياً بـ Pull Request لكل مرحلة و CI أخضر.
-- `BusinessCalendar`: تسجيله في DI وربطه بإعداد `BusinessDayStartHour` (الإعداد يُحفظ منذ 6.3 لكنه غير موصول).
+- `BusinessDayStartHour`: التقويم يقرأ القيمة العامة فقط (الخطوة 0.4 من المجموعة 2)، وتجاوز الفرع يُحفظ بدون تأثير.
 - `AuditInterceptor` لا يحوّل `Remove()` على `ISoftDelete` إلى حذف منطقي.
 - `ExecuteUpdate` و`ExecuteDelete` يتجاوزان الـ Interceptors (الوردية المغلقة، وعزل الفروع): `DENY` في 7.3 يحمي `ActivityLogs` فقط، فلا يُستخدمان على بقية الجداول.
 - `OpeningShiftCashCalculator` مؤقت (المتوقع = رصيد الفتح): يُستبدل مع المجموعتين 4 و5.
