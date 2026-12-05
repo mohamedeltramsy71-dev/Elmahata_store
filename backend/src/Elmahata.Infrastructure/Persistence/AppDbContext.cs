@@ -1,9 +1,12 @@
 using Elmahata.Application.Abstractions;
 using Elmahata.Domain.Activity;
 using Elmahata.Domain.Branches;
+using Elmahata.Domain.Catalog;
 using Elmahata.Domain.Customers;
 using Elmahata.Domain.Idempotency;
 using Elmahata.Domain.Identity;
+using Elmahata.Domain.Imports;
+using Elmahata.Domain.Inventory;
 using Elmahata.Domain.Numbering;
 using Elmahata.Domain.Printing;
 using Elmahata.Domain.Settings;
@@ -63,6 +66,44 @@ public sealed class AppDbContext : DbContext, IAppDbContext
 
     public DbSet<IdempotencyKey> IdempotencyKeys => Set<IdempotencyKey>();
 
+    public DbSet<Category> Categories => Set<Category>();
+
+    public DbSet<Brand> Brands => Set<Brand>();
+
+    public DbSet<Product> Products => Set<Product>();
+
+    public DbSet<ProductOption> ProductOptions => Set<ProductOption>();
+
+    public DbSet<VariantAttribute> VariantAttributes => Set<VariantAttribute>();
+
+    public DbSet<VariantAttributeValue> VariantAttributeValues => Set<VariantAttributeValue>();
+
+    public DbSet<ProductVariant> ProductVariants => Set<ProductVariant>();
+
+    public DbSet<ProductVariantValue> ProductVariantValues => Set<ProductVariantValue>();
+
+    public DbSet<ProductCode> ProductCodes => Set<ProductCode>();
+
+    public DbSet<StockLevel> StockLevels => Set<StockLevel>();
+
+    public DbSet<StorageLevel> StorageLevels => Set<StorageLevel>();
+
+    public DbSet<VariantBranchCost> VariantBranchCosts => Set<VariantBranchCost>();
+
+    public DbSet<VariantCost> VariantCosts => Set<VariantCost>();
+
+    public DbSet<StockMovement> StockMovements => Set<StockMovement>();
+
+    public DbSet<ProductUnit> ProductUnits => Set<ProductUnit>();
+
+    public DbSet<StockCount> StockCounts => Set<StockCount>();
+
+    public DbSet<StockCountLine> StockCountLines => Set<StockCountLine>();
+
+    public DbSet<StockCountUnit> StockCountUnits => Set<StockCountUnit>();
+
+    public DbSet<ImportBatch> ImportBatches => Set<ImportBatch>();
+
     // Read by the query filters on every query, so they always follow the current user.
     private bool HasAllBranchAccess => _currentUser.HasAllBranchAccess;
 
@@ -77,9 +118,12 @@ public sealed class AppDbContext : DbContext, IAppDbContext
     {
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(AppDbContext).Assembly);
         ApplyQueryFilters(modelBuilder);
+        ApplyCatalogFilters(modelBuilder);
+        ApplyInventoryFilters(modelBuilder);
     }
 
-    // EF Core 8 allows one filter per entity, so every filter is defined here and only here.
+    // EF Core 8 allows one filter per entity, so every filter is defined in the methods
+    // below and only there.
     private void ApplyQueryFilters(ModelBuilder modelBuilder)
     {
         modelBuilder.Entity<CustomerAccount>().HasQueryFilter(
@@ -121,5 +165,70 @@ public sealed class AppDbContext : DbContext, IAppDbContext
             setting => HasAllBranchAccess
                 || setting.BranchId == null
                 || setting.BranchId == CurrentBranchId);
+    }
+
+    // The catalog is shared by every branch. The parts of a deleted product or variant are
+    // hidden with it.
+    private static void ApplyCatalogFilters(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<Category>().HasQueryFilter(category => !category.IsDeleted);
+
+        modelBuilder.Entity<Brand>().HasQueryFilter(brand => !brand.IsDeleted);
+
+        modelBuilder.Entity<Product>().HasQueryFilter(product => !product.IsDeleted);
+
+        modelBuilder.Entity<ProductOption>().HasQueryFilter(option => !option.Product.IsDeleted);
+
+        modelBuilder.Entity<ProductVariant>().HasQueryFilter(
+            variant => !variant.IsDeleted && !variant.Product.IsDeleted);
+
+        modelBuilder.Entity<ProductVariantValue>().HasQueryFilter(
+            link => !link.Variant.IsDeleted && !link.Variant.Product.IsDeleted);
+
+        modelBuilder.Entity<ProductCode>().HasQueryFilter(
+            code => !code.Variant.IsDeleted && !code.Variant.Product.IsDeleted);
+
+        modelBuilder.Entity<VariantCost>().HasQueryFilter(
+            cost => !cost.Variant.IsDeleted && !cost.Variant.Product.IsDeleted);
+    }
+
+    // Stock belongs to a branch. The lines of a count follow the count.
+    private void ApplyInventoryFilters(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<StockLevel>().HasQueryFilter(
+            level => HasAllBranchAccess
+                || (CurrentBranchId != null && level.BranchId == CurrentBranchId));
+
+        modelBuilder.Entity<StorageLevel>().HasQueryFilter(
+            level => HasAllBranchAccess
+                || (CurrentBranchId != null && level.BranchId == CurrentBranchId));
+
+        modelBuilder.Entity<VariantBranchCost>().HasQueryFilter(
+            cost => HasAllBranchAccess
+                || (CurrentBranchId != null && cost.BranchId == CurrentBranchId));
+
+        modelBuilder.Entity<StockMovement>().HasQueryFilter(
+            movement => HasAllBranchAccess
+                || (CurrentBranchId != null && movement.BranchId == CurrentBranchId));
+
+        modelBuilder.Entity<ProductUnit>().HasQueryFilter(
+            unit => HasAllBranchAccess
+                || (CurrentBranchId != null && unit.BranchId == CurrentBranchId));
+
+        modelBuilder.Entity<StockCount>().HasQueryFilter(
+            count => HasAllBranchAccess
+                || (CurrentBranchId != null && count.BranchId == CurrentBranchId));
+
+        modelBuilder.Entity<ImportBatch>().HasQueryFilter(
+            batch => HasAllBranchAccess
+                || (CurrentBranchId != null && batch.BranchId == CurrentBranchId));
+
+        modelBuilder.Entity<StockCountLine>().HasQueryFilter(
+            line => HasAllBranchAccess
+                || (CurrentBranchId != null && line.StockCount.BranchId == CurrentBranchId));
+
+        modelBuilder.Entity<StockCountUnit>().HasQueryFilter(
+            scan => HasAllBranchAccess
+                || (CurrentBranchId != null && scan.StockCountLine.StockCount.BranchId == CurrentBranchId));
     }
 }
