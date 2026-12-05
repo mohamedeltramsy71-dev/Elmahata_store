@@ -4,6 +4,7 @@ using Elmahata.Application.Numbering;
 using Elmahata.Application.Printing;
 using Elmahata.Application.Settings;
 using Elmahata.Domain.Branches;
+using Elmahata.Domain.Catalog;
 using Elmahata.Domain.Identity;
 using Elmahata.Domain.Settings;
 using Microsoft.EntityFrameworkCore;
@@ -20,6 +21,8 @@ public sealed class DatabaseSeeder
 {
     private const string MainBranchName = "الفرع الرئيسي";
     private const string OwnerSection = "Seed:Owner";
+
+    private static readonly string[] StarterAttributes = ["اللون", "المقاس", "الموديل", "السعة"];
 
     private readonly AppDbContext _context;
     private readonly IPasswordHasher _passwordHasher;
@@ -52,7 +55,8 @@ public sealed class DatabaseSeeder
         await _context.SaveChangesAsync(cancellationToken);
 
         await AddMissingPrintProfilesAsync(branch.Id, cancellationToken);
-        await AddMissingSequencesAsync(branch.Id, cancellationToken);
+        await AddMissingSequencesAsync(cancellationToken);
+        await AddStarterAttributesAsync(cancellationToken);
         await AddMissingSettingsAsync(cancellationToken);
         await SyncOwnerUsersAsync(ownerRoles, requireOwner, cancellationToken);
         await _context.SaveChangesAsync(cancellationToken);
@@ -193,18 +197,36 @@ public sealed class DatabaseSeeder
                 .Where(profile => !existingKinds.Contains(profile.Kind)));
     }
 
-    // An existing sequence keeps the last number it reached.
-    private async Task AddMissingSequencesAsync(int branchId, CancellationToken cancellationToken)
+    // Every branch gets the sequences it lacks. An existing one keeps the last number it reached.
+    private async Task AddMissingSequencesAsync(CancellationToken cancellationToken)
     {
-        var existingTypes = await _context.DocumentSequences
-            .Where(sequence => sequence.BranchId == branchId
-                && sequence.Year == DefaultDocumentSequences.ContinuousYear)
-            .Select(sequence => sequence.DocType)
+        var branchIds = await _context.Branches
+            .Select(branch => branch.Id)
             .ToListAsync(cancellationToken);
+        var existing = (await _context.DocumentSequences
+                .Where(sequence => sequence.Year == DefaultDocumentSequences.ContinuousYear)
+                .Select(sequence => new { sequence.BranchId, sequence.DocType })
+                .ToListAsync(cancellationToken))
+            .Select(sequence => (sequence.BranchId, sequence.DocType))
+            .ToHashSet();
 
         _context.DocumentSequences.AddRange(
-            DefaultDocumentSequences.Create(branchId)
-                .Where(sequence => !existingTypes.Contains(sequence.DocType)));
+            branchIds
+                .SelectMany(DefaultDocumentSequences.Create)
+                .Where(sequence => !existing.Contains((sequence.BranchId, sequence.DocType))));
+    }
+
+    // Only while there are no attributes at all, so the owner's list is never added to.
+    private async Task AddStarterAttributesAsync(CancellationToken cancellationToken)
+    {
+        if (await _context.VariantAttributes.AnyAsync(cancellationToken))
+        {
+            return;
+        }
+
+        _context.VariantAttributes.AddRange(
+            StarterAttributes.Select((name, index) =>
+                new VariantAttribute { Name = name, DisplayOrder = index + 1 }));
     }
 
     private async Task AddMissingSettingsAsync(CancellationToken cancellationToken)

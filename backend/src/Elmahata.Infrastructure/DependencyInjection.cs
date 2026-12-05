@@ -33,6 +33,7 @@ public static class DependencyInjection
         services.AddScoped<AuditInterceptor>();
         services.AddScoped<AppendOnlyGuard>();
         services.AddScoped<ClosedShiftGuard>();
+        services.AddScoped<ClosedStockCountGuard>();
         services.AddDbContext<AppDbContext>(ConfigureDatabase);
         services.AddScoped<IAppDbContext>(provider => provider.GetRequiredService<AppDbContext>());
         services.AddScoped<IUserLock, UserRowLock>();
@@ -95,6 +96,7 @@ public static class DependencyInjection
             .AddInterceptors(
                 provider.GetRequiredService<AuditInterceptor>(),
                 provider.GetRequiredService<AppendOnlyGuard>(),
-                provider.GetRequiredService<ClosedShiftGuard>());
+                provider.GetRequiredService<ClosedShiftGuard>(),
+                provider.GetRequiredService<ClosedStockCountGuard>());
     }
 }
