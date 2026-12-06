@@ -58,6 +58,7 @@ public static class ErrorCodes
     public const string ProductHasManyVariants = "product_has_many_variants";
     public const string ProductHasNoOptions = "product_has_no_options";
     public const string SerialTrackingLocked = "serial_tracking_locked";
+    public const string ProductCodeTaken = "product_code_taken";
 
     // Terminals and shifts
     public const string MachineKeyTaken = "machine_key_taken";

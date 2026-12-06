@@ -49,4 +49,7 @@ public static class ActivityActions
     public const string ProductOptionsChanged = "Product.OptionsChanged";
     public const string ProductVariantCreated = "ProductVariant.Created";
     public const string ProductVariantUpdated = "ProductVariant.Updated";
+    public const string ProductCodeAdded = "ProductCode.Added";
+    public const string ProductCodeUpdated = "ProductCode.Updated";
+    public const string ProductCodeDeactivated = "ProductCode.Deactivated";
 }

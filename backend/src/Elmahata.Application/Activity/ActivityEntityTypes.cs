@@ -16,4 +16,5 @@ public static class ActivityEntityTypes
     public const string VariantAttributeValue = "VariantAttributeValue";
     public const string Product = "Product";
     public const string ProductVariant = "ProductVariant";
+    public const string ProductCode = "ProductCode";
 }

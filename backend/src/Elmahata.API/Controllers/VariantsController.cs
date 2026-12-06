@@ -1,6 +1,7 @@
 using Elmahata.API.Common;
 using Elmahata.API.Security;
 using Elmahata.Application.Catalog;
+using Elmahata.Application.Common;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Elmahata.API.Controllers;
@@ -10,10 +11,48 @@ namespace Elmahata.API.Controllers;
 public sealed class VariantsController : ApiControllerBase
 {
     private readonly ProductService _products;
+    private readonly ProductCodeService _codes;
+    private readonly VariantLookupReader _lookup;
 
-    public VariantsController(ProductService products)
+    public VariantsController(ProductService products, ProductCodeService codes, VariantLookupReader lookup)
     {
         _products = products;
+        _codes = codes;
+        _lookup = lookup;
+    }
+
+    /// <summary>What the scanner reads: the variant of an active code. A code that is off or unknown is not found.</summary>
+    [HttpGet("lookup")]
+    [HasPermission("Products.View")]
+    public async Task<ActionResult<VariantSearchItem>> Lookup(
+        [FromQuery] VariantLookupQuery query,
+        CancellationToken cancellationToken)
+    {
+        var item = await _lookup.LookupAsync(query.Code, cancellationToken);
+
+        return item is null ? ProductCodeErrors.LookupNotFound.ToResponse() : item;
+    }
+
+    /// <summary>Active variants of active products, found by the words of their names.</summary>
+    [HttpGet("search")]
+    [HasPermission("Products.View")]
+    public async Task<ActionResult<PagedResult<VariantSearchItem>>> Search(
+        [FromQuery] VariantSearchQuery query,
+        CancellationToken cancellationToken) =>
+        await _lookup.SearchAsync(query, cancellationToken);
+
+    [HttpPost("{id:int}/codes")]
+    [HasPermission("Products.Update")]
+    public async Task<ActionResult<ProductCodeDetails>> AddCode(
+        int id,
+        AddProductCodeRequest request,
+        CancellationToken cancellationToken)
+    {
+        var result = await _codes.AddAsync(id, request, cancellationToken);
+
+        return result.IsSuccess
+            ? StatusCode(StatusCodes.Status201Created, result.Value)
+            : result.Error.ToResponse();
     }
 
     [HttpPut("{id:int}")]
