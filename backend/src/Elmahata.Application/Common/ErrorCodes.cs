@@ -46,6 +46,13 @@ public static class ErrorCodes
     public const string BranchHasActiveUsers = "branch_has_active_users";
     public const string BranchHasOpenShift = "branch_has_open_shift";
 
+    // Catalog
+    public const string CategoryNameTaken = "category_name_taken";
+    public const string CategoryHasChildren = "category_has_children";
+    public const string CategoryHasProducts = "category_has_products";
+    public const string BrandNameTaken = "brand_name_taken";
+    public const string BrandInUse = "brand_in_use";
+
     // Terminals and shifts
     public const string MachineKeyTaken = "machine_key_taken";
     public const string TerminalInactive = "terminal_inactive";

@@ -34,4 +34,10 @@ public static class ActivityActions
     public const string PrintProfileDefaultChanged = "PrintProfile.DefaultChanged";
     public const string PrintProfileLogoChanged = "PrintProfile.LogoChanged";
     public const string PrintProfileLogoRemoved = "PrintProfile.LogoRemoved";
+    public const string CategoryCreated = "Category.Created";
+    public const string CategoryUpdated = "Category.Updated";
+    public const string CategoryDeleted = "Category.Deleted";
+    public const string BrandCreated = "Brand.Created";
+    public const string BrandUpdated = "Brand.Updated";
+    public const string BrandDeleted = "Brand.Deleted";
 }

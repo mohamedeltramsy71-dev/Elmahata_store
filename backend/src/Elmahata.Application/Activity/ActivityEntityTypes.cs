@@ -10,4 +10,6 @@ public static class ActivityEntityTypes
     public const string Shift = "Shift";
     public const string PrintProfile = "PrintProfile";
     public const string Settings = "Settings";
+    public const string Category = "Category";
+    public const string Brand = "Brand";
 }
