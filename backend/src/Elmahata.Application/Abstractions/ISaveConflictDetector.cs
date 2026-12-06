@@ -8,6 +8,9 @@ public enum SaveConflict
 
     /// <summary>A value that must be unique already exists.</summary>
     DuplicateValue = 2,
+
+    /// <summary>The database stopped the operation because another one held the same rows: a deadlock or a lock timeout.</summary>
+    LockConflict = 3,
 }
 
 public interface ISaveConflictDetector

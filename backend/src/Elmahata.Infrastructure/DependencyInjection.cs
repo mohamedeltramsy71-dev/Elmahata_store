@@ -37,6 +37,7 @@ public static class DependencyInjection
         services.AddDbContext<AppDbContext>(ConfigureDatabase);
         services.AddScoped<IAppDbContext>(provider => provider.GetRequiredService<AppDbContext>());
         services.AddScoped<IUserLock, UserRowLock>();
+        services.AddScoped<IStockRowLock, StockRowLock>();
         services.AddScoped<IDocumentNumberService, DocumentNumberService>();
         services.AddSingleton<ISaveConflictDetector, SaveConflictDetector>();
         services.AddScoped<IDatabasePing, DatabasePing>();

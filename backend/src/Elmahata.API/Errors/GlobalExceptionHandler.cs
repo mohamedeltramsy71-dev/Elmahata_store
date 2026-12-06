@@ -49,6 +49,10 @@ internal sealed class GlobalExceptionHandler : IExceptionHandler
                 StatusCodes.Status409Conflict,
                 ErrorCodes.ConcurrencyConflict,
                 "البيانات اتغيرت أثناء الحفظ. حدّث الصفحة وحاول مرة أخرى."),
+            SaveConflict.LockConflict => (
+                StatusCodes.Status409Conflict,
+                ErrorCodes.LockConflict,
+                "كان فيه عملية تانية على نفس الصنف في نفس الوقت. حاول مرة أخرى."),
             SaveConflict.DuplicateValue => (
                 StatusCodes.Status409Conflict,
                 ErrorCodes.DuplicateValue,
