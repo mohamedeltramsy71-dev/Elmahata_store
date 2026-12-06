@@ -19,7 +19,7 @@ public class PermissionCatalogTests
     {
         var all = PermissionCatalog.All;
 
-        all.Count(permission => permission.Scope == PermissionScope.Desktop).ShouldBe(104);
+        all.Count(permission => permission.Scope == PermissionScope.Desktop).ShouldBe(114);
         all.Count(permission => permission.Scope == PermissionScope.Web).ShouldBe(36);
     }
 
@@ -38,6 +38,8 @@ public class PermissionCatalogTests
             "Terminals.Manage",
             "Shifts.CloseAny",
             "Sales.SellBelowMinPrice",
+            "Sales.SellBeyondStock",
+            "Imports.Run",
         ];
 
         ownerOnly.ShouldBe(expected, ignoreOrder: true);
@@ -53,6 +55,32 @@ public class PermissionCatalogTests
         defaults.Count.ShouldBe(11);
         defaults.ShouldAllBe(permission =>
             permission.Scope == PermissionScope.Desktop && !permission.IsOwnerOnly);
+    }
+
+    [Fact]
+    public void Catalog_and_stock_permissions_exist_and_the_cashier_gets_none_of_them()
+    {
+        string[] added =
+        [
+            "Products.ChangePrice",
+            "Products.ViewCost",
+            "VariantAttributes.View",
+            "VariantAttributes.Manage",
+            "Stock.Transfer",
+            "SerialUnits.View",
+            "SerialUnits.Manage",
+            "Reports.Products",
+            "Imports.Run",
+            "Sales.SellBeyondStock",
+        ];
+
+        var desktop = PermissionCatalog.All
+            .Where(permission => permission.Scope == PermissionScope.Desktop)
+            .Select(permission => permission.Code)
+            .ToList();
+
+        added.ShouldBeSubsetOf(desktop);
+        SystemRoles.CashierPermissions.Intersect(added).ShouldBeEmpty();
     }
 
     [Fact]

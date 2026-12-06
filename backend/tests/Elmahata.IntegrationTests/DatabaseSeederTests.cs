@@ -34,7 +34,7 @@ public class DatabaseSeederTests : DatabaseTest
 
         await SeedAsync(cancellationToken);
 
-        (await CountAsync(cancellationToken)).ShouldBe(new Counts(1, 140, 3, 151, 2, 5, 1, 2));
+        (await CountAsync(cancellationToken)).ShouldBe(new Counts(1, 150, 3, 161, 2, 5, 1, 2));
         await using var scope = CreateScope();
         var context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var owner = await context.Users.SingleAsync(cancellationToken);
@@ -128,7 +128,7 @@ public class DatabaseSeederTests : DatabaseTest
 
         await seeder.SeedAsync(requireOwner: false, cancellationToken);
 
-        (await CountAsync(cancellationToken)).ShouldBe(new Counts(1, 140, 3, 151, 2, 5, 0, 0));
+        (await CountAsync(cancellationToken)).ShouldBe(new Counts(1, 150, 3, 161, 2, 5, 0, 0));
     }
 
     [Fact]
