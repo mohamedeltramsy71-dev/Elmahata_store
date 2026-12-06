@@ -34,4 +34,22 @@ public static class ActivityActions
     public const string PrintProfileDefaultChanged = "PrintProfile.DefaultChanged";
     public const string PrintProfileLogoChanged = "PrintProfile.LogoChanged";
     public const string PrintProfileLogoRemoved = "PrintProfile.LogoRemoved";
+    public const string CategoryCreated = "Category.Created";
+    public const string CategoryUpdated = "Category.Updated";
+    public const string CategoryDeleted = "Category.Deleted";
+    public const string BrandCreated = "Brand.Created";
+    public const string BrandUpdated = "Brand.Updated";
+    public const string BrandDeleted = "Brand.Deleted";
+    public const string VariantAttributeCreated = "VariantAttribute.Created";
+    public const string VariantAttributeUpdated = "VariantAttribute.Updated";
+    public const string VariantAttributeValueCreated = "VariantAttributeValue.Created";
+    public const string VariantAttributeValueUpdated = "VariantAttributeValue.Updated";
+    public const string ProductCreated = "Product.Created";
+    public const string ProductUpdated = "Product.Updated";
+    public const string ProductOptionsChanged = "Product.OptionsChanged";
+    public const string ProductVariantCreated = "ProductVariant.Created";
+    public const string ProductVariantUpdated = "ProductVariant.Updated";
+    public const string ProductCodeAdded = "ProductCode.Added";
+    public const string ProductCodeUpdated = "ProductCode.Updated";
+    public const string ProductCodeDeactivated = "ProductCode.Deactivated";
 }

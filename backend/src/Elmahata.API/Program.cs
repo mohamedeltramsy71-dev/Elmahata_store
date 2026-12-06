@@ -1,6 +1,7 @@
 using System.Text.Json.Serialization;
 using Elmahata.API.Activity;
 using Elmahata.API.Branches;
+using Elmahata.API.Catalog;
 using Elmahata.API.Common;
 using Elmahata.API.Dates;
 using Elmahata.API.Documentation;
@@ -41,6 +42,7 @@ builder.Services.AddIdempotency();
 builder.Services.AddActivityLog();
 builder.Services.AddUserManagement();
 builder.Services.AddBranchManagement();
+builder.Services.AddCatalog();
 builder.Services.AddShiftManagement();
 builder.Services.AddPrintProfiles();
 builder.Services.AddAppSettings();

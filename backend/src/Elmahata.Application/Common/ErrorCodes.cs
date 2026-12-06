@@ -46,6 +46,20 @@ public static class ErrorCodes
     public const string BranchHasActiveUsers = "branch_has_active_users";
     public const string BranchHasOpenShift = "branch_has_open_shift";
 
+    // Catalog
+    public const string CategoryNameTaken = "category_name_taken";
+    public const string CategoryHasChildren = "category_has_children";
+    public const string CategoryHasProducts = "category_has_products";
+    public const string BrandNameTaken = "brand_name_taken";
+    public const string BrandInUse = "brand_in_use";
+    public const string VariantAttributeNameTaken = "variant_attribute_name_taken";
+    public const string VariantAttributeValueTaken = "variant_attribute_value_taken";
+    public const string VariantAlreadyExists = "variant_already_exists";
+    public const string ProductHasManyVariants = "product_has_many_variants";
+    public const string ProductHasNoOptions = "product_has_no_options";
+    public const string SerialTrackingLocked = "serial_tracking_locked";
+    public const string ProductCodeTaken = "product_code_taken";
+
     // Terminals and shifts
     public const string MachineKeyTaken = "machine_key_taken";
     public const string TerminalInactive = "terminal_inactive";
