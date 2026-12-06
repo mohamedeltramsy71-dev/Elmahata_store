@@ -9,4 +9,6 @@ public enum DocumentType : byte
     ShippingOrder = 5,
     WebOrder = 6,
     Exchange = 7,
+    ProductCode = 8,
+    StockCount = 9,
 }

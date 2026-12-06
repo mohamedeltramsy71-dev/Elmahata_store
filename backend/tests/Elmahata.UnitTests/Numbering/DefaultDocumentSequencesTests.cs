@@ -18,13 +18,21 @@ public class DefaultDocumentSequencesTests
     }
 
     [Fact]
-    public void Every_kind_of_document_has_its_own_prefix()
+    public void Every_numbered_document_has_its_own_prefix()
     {
         var prefixes = DefaultDocumentSequences.Create(1)
+            .Where(sequence => sequence.DocType != DocumentType.ProductCode)
             .Select(sequence => sequence.Prefix)
             .ToList();
 
         prefixes.ShouldBeUnique();
         prefixes.ShouldAllBe(prefix => !string.IsNullOrWhiteSpace(prefix));
+    }
+
+    [Fact]
+    public void Product_codes_are_numbers_only_and_stock_counts_start_with_SC()
+    {
+        DefaultDocumentSequences.Prefixes[DocumentType.ProductCode].ShouldBeNull();
+        DefaultDocumentSequences.Prefixes[DocumentType.StockCount].ShouldBe("SC");
     }
 }

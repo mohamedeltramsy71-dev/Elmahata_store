@@ -1,4 +1,8 @@
 using Elmahata.Application.Abstractions;
+using Elmahata.Application.Numbering;
+using Elmahata.Domain.Branches;
+using Elmahata.Domain.Catalog;
+using Elmahata.Domain.Numbering;
 using Elmahata.Domain.Printing;
 using Elmahata.Infrastructure;
 using Elmahata.Infrastructure.Persistence;
@@ -16,6 +20,8 @@ namespace Elmahata.IntegrationTests;
 [Collection(DatabaseTestGroup.Name)]
 public class DatabaseSeederTests : DatabaseTest
 {
+    private static readonly string[] StarterNames = ["اللون", "المقاس", "الموديل", "السعة"];
+
     public DatabaseSeederTests(ApiFactory factory)
         : base(factory)
     {
@@ -28,7 +34,7 @@ public class DatabaseSeederTests : DatabaseTest
 
         await SeedAsync(cancellationToken);
 
-        (await CountAsync(cancellationToken)).ShouldBe(new Counts(1, 140, 3, 151, 2, 5, 1, 2));
+        (await CountAsync(cancellationToken)).ShouldBe(new Counts(1, 150, 3, 161, 2, 5, 1, 2));
         await using var scope = CreateScope();
         var context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var owner = await context.Users.SingleAsync(cancellationToken);
@@ -122,7 +128,60 @@ public class DatabaseSeederTests : DatabaseTest
 
         await seeder.SeedAsync(requireOwner: false, cancellationToken);
 
-        (await CountAsync(cancellationToken)).ShouldBe(new Counts(1, 140, 3, 151, 2, 5, 0, 0));
+        (await CountAsync(cancellationToken)).ShouldBe(new Counts(1, 150, 3, 161, 2, 5, 0, 0));
+    }
+
+    [Fact]
+    public async Task Seeding_gives_every_branch_its_missing_sequences()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await SeedAsync(cancellationToken);
+        await using var scope = CreateScope();
+        var context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        context.Branches.Add(new Branch { Name = "Second" });
+        await context.SaveChangesAsync(cancellationToken);
+        await context.DocumentSequences
+            .Where(sequence => sequence.DocType == DocumentType.StockCount)
+            .ExecuteDeleteAsync(cancellationToken);
+
+        await SeedAsync(cancellationToken);
+
+        var perBranch = await context.DocumentSequences
+            .GroupBy(sequence => sequence.BranchId)
+            .Select(group => group.Count())
+            .ToListAsync(cancellationToken);
+        var expected = DefaultDocumentSequences.Prefixes.Count;
+        perBranch.Count.ShouldBe(2);
+        perBranch.ShouldAllBe(count => count == expected);
+    }
+
+    [Fact]
+    public async Task Starter_attributes_are_added_once()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+
+        await SeedAsync(cancellationToken);
+        await SeedAsync(cancellationToken);
+
+        (await ReadAttributeNamesAsync(cancellationToken)).ShouldBe(StarterNames);
+    }
+
+    [Fact]
+    public async Task Starter_attributes_are_not_added_to_the_owners_list()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using (var scope = CreateScope())
+        {
+            var context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            context.VariantAttributes.Add(new VariantAttribute { Name = "الخامة", IsActive = false });
+            await context.SaveChangesAsync(cancellationToken);
+        }
+
+        await SeedAsync(cancellationToken);
+
+        (await ReadAttributeNamesAsync(cancellationToken))
+            .ShouldHaveSingleItem()
+            .ShouldBe("الخامة");
     }
 
     private static DatabaseSeeder CreateSeederWithoutOwner(AsyncServiceScope scope) => new(
@@ -151,6 +210,17 @@ public class DatabaseSeederTests : DatabaseTest
             await context.AppSettings.IgnoreQueryFilters().CountAsync(cancellationToken),
             await context.Users.CountAsync(cancellationToken),
             await context.UserRoles.CountAsync(cancellationToken));
+    }
+
+    private async Task<List<string>> ReadAttributeNamesAsync(CancellationToken cancellationToken)
+    {
+        await using var scope = CreateScope();
+
+        return await scope.ServiceProvider.GetRequiredService<AppDbContext>()
+            .VariantAttributes
+            .OrderBy(attribute => attribute.DisplayOrder)
+            .Select(attribute => attribute.Name)
+            .ToListAsync(cancellationToken);
     }
 
     private async Task<string?> ReadOwnerHashAsync(CancellationToken cancellationToken)

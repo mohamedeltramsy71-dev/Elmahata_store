@@ -36,7 +36,7 @@ public class DocumentNumberServiceTests : PrintProfileTestBase
     }
 
     [Fact]
-    public async Task The_text_has_the_prefix_of_the_type_and_six_digits()
+    public async Task The_text_has_the_prefix_of_the_type_if_any_and_six_digits()
     {
         await SeedAsync();
         var branch = await MainBranchIdAsync();
@@ -49,7 +49,15 @@ public class DocumentNumberServiceTests : PrintProfileTestBase
 
             number.Number.ShouldBe(start + 1);
             number.Text.ShouldBe(DocumentNumberFormat.Format(prefix, 0, start + 1));
-            number.Text.ShouldStartWith($"{prefix}-");
+
+            if (prefix is null)
+            {
+                number.Text.ShouldAllBe(character => char.IsAsciiDigit(character));
+            }
+            else
+            {
+                number.Text.ShouldStartWith($"{prefix}-");
+            }
         }
     }
 

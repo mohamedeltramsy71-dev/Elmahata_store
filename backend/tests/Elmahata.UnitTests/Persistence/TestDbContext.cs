@@ -20,6 +20,7 @@ internal static class TestDbContext
                 new AuditInterceptor(new FakeClock(Now), currentUser),
                 new AppendOnlyGuard(),
                 new ClosedShiftGuard(),
+                new ClosedStockCountGuard(),
                 new SuppressSaveInterceptor())
             .Options;
 

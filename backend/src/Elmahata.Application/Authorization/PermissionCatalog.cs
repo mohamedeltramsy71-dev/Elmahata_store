@@ -29,9 +29,14 @@ public static class PermissionCatalog
         Custom("Operations", "Printing", "Use", "استخدام إعدادات الطباعة"),
 
         .. Screen(Desktop, "Products", "Products", "المنتجات", [.. Crud, Print]),
+        Custom("Products", "Products", "ChangePrice", "تعديل سعر البيع والحد الأدنى"),
+        Custom("Products", "Products", "ViewCost", "رؤية التكلفة والأرباح"),
         .. Screen(Desktop, "Products", "Categories", "الفئات", Crud),
         .. Screen(Desktop, "Products", "Brands", "الماركات", Crud),
         .. Screen(Desktop, "Products", "ProductDiscounts", "خصومات المنتجات", Crud),
+        .. Screen(Desktop, "Products", "VariantAttributes", "خصائص المتغيرات", View),
+        Custom("Products", "VariantAttributes", "Manage", "إدارة خصائص المتغيرات وقيمها"),
+        Custom("Products", "Imports", "Run", "استيراد من Excel واعتماده", ownerOnly: true),
 
         .. Screen(Desktop, "Purchasing", "Suppliers", "الموردين", [.. Crud, Print, Export]),
         .. Screen(Desktop, "Purchasing", "SupplierPayments", "دفعات الموردين", View, Create),
@@ -40,10 +45,14 @@ public static class PermissionCatalog
 
         .. Screen(Desktop, "Inventory", "Stock", "المخزون", View, Create, Update),
         Custom("Inventory", "Stock", "Adjust", "تعديل كمية المخزون"),
+        Custom("Inventory", "Stock", "Transfer", "النقل بين البضاعة والمخزون"),
+        .. Screen(Desktop, "Inventory", "SerialUnits", "الأرقام التسلسلية", View),
+        Custom("Inventory", "SerialUnits", "Manage", "إدارة الأرقام التسلسلية"),
         .. Screen(Desktop, "Inventory", "Stocktake", "الجرد", View, Create, Approve),
 
         .. Screen(Desktop, "Sales", "Sales", "المبيعات", View, Create, Print),
         Custom("Sales", "Sales", "SellBelowMinPrice", "البيع بأقل من الحد الأدنى", ownerOnly: true),
+        Custom("Sales", "Sales", "SellBeyondStock", "البيع بما يتجاوز الرصيد", ownerOnly: true),
         .. Screen(Desktop, "Sales", "SalesReturns", "مرتجعات البيع", View, Create, Print),
         .. Screen(Desktop, "Sales", "Invoices", "الفواتير", View, Print, Export),
         Custom("Sales", "Invoices", "EditApproved", "تعديل فاتورة معتمدة"),
@@ -66,6 +75,7 @@ public static class PermissionCatalog
 
         .. Screen(Desktop, "Reports", "Reports", "التقارير", View, Print, Export),
         Custom("Reports", "Reports", "ViewProfit", "رؤية الأرباح"),
+        Custom("Reports", "Reports", "Products", "تقارير المنتجات"),
     ];
 
     private static List<PermissionDefinition> WebPermissions() =>
