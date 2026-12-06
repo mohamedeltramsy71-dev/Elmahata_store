@@ -40,4 +40,8 @@ public static class ActivityActions
     public const string BrandCreated = "Brand.Created";
     public const string BrandUpdated = "Brand.Updated";
     public const string BrandDeleted = "Brand.Deleted";
+    public const string VariantAttributeCreated = "VariantAttribute.Created";
+    public const string VariantAttributeUpdated = "VariantAttribute.Updated";
+    public const string VariantAttributeValueCreated = "VariantAttributeValue.Created";
+    public const string VariantAttributeValueUpdated = "VariantAttributeValue.Updated";
 }

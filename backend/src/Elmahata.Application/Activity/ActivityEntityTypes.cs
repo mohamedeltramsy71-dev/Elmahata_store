@@ -12,4 +12,6 @@ public static class ActivityEntityTypes
     public const string Settings = "Settings";
     public const string Category = "Category";
     public const string Brand = "Brand";
+    public const string VariantAttribute = "VariantAttribute";
+    public const string VariantAttributeValue = "VariantAttributeValue";
 }

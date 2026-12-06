@@ -52,6 +52,8 @@ public static class ErrorCodes
     public const string CategoryHasProducts = "category_has_products";
     public const string BrandNameTaken = "brand_name_taken";
     public const string BrandInUse = "brand_in_use";
+    public const string VariantAttributeNameTaken = "variant_attribute_name_taken";
+    public const string VariantAttributeValueTaken = "variant_attribute_value_taken";
 
     // Terminals and shifts
     public const string MachineKeyTaken = "machine_key_taken";
