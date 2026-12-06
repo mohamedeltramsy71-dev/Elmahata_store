@@ -61,6 +61,11 @@ public static class ErrorCodes
     public const string ProductCodeTaken = "product_code_taken";
     public const string LockConflict = "lock_conflict";
 
+    // Stock
+    public const string InsufficientStock = "insufficient_stock";
+    public const string StockFrozen = "stock_frozen";
+    public const string NotEnoughReserved = "not_enough_reserved";
+
     // Terminals and shifts
     public const string MachineKeyTaken = "machine_key_taken";
     public const string TerminalInactive = "terminal_inactive";

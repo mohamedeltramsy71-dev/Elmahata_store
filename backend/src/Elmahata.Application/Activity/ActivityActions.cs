@@ -52,4 +52,7 @@ public static class ActivityActions
     public const string ProductCodeAdded = "ProductCode.Added";
     public const string ProductCodeUpdated = "ProductCode.Updated";
     public const string ProductCodeDeactivated = "ProductCode.Deactivated";
+    public const string StockAdjusted = "Stock.Adjusted";
+    public const string StockSoldBeyondStock = "Stock.SoldBeyondStock";
+    public const string StockTransferred = "Stock.Transferred";
 }
