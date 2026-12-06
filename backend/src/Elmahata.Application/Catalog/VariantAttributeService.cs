@@ -16,15 +16,18 @@ public sealed class VariantAttributeService
     private readonly IAppDbContext _context;
     private readonly IActivityLogger _activity;
     private readonly VariantAttributeReader _reader;
+    private readonly VariantNamer _namer;
 
     public VariantAttributeService(
         IAppDbContext context,
         IActivityLogger activity,
-        VariantAttributeReader reader)
+        VariantAttributeReader reader,
+        VariantNamer namer)
     {
         _context = context;
         _activity = activity;
         _reader = reader;
+        _namer = namer;
     }
 
     public async Task<Result<VariantAttributeDetails>> CreateAsync(
@@ -181,6 +184,22 @@ public sealed class VariantAttributeService
         value.Value = text;
         value.SearchText = SearchNormalizer.Normalize(text);
         value.DisplayOrder = request.DisplayOrder;
+
+        // The variants that use the value are named after it.
+        if (value.Value != before.Value)
+        {
+            var productIds = await _context.ProductVariantValues
+                .Where(link => link.ValueId == id)
+                .Select(link => link.Variant.ProductId)
+                .Distinct()
+                .ToListAsync(cancellationToken);
+            var renamed = await _namer.RefreshAsync(productIds, cancellationToken);
+
+            if (renamed.IsFailure)
+            {
+                return Result<VariantAttributeValueDetails>.Failure(renamed.Error!);
+            }
+        }
 
         // The request cannot arrive without a value.
         value.IsActive = request.IsActive ?? value.IsActive;

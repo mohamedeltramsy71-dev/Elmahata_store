@@ -54,6 +54,10 @@ public static class ErrorCodes
     public const string BrandInUse = "brand_in_use";
     public const string VariantAttributeNameTaken = "variant_attribute_name_taken";
     public const string VariantAttributeValueTaken = "variant_attribute_value_taken";
+    public const string VariantAlreadyExists = "variant_already_exists";
+    public const string ProductHasManyVariants = "product_has_many_variants";
+    public const string ProductHasNoOptions = "product_has_no_options";
+    public const string SerialTrackingLocked = "serial_tracking_locked";
 
     // Terminals and shifts
     public const string MachineKeyTaken = "machine_key_taken";

@@ -44,4 +44,9 @@ public static class ActivityActions
     public const string VariantAttributeUpdated = "VariantAttribute.Updated";
     public const string VariantAttributeValueCreated = "VariantAttributeValue.Created";
     public const string VariantAttributeValueUpdated = "VariantAttributeValue.Updated";
+    public const string ProductCreated = "Product.Created";
+    public const string ProductUpdated = "Product.Updated";
+    public const string ProductOptionsChanged = "Product.OptionsChanged";
+    public const string ProductVariantCreated = "ProductVariant.Created";
+    public const string ProductVariantUpdated = "ProductVariant.Updated";
 }

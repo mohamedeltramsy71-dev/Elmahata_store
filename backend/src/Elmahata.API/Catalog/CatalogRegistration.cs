@@ -12,6 +12,10 @@ internal static class CatalogRegistration
         services.AddScoped<BrandService>();
         services.AddScoped<VariantAttributeReader>();
         services.AddScoped<VariantAttributeService>();
+        services.AddScoped<CatalogAccess>();
+        services.AddScoped<VariantNamer>();
+        services.AddScoped<ProductReader>();
+        services.AddScoped<ProductService>();
 
         return services;
     }
