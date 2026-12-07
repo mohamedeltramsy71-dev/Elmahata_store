@@ -8,7 +8,14 @@ namespace Elmahata.Application.Stock;
 /// Required when stock comes in by a purchase or an opening balance. Anywhere else it is
 /// only recorded, and the average of the branch is used when it is not given.
 /// </param>
-public sealed record StockLine(int VariantId, int Quantity, decimal? UnitCost = null);
+public sealed record StockLine(int VariantId, int Quantity, decimal? UnitCost = null)
+{
+    /// <summary>
+    /// The piece this line is about. A variant that is followed by serial numbers moves only
+    /// with its pieces, one piece to a line.
+    /// </summary>
+    public ProductUnit? Unit { get; init; }
+}
 
 /// <summary>Stock going in or out of one location of a branch.</summary>
 public sealed record StockMoveRequest(

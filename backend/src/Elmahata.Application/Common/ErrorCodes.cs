@@ -65,6 +65,8 @@ public static class ErrorCodes
     public const string InsufficientStock = "insufficient_stock";
     public const string StockFrozen = "stock_frozen";
     public const string NotEnoughReserved = "not_enough_reserved";
+    public const string SerialTracked = "serial_tracked";
+    public const string DuplicateSerial = "duplicate_serial";
 
     // Terminals and shifts
     public const string MachineKeyTaken = "machine_key_taken";

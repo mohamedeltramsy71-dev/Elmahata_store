@@ -35,6 +35,10 @@ public static class StockErrors
         "الصنف داخل جرد مفتوح، ولا يتحرك حتى يُغلق الجرد.",
         ErrorCodes.StockFrozen);
 
+    public static Error SerialTracked { get; } = Error.Conflict(
+        "الصنف ده بالسيريال، كميته بتتغير بتسجيل الأجهزة نفسها مش بحركة كمية.",
+        ErrorCodes.SerialTracked);
+
     public static Error NotEnoughReserved { get; } = Error.Conflict(
         "الكمية المحجوزة أقل من المطلوب فكها.",
         ErrorCodes.NotEnoughReserved);

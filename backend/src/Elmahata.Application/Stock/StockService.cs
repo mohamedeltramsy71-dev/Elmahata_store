@@ -75,6 +75,11 @@ public sealed class StockService : IStockService
             return Fail(invalid);
         }
 
+        if (await BreaksSerialTrackingAsync(request.Lines, cancellationToken))
+        {
+            return Fail(StockErrors.SerialTracked);
+        }
+
         // A count posts its own difference, so it is the one thing that moves a frozen variant.
         var frozenLocations = request.Type is StockMovementType.StocktakeIn or StockMovementType.StocktakeOut
             ? Array.Empty<StockLocation>()
@@ -151,7 +156,8 @@ public sealed class StockService : IStockService
                 isOverride,
                 now,
                 request.Reason,
-                source: request));
+                source: request,
+                unit: line.Unit));
         }
 
         var companyCosts = await CompanyCostsAsync(request.BranchId, work, cancellationToken);
@@ -181,6 +187,11 @@ public sealed class StockService : IStockService
         if (CheckLines(request.Lines, needCost: false) is { } invalid)
         {
             return Fail(invalid);
+        }
+
+        if (await BreaksSerialTrackingAsync(request.Lines, cancellationToken))
+        {
+            return Fail(StockErrors.SerialTracked);
         }
 
         var prepared = await PrepareAsync(
@@ -225,7 +236,8 @@ public sealed class StockService : IStockService
                 isOverride: false,
                 now,
                 request.Reason,
-                group));
+                group,
+                unit: line.Unit));
             movements.Add(NewMovement(
                 request.BranchId,
                 line.VariantId,
@@ -238,7 +250,8 @@ public sealed class StockService : IStockService
                 isOverride: false,
                 now,
                 request.Reason,
-                group));
+                group,
+                unit: line.Unit));
         }
 
         Apply(request.BranchId, work, new Dictionary<int, decimal>(), now);
@@ -279,6 +292,11 @@ public sealed class StockService : IStockService
         foreach (var line in lines)
         {
             if (line.Quantity is <= 0 or > MaxQuantity)
+            {
+                return StockErrors.InvalidQuantity;
+            }
+
+            if (line.Unit is not null && line.Quantity != 1)
             {
                 return StockErrors.InvalidQuantity;
             }
@@ -333,7 +351,8 @@ public sealed class StockService : IStockService
         DateTime now,
         string? reason,
         Guid? group = null,
-        StockMoveRequest? source = null) =>
+        StockMoveRequest? source = null,
+        ProductUnit? unit = null) =>
         new()
         {
             SourceType = source?.SourceType,
@@ -350,10 +369,24 @@ public sealed class StockService : IStockService
             CostUnknown = costUnknown,
             IsNegativeOverride = isOverride,
             TransferGroupId = group,
+            ProductUnit = unit,
             Reason = reason,
             CreatedAtUtc = now,
             CreatedById = _currentUser.UserId,
         };
+
+    // A variant followed by serial numbers changes only with its pieces, never by a bare quantity.
+    private async Task<bool> BreaksSerialTrackingAsync(
+        IReadOnlyList<StockLine> lines,
+        CancellationToken cancellationToken)
+    {
+        var ids = lines.Where(line => line.Unit is null).Select(line => line.VariantId).Distinct().ToList();
+
+        return ids.Count > 0
+            && await _context.ProductVariants.AnyAsync(
+                variant => ids.Contains(variant.Id) && variant.Product.IsSerialTracked,
+                cancellationToken);
+    }
 
     private void EnsureTransaction()
     {
