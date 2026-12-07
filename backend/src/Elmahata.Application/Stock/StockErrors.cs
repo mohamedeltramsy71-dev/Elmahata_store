@@ -8,6 +8,10 @@ public static class StockErrors
 
     public static Error VariantNotFound { get; } = Error.NotFound("الصنف غير موجود.");
 
+    public static Error NoBranch { get; } = Error.Forbidden("حسابك غير مرتبط بفرع.");
+
+    public static Error OtherBranch { get; } = Error.Forbidden("ليس لديك صلاحية على مخزون فرع آخر.");
+
     public static Error NoLines { get; } = Error.Validation("لازم يكون فيه صنف واحد على الأقل.");
 
     public static Error InvalidQuantity { get; } = Error.Validation(

@@ -7,6 +7,9 @@ internal static class StockRegistration
     public static IServiceCollection AddStock(this IServiceCollection services)
     {
         services.AddScoped<IStockService, StockService>();
+        services.AddScoped<StockBranchResolver>();
+        services.AddScoped<StockReader>();
+        services.AddScoped<StockOperationService>();
 
         return services;
     }
