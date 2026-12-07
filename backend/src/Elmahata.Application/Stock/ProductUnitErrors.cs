@@ -24,6 +24,14 @@ public static class ProductUnitErrors
     public static Error RepeatedSerial(string value) => Error.Validation(
         $"الرقم '{value}' مكرر في نفس الطلب.");
 
+    public static Error UnitNotFound { get; } = Error.NotFound("الجهاز غير موجود.");
+
+    public static Error SerialRequired { get; } = Error.Validation("رقم الجهاز مطلوب.");
+
+    public static Error NotInStock { get; } = Error.Conflict(
+        "الجهاز مش في المخزون، فمينفعش يتنقل.",
+        ErrorCodes.UnitNotInStock);
+
     public static Error DuplicateSerial(string value) => Error.Conflict(
         $"الرقم '{value}' مسجّل قبل كده على جهاز موجود.",
         ErrorCodes.DuplicateSerial);
