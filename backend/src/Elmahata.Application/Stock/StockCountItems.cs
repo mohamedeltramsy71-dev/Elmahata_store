@@ -27,6 +27,18 @@ public sealed record StockCountLineItem(
     int? Difference,
     DateTime? CountedAtUtc,
     int? CountedById,
-    string? Reason);
+    string? Reason,
+    int ScannedUnits);
+
+public sealed record StockCountLinesResult(
+    int CountedLines,
+    int TotalLines,
+    IReadOnlyList<StockCountLineItem> Lines);
+
+public sealed record StockCountPostResult(
+    StockCountListItem Count,
+    int LinesWithDifference,
+    int Movements,
+    int UnitsWrittenOff);
 
 public sealed record StockCountDetails(StockCountListItem Count, IReadOnlyList<StockCountLineItem> Lines);

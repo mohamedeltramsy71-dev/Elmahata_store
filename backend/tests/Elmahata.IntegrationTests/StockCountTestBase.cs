@@ -282,6 +282,102 @@ public abstract class StockCountTestBase : CatalogTestBase
         return result;
     }
 
+    protected static CountLineEntry Line(int variant, int quantity, string? reason = null) =>
+        new() { VariantId = variant, CountedQuantity = quantity, Reason = reason };
+
+    protected static CountLineEntry Scan(int variant, string? reason, params string[] serials) =>
+        new() { VariantId = variant, Serials = serials, Reason = reason };
+
+    protected async Task<Result<StockCountLinesResult>> EnterAsync(int count, params CountLineEntry[] lines)
+    {
+        await using var scope = CreateScope();
+        var context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        await using var transaction = await context.Database.BeginTransactionAsync(Token);
+        var result = await scope.ServiceProvider.GetRequiredService<StockCountEntryService>()
+            .SaveAsync(count, new CountLinesRequest { Lines = lines }, Token);
+
+        if (result.IsSuccess)
+        {
+            await transaction.CommitAsync(Token);
+        }
+
+        return result;
+    }
+
+    protected async Task<StockCountLinesResult> EnterOkAsync(int count, params CountLineEntry[] lines)
+    {
+        var result = await EnterAsync(count, lines);
+        result.IsSuccess.ShouldBeTrue(result.Error?.Message);
+
+        return result.Value;
+    }
+
+    protected async Task<Result<StockCountPostResult>> PostCountAsync(int count)
+    {
+        await using var scope = CreateScope();
+        var context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        await using var transaction = await context.Database.BeginTransactionAsync(Token);
+        var result = await scope.ServiceProvider.GetRequiredService<StockCountPostingService>().PostAsync(count, Token);
+
+        if (result.IsSuccess)
+        {
+            await transaction.CommitAsync(Token);
+        }
+
+        return result;
+    }
+
+    protected async Task<StockCountPostResult> PostOkAsync(int count)
+    {
+        var result = await PostCountAsync(count);
+        result.IsSuccess.ShouldBeTrue(result.Error?.Message);
+
+        return result.Value;
+    }
+
+    /// <summary>Registers pieces of a serial tracked variant, which also raises its quantity.</summary>
+    protected async Task RegisterUnitsAsync(int branch, int variant, StockLocation location, params string[] serials)
+    {
+        await using var scope = CreateScope();
+        var context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        await using var transaction = await context.Database.BeginTransactionAsync(Token);
+        var result = await scope.ServiceProvider.GetRequiredService<IProductUnitService>().RegisterAsync(
+            new RegisterUnitsRequest(
+                branch,
+                StockMovementType.PurchaseIn,
+                location,
+                serials.Select(serial => new UnitEntry(variant, serial, null, ProductUnitCondition.New, 10m)).ToList()),
+            Token);
+        result.IsSuccess.ShouldBeTrue(result.Error?.Message);
+        await transaction.CommitAsync(Token);
+    }
+
+    protected async Task<ProductUnit> UnitAsync(string serial) =>
+        await ReadAsync(context => context.ProductUnits
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .SingleAsync(unit => unit.Serial1 == serial, Token));
+
+    protected async Task SetUnitAsync(string serial, Action<ProductUnit> change)
+    {
+        await ReadAsync(async context =>
+        {
+            var unit = await context.ProductUnits.IgnoreQueryFilters().SingleAsync(item => item.Serial1 == serial, Token);
+            change(unit);
+            await context.SaveChangesAsync(Token);
+
+            return 0;
+        });
+    }
+
+    protected async Task<List<StockMovement>> MovementsAsync(int variant, StockMovementType type) =>
+        await ReadAsync(context => context.StockMovements
+            .IgnoreQueryFilters()
+            .AsNoTracking()
+            .Where(movement => movement.VariantId == variant && movement.Type == type)
+            .OrderBy(movement => movement.Id)
+            .ToListAsync(Token));
+
     protected async Task<StockCount> CountAsync(int id) =>
         await ReadAsync(context => context.StockCounts.IgnoreQueryFilters().AsNoTracking().SingleAsync(item => item.Id == id, Token));
 

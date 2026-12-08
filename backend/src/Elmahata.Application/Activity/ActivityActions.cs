@@ -57,4 +57,5 @@ public static class ActivityActions
     public const string StockTransferred = "Stock.Transferred";
     public const string StockCountStarted = "StockCount.Started";
     public const string StockCountCancelled = "StockCount.Cancelled";
+    public const string StockCountPosted = "StockCount.Posted";
 }

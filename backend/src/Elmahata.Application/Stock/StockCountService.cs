@@ -227,7 +227,7 @@ public sealed class StockCountService
 
     private static Result<StockCountListItem> Fail(Error error) => Result<StockCountListItem>.Failure(error);
 
-    private static StockLockTarget Target(int variantId, int branchId, StockLocation location) =>
+    internal static StockLockTarget Target(int variantId, int branchId, StockLocation location) =>
         location == StockLocation.Goods
             ? StockLockTarget.Goods(variantId, branchId)
             : StockLockTarget.Storage(variantId, branchId);

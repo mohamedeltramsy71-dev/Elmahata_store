@@ -80,27 +80,30 @@ public sealed class StockCountReader
             return Result<StockCountDetails>.Failure(StockCountErrors.NotFound);
         }
 
-        var lines = await _context.StockCountLines
-            .AsNoTracking()
-            .IgnoreQueryFilters()
-            .Where(line => line.StockCountId == id)
-            .OrderBy(line => line.Variant.DisplayName)
-            .ThenBy(line => line.Id)
-            .Select(line => new StockCountLineItem(
-                line.Id,
-                line.VariantId,
-                line.Variant.DisplayName,
-                line.Variant.Product.IsSerialTracked,
-                line.SystemQuantity,
-                line.CountedQuantity,
-                line.CountedQuantity == null ? null : line.CountedQuantity - line.SystemQuantity,
-                line.CountedAtUtc,
-                line.CountedById,
-                line.Reason))
+        var lines = await Project(_context.StockCountLines
+                .AsNoTracking()
+                .IgnoreQueryFilters()
+                .Where(line => line.StockCountId == id)
+                .OrderBy(line => line.Variant.DisplayName)
+                .ThenBy(line => line.Id))
             .ToListAsync(cancellationToken);
 
         return Result<StockCountDetails>.Success(new StockCountDetails(ToItem(count, lines.Count), lines));
     }
+
+    internal static IQueryable<StockCountLineItem> Project(IQueryable<StockCountLine> lines) =>
+        lines.Select(line => new StockCountLineItem(
+            line.Id,
+            line.VariantId,
+            line.Variant.DisplayName,
+            line.Variant.Product.IsSerialTracked,
+            line.SystemQuantity,
+            line.CountedQuantity,
+            line.CountedQuantity == null ? null : line.CountedQuantity - line.SystemQuantity,
+            line.CountedAtUtc,
+            line.CountedById,
+            line.Reason,
+            line.Units.Count));
 
     internal static StockCountListItem ToItem(StockCount count, int lineCount) =>
         new(

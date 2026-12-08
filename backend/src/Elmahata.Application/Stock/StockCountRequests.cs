@@ -26,6 +26,27 @@ public sealed class StartStockCountRequest
     public string? Notes { get; init; }
 }
 
+/// <summary>The count of some variants of an open session. A variant that is entered again is replaced.</summary>
+public sealed class CountLinesRequest
+{
+    public IReadOnlyList<CountLineEntry>? Lines { get; init; }
+}
+
+public sealed class CountLineEntry
+{
+    [Range(1, int.MaxValue, ErrorMessage = ValidationMessages.Range)]
+    public int VariantId { get; init; }
+
+    /// <summary>What was counted. Left out for a variant that is followed by serial numbers.</summary>
+    public int? CountedQuantity { get; init; }
+
+    /// <summary>The pieces that were scanned. Only for a variant that is followed by serial numbers.</summary>
+    public IReadOnlyList<string>? Serials { get; init; }
+
+    [MaxLength(300, ErrorMessage = ValidationMessages.MaxLength)]
+    public string? Reason { get; init; }
+}
+
 public sealed class StockCountListQuery
 {
     public const int DefaultPageSize = 20;
