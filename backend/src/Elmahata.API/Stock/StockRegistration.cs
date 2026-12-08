@@ -13,6 +13,8 @@ internal static class StockRegistration
         services.AddScoped<StockBranchResolver>();
         services.AddScoped<StockReader>();
         services.AddScoped<StockOperationService>();
+        services.AddScoped<StockCountReader>();
+        services.AddScoped<StockCountService>();
 
         return services;
     }

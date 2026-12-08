@@ -414,7 +414,7 @@ public sealed class StockService : IStockService
             request.Lines,
             [StockLocation.Goods],
             costed: false,
-            [],
+            [StockLocation.Goods],
             cancellationToken);
 
         if (prepared.IsFailure)

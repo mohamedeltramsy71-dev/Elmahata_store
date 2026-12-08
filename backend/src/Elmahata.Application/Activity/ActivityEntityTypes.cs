@@ -18,4 +18,5 @@ public static class ActivityEntityTypes
     public const string ProductVariant = "ProductVariant";
     public const string ProductCode = "ProductCode";
     public const string StockMovement = "StockMovement";
+    public const string StockCount = "StockCount";
 }
