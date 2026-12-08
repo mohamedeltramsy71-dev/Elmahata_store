@@ -625,7 +625,7 @@ public class SerialUnitsEndpointsTests : CatalogTestBase
         using var response = await PostAsync(owner, $"{Units}/{id}/move", new { to = "storage" });
 
         response.StatusCode.ShouldBe(HttpStatusCode.Conflict);
-        (await CodeAsync(response)).ShouldBe("stock_frozen");
+        (await CodeAsync(response)).ShouldBe("stock_frozen_by_count");
         (await RowsAsync()).Single().Location.ShouldBe(StockLocation.Goods);
         (await MovementsAsync(variant)).ShouldHaveSingleItem();
     }

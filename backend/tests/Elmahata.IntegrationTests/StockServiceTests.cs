@@ -325,8 +325,8 @@ public class StockServiceTests : DatabaseTest
         var storage = await TryMoveAsync(Purchase(branch, variants[0], Storage, 1, 5m));
         var posting = await TryMoveAsync(Move(branch, StockMovementType.StocktakeOut, Goods, new StockLine(variants[0], 1)));
 
-        sale.Error!.Code.ShouldBe("stock_frozen");
-        transfer.Error!.Code.ShouldBe("stock_frozen");
+        sale.Error!.Code.ShouldBe("stock_frozen_by_count");
+        transfer.Error!.Code.ShouldBe("stock_frozen_by_count");
         storage.IsSuccess.ShouldBeTrue();
         posting.IsSuccess.ShouldBeTrue();
     }

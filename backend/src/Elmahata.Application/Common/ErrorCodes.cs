@@ -63,11 +63,18 @@ public static class ErrorCodes
 
     // Stock
     public const string InsufficientStock = "insufficient_stock";
-    public const string StockFrozen = "stock_frozen";
+    public const string StockFrozen = "stock_frozen_by_count";
     public const string NotEnoughReserved = "not_enough_reserved";
     public const string SerialTracked = "serial_tracked";
     public const string DuplicateSerial = "duplicate_serial";
     public const string UnitNotInStock = "unit_not_in_stock";
+    public const string CountAlreadyOpen = "count_already_open";
+    public const string CountNotOpen = "count_not_open";
+    public const string CountIncomplete = "count_incomplete";
+    public const string ReasonRequired = "reason_required";
+    public const string StockChangedDuringCount = "stock_changed_during_count";
+    public const string CountBelowReserved = "count_below_reserved";
+    public const string SerialNotInCount = "serial_not_in_count";
 
     // Terminals and shifts
     public const string MachineKeyTaken = "machine_key_taken";

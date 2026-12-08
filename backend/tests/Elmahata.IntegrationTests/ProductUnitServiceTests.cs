@@ -789,7 +789,7 @@ public class ProductUnitServiceTests : DatabaseTest
 
         var result = await TryRegisterAsync(Request(seed.Branch, Entry(seed.Tracked[0], Second)));
 
-        result.Error!.Code.ShouldBe("stock_frozen");
+        result.Error!.Code.ShouldBe("stock_frozen_by_count");
         (await UnitsAsync()).ShouldHaveSingleItem().Serial1.ShouldBe(First);
         (await GoodsAsync(seed.Tracked[0], seed.Branch)).ShouldBe(1);
     }
