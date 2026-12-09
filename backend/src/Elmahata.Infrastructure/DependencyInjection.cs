@@ -1,8 +1,10 @@
 using System.Globalization;
 using Elmahata.Application.Abstractions;
 using Elmahata.Application.Authentication;
+using Elmahata.Application.Imports;
 using Elmahata.Application.Numbering;
 using Elmahata.Application.Time;
+using Elmahata.Infrastructure.Imports;
 using Elmahata.Infrastructure.Numbering;
 using Elmahata.Infrastructure.Persistence;
 using Elmahata.Infrastructure.Persistence.Interceptors;
@@ -43,6 +45,8 @@ public static class DependencyInjection
         services.AddSingleton<ISaveConflictDetector, SaveConflictDetector>();
         services.AddScoped<IDatabasePing, DatabasePing>();
         services.AddScoped<DatabaseSeeder>();
+        services.AddSingleton<IProductSheetReader, ClosedXmlProductSheetReader>();
+        services.AddSingleton<IProductSheetTemplate, ClosedXmlProductSheetTemplate>();
 
         return services;
     }

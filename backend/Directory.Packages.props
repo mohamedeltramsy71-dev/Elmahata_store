@@ -13,6 +13,9 @@
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="8.0.34" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore.SqlServer" Version="8.0.34" />
   </ItemGroup>
+  <ItemGroup Label="Excel">
+    <PackageVersion Include="ClosedXML" Version="0.104.2" />
+  </ItemGroup>
   <ItemGroup Label="Testing">
     <PackageVersion Include="Microsoft.AspNetCore.Mvc.Testing" Version="8.0.34" />
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
