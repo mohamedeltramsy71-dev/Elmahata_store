@@ -1,3 +1,4 @@
+using Elmahata.Application.Imports;
 using Elmahata.Application.Stock;
 
 namespace Elmahata.API.Stock;
@@ -17,6 +18,9 @@ internal static class StockRegistration
         services.AddScoped<StockCountService>();
         services.AddScoped<StockCountEntryService>();
         services.AddScoped<StockCountPostingService>();
+        services.AddScoped<ProductImportPreviewService>();
+        services.AddScoped<ImportReader>();
+        services.AddScoped<ProductImportApplyService>();
 
         return services;
     }

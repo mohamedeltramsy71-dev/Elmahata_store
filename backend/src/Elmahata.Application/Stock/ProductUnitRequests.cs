@@ -31,6 +31,9 @@ public sealed record RegisterUnitsRequest(
 
     public long? ShiftId { get; init; }
 
+    /// <summary>The imported file that brought these pieces in, if any.</summary>
+    public long? ImportBatchId { get; init; }
+
     public string? Reason { get; init; }
 }
 

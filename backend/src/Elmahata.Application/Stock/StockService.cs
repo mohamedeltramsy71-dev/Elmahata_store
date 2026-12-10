@@ -359,6 +359,7 @@ public sealed class StockService : IStockService
             SourceId = source?.SourceId,
             SourceLineId = source?.SourceLineId,
             ShiftId = source?.ShiftId,
+            ImportBatchId = source?.ImportBatchId,
             VariantId = variantId,
             BranchId = branchId,
             Location = location,

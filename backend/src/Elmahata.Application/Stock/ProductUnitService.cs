@@ -132,6 +132,7 @@ public sealed class ProductUnitService : IProductUnitService
                 SourceType = request.SourceType,
                 SourceId = request.SourceId,
                 ShiftId = request.ShiftId,
+                ImportBatchId = request.ImportBatchId,
                 Reason = request.Reason,
             },
             cancellationToken);
