@@ -13,12 +13,14 @@ public sealed class VariantsController : ApiControllerBase
     private readonly ProductService _products;
     private readonly ProductCodeService _codes;
     private readonly VariantLookupReader _lookup;
+    private readonly VariantLabelReader _labels;
 
-    public VariantsController(ProductService products, ProductCodeService codes, VariantLookupReader lookup)
+    public VariantsController(ProductService products, ProductCodeService codes, VariantLookupReader lookup, VariantLabelReader labels)
     {
         _products = products;
         _codes = codes;
         _lookup = lookup;
+        _labels = labels;
     }
 
     /// <summary>What the scanner reads: the variant of an active code. A code that is off or unknown is not found.</summary>
@@ -40,6 +42,19 @@ public sealed class VariantsController : ApiControllerBase
         [FromQuery] VariantSearchQuery query,
         CancellationToken cancellationToken) =>
         await _lookup.SearchAsync(query, cancellationToken);
+
+    /// <summary>What a barcode label shows, repeated once for each copy asked for.</summary>
+    [HttpGet("{id:int}/label-data")]
+    [HasPermission("Products.Print")]
+    public async Task<ActionResult<VariantLabelData>> LabelData(
+        int id,
+        [FromQuery] int copies = 1,
+        CancellationToken cancellationToken = default)
+    {
+        var result = await _labels.GetAsync(id, copies, cancellationToken);
+
+        return result.IsSuccess ? result.Value : result.Error.ToResponse();
+    }
 
     [HttpPost("{id:int}/codes")]
     [HasPermission("Products.Update")]
