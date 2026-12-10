@@ -8,7 +8,7 @@
 |---|---|
 | `ENV.md` | كل متغيرات البيئة |
 | `build-bundle.ps1` | يبني `efbundle.exe` لتطبيق الـ Migrations بدون SDK على السيرفر |
-| `sql/01-app-login.sql` | حساب التشغيل بصلاحيات أدنى و`DENY UPDATE, DELETE` على `ActivityLogs` |
+| `sql/01-app-login.sql` | حساب التشغيل بصلاحيات أدنى و`DENY UPDATE, DELETE` على `ActivityLogs` و`StockMovements` |
 | `backup.ps1` | نسخة يومية أو أسبوعية، تحقق، رفع على Google Drive، وحذف القديم |
 | `restore-test.ps1` | يسترجع آخر نسخة على قاعدة `_Restore` ويقارن |
 
@@ -21,7 +21,8 @@
    $env:MIGRATION_CONNECTION = '<connection string لحساب الـ Migrations>'
    .\efbundle.exe --connection $env:MIGRATION_CONNECTION
    ```
-4. شغّل `sql/01-app-login.sql` بحساب مدير القاعدة (التعليمات داخل الملف). يُشغَّل **بعد** الـ Migrations لأن الـ `DENY` يحتاج الجدول موجوداً.
+4. شغّل `sql/01-app-login.sql` بحساب مدير القاعدة (التعليمات داخل الملف). يُشغَّل **بعد** الـ Migrations لأن الـ `DENY` يحتاج الجدولين (`ActivityLogs` و`StockMovements`) موجودين.
+   في آخره يطبع نتيجة الفحص: يجب أن تكون `CanInsertLog` و`CanInsertMovements` بقيمة 1، و`CanUpdateLog` و`CanDeleteLog` و`CanUpdateMovements` و`CanDeleteMovements` و`CanCreateTables` بقيمة 0. أي قيمة غير ذلك تعني أن الحساب أوسع من اللازم، فأوقف النشر وراجع الملف.
 5. اضبط متغيرات `ENV.md` (وفيها `Seed__Owner__*` لأول تشغيل فقط) وشغّل الـ API.
 6. تأكد: ‏`/health` يرد `200`، ويمكن الدخول بحساب الصاحب، ثم احذف `Seed__Owner__Password`.
 7. شغّل `backup.ps1` يدوياً مرة وتأكد من ظهور الملف على Google Drive.
@@ -30,7 +31,7 @@
 
 1. خذ نسخة احتياطية (`backup.ps1 -Kind Daily`) قبل أي Migration.
 2. شغّل `efbundle.exe` الجديد، ثم انشر الـ API.
-3. الـ `DENY` على `ActivityLogs` يبقى، ولا يحتاج إعادة تشغيل.
+3. الـ `DENY` على `ActivityLogs` و`StockMovements` يبقى، ولا يحتاج إعادة تشغيل.
 
 ## النسخ الاحتياطي والاسترجاع
 

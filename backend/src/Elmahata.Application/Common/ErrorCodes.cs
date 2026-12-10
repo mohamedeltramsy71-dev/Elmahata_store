@@ -111,6 +111,9 @@ public static class ErrorCodes
     public const string ImportHasMissing = "import_has_missing";
     public const string ImportChanged = "import_changed";
 
+    // Labels
+    public const string VariantHasNoCode = "variant_has_no_code";
+
     // Client version
     public const string ClientVersionRequired = "client_version_required";
     public const string InvalidClientVersion = "invalid_client_version";

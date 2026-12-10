@@ -3,7 +3,7 @@
 > المشروع: Elmahata Store (محل إكسسوارات الموبايلات)
 > المرجع: وثيقة المتطلبات v4 + `docs/erd/ERD-01-Foundation.md` (الإصدار 5) + `docs/PROJECT-STATE.md`
 > المسار في المستودع: `docs/erd/ERD-02-Products-Inventory.md`
-> الإصدار: **4** (بعد قرارات صاحب المشروع الـ 11 وتأكيد التفاصيل الخمس، ومُطابَق لكود المجموعة 1: 655 اختباراً و20 جدولاً)
+> الإصدار: **5** (بعد قرارات صاحب المشروع الـ 11 وتأكيد التفاصيل الخمس، ومُطابَق لكود المجموعة 1: 655 اختباراً و20 جدولاً، ثم لتنفيذ المجموعة 2 كما هو في القسم 11)
 > الحالة: **معتمدة للتنفيذ**، وأي تعديل بعد ذلك يُسجَّل في القسم 7.
 
 ---
@@ -495,7 +495,7 @@ erDiagram
 **الجرد (مع تجميد البيع)**
 21. **التجميد:** بمجرد بدء جرد، كل متغير له بند فيه يُجمَّد في هذا الفرع والمكان: يُرفض عليه كل حركة (بيع، شراء، تعديل، نقل، حجز) بالخطأ `stock_frozen_by_count`، ما عدا حركات الجرد نفسه. القراءة والبحث متاحان. **الجرد الكامل يجمّد بيع كل منتجات الفرع**، فيُنصح به بعد الإغلاق أو يُستعاض عنه بجرد بالفئة أو بالمنتجات المختارة.
 22. بدء الجرد ينشئ بنوداً لكل متغير في النطاق بلقطة `SystemQuantity`، ولا يُعتمد الجرد قبل عدّ كل البنود (`CountedQuantity` غير فارغ، والصفر صريح).
-23. الاعتماد يتطلب `StockCount.Post`، وسبباً لكل فرق، ويتحقق أن الرصيد الحالي = اللقطة (وإلا `stock_changed_during_count`)، وينشئ حركات `StocktakeIn/Out`، ويفك التجميد، وبعده لا تُعدَّل الجلسة ولا بنودها. والإلغاء يفك التجميد بدون حركات.
+23. الاعتماد يتطلب `Stocktake.Approve`، وسبباً لكل فرق، ويتحقق أن الرصيد الحالي = اللقطة (وإلا `stock_changed_during_count`)، وينشئ حركات `StocktakeIn/Out`، ويفك التجميد، وبعده لا تُعدَّل الجلسة ولا بنودها. والإلغاء يفك التجميد بدون حركات.
 
 **الأرقام التسلسلية**
 24. لا يُباع جهاز مُتابَع بدون اختيار رقمه، ولا يُباع رقم حالته غير `InStock`.
@@ -557,13 +557,13 @@ erDiagram
 | `Products.View/Create/Update/Delete` | إدارة المنتجات والمتغيرات والأكواد | لا |
 | `Products.ChangePrice` | تعديل سعر البيع والحد الأدنى | لا |
 | `Products.ViewCost` | رؤية التكلفة والأرباح | لا |
-| `Products.PrintLabels` | طباعة الباركود | لا |
-| `Categories.View/Manage`، `Brands.View/Manage` | الفئات والماركات | لا |
+| `Products.Print` | طباعة الباركود (كان `PrintLabels` في الإصدار 4) | لا |
+| `Categories.View/Create/Update/Delete`، `Brands.View/Create/Update/Delete` | الفئات والماركات | لا |
 | `VariantAttributes.View/Manage` | خصائص المتغيرات وقيمها | لا |
 | `Stock.View` | رؤية الأرصدة والدفتر | لا |
 | `Stock.Adjust` | تعديل يدوي للكمية | لا |
 | `Stock.Transfer` | النقل بين البضاعة والمخزون | لا |
-| `StockCount.View/Create/Post` | الجرد واعتماده | لا |
+| `Stocktake.View/Create/Approve` | الجرد واعتماده (كان `StockCount.*` في الإصدار 4) | لا |
 | `SerialUnits.View/Manage` | الأرقام التسلسلية | لا |
 | `Reports.Products` | تقارير المنتجات | لا |
 | `Imports.Run` | استيراد من Excel واعتماده | **نعم** |
@@ -768,3 +768,28 @@ erDiagram
 | `Categories` و`VariantAttributes` | أقسام الموقع وفلاتر الخصائص (9) |
 | `Products.*Days` | سياسات الاسترجاع والاستبدال والضمان في المبيعات (4) |
 | `DocumentType.ProductCode` / `StockCount` | أكواد المنتجات وأرقام الجرد |
+
+---
+## 11. تعديلات التنفيذ (الإصدار 5)
+
+ما اختلف أو اتضح عند التنفيذ عن نص الإصدار 4. القرارات أعلاه تبقى كما هي.
+
+**الصلاحيات الفعلية:** `Stocktake.View/Create/Approve` بدل `StockCount.*`، و`Products.Print` بدل `Products.PrintLabels`، و`Categories.View/Create/Update/Delete` و`Brands.View/Create/Update/Delete` بدل `Manage`. `Imports.Run` للصاحب فقط (`IsOwnerOnly`). باقي الصلاحيات كما في 6ج.
+
+**المسارات:** تسجيل الأرقام التسلسلية `POST /serial-units` ونقلها `POST /serial-units/{id}/move`. الاستيراد `GET imports/template` و`GET imports` و`GET imports/{id}` و`POST imports/preview` و`POST imports/{id}/apply`. بيانات الملصق `GET variants/{id}/label-data?copies=`.
+
+**بيانات الملصق:** الاسم والكود الأساسي الفعّال (وإلا الأقدم) والسعر واسم المتجر، من 1 إلى 500 نسخة (غير ذلك `400 validation_failed`)، بلا التكلفة. متغير بلا كود فعّال يرد `409 variant_has_no_code`. المتغير المعطّل يُطبع.
+
+**الاستيراد:**
+- الحدود: ملف حتى 5 ميجابايت و20,000 صف.
+- أكواد الخطأ: `file_too_large` و`file_not_excel` و`no_sheet` و`missing_columns` و`duplicate_columns` و`too_many_rows` و`import_already_applied` و`import_not_previewed` و`import_has_errors` و`import_has_missing` و`import_changed`.
+- المعاينة تحفظ دفعة بتقريرها وصفوفها (الصفوف فقط إن لم توجد أخطاء)، والاعتماد يعيد التخطيط من قاعدة البيانات.
+- الاعتماد يتطلب معاملة يفتحها مرشّح `[Idempotent]`، ومفتاح التكرار يُحسب من الجسم كله.
+- الاعتماد المتزامن لنفس الدفعة: يُكتب صف الدفعة أولاً (قفل الصف) ثم تُعاد قراءة حالتها، ومن خسر السباق يرد `import_already_applied`.
+- الرصيد الافتتاحي حركة `OpeningBalance` بـ `ImportBatchId`. الأكواد الداخلية `EK` + 8 أرقام.
+
+**الحماية في قاعدة البيانات:** `DENY UPDATE, DELETE` على `StockMovements` (إلى جانب `ActivityLogs`) في `docs/deploy/sql/01-app-login.sql`، ويُفحص عند النشر بحسب `RUNBOOK.md`.
+
+**الجودة:** `Group2GateTests` تثبّت صلاحية كل endpoint في متحكمات المجموعة العشرة وعلامة `[Idempotent]`، إضافة إلى بوابات `PlatformQualityTests` العامة. عدد الاختبارات عند إغلاق H1: 1224 (12 معمارية و284 وحدات و928 تكامل).
+
+**بنود مفتوحة:** `ImportBatch` بلا رمز تزامن، وحلقة محتملة عند نقل فئتين معاً، واسم المحذوف منطقياً يُعدّ ناقصاً في الاستيراد. التفاصيل في `PROJECT-STATE.md`.

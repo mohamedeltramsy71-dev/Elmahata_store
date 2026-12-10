@@ -1,8 +1,8 @@
 /*
   Creates the runtime login of the API with the minimum permissions, and forbids it from
-  changing or deleting the activity log.
+  changing or deleting the activity log and the stock ledger (StockMovements).
 
-  Run it AFTER the migrations (ActivityLogs must exist), with an account that can create logins.
+  Run it AFTER the migrations (ActivityLogs and StockMovements must exist), with an account that can create logins.
   No secret lives in this file: the names and the password come from sqlcmd variables.
 
   sqlcmd -S <server> -E -b -i 01-app-login.sql -v DbName="Elmahata" AppLogin="elmahata_app" AppPassword="<password>"
@@ -39,12 +39,19 @@ GO
 DENY UPDATE, DELETE ON OBJECT::[dbo].[ActivityLogs] TO [$(AppLogin)];
 GO
 
+-- The stock ledger is append only too: a correction is a new movement, never an edit.
+DENY UPDATE, DELETE ON OBJECT::[dbo].[StockMovements] TO [$(AppLogin)];
+GO
+
 -- Check that the result is what we meant.
 EXECUTE AS USER = N'$(AppLogin)';
 SELECT
     HAS_PERMS_BY_NAME(N'dbo.ActivityLogs', N'OBJECT', N'INSERT') AS CanInsertLog,
     HAS_PERMS_BY_NAME(N'dbo.ActivityLogs', N'OBJECT', N'UPDATE') AS CanUpdateLog,
     HAS_PERMS_BY_NAME(N'dbo.ActivityLogs', N'OBJECT', N'DELETE') AS CanDeleteLog,
+    HAS_PERMS_BY_NAME(N'dbo.StockMovements', N'OBJECT', N'INSERT') AS CanInsertMovements,
+    HAS_PERMS_BY_NAME(N'dbo.StockMovements', N'OBJECT', N'UPDATE') AS CanUpdateMovements,
+    HAS_PERMS_BY_NAME(N'dbo.StockMovements', N'OBJECT', N'DELETE') AS CanDeleteMovements,
     HAS_PERMS_BY_NAME(N'dbo.Users', N'OBJECT', N'UPDATE') AS CanUpdateUsers,
     HAS_PERMS_BY_NAME(DB_NAME(), N'DATABASE', N'CREATE TABLE') AS CanCreateTables;
 REVERT;
