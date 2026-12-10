@@ -98,6 +98,15 @@ public static class ErrorCodes
     public const string InvalidIdempotencyKey = "invalid_idempotency_key";
     public const string IdempotencyKeyReused = "idempotency_key_reused";
 
+    // Imports
+    public const string FileTooLarge = "file_too_large";
+    public const string FileNotExcel = "file_not_excel";
+    public const string NoSheet = "no_sheet";
+    public const string MissingColumns = "missing_columns";
+    public const string DuplicateColumns = "duplicate_columns";
+    public const string TooManyRows = "too_many_rows";
+    public const string ImportAlreadyApplied = "import_already_applied";
+
     // Client version
     public const string ClientVersionRequired = "client_version_required";
     public const string InvalidClientVersion = "invalid_client_version";

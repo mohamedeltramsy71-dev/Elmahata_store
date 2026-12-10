@@ -47,6 +47,7 @@ public static class DependencyInjection
         services.AddScoped<DatabaseSeeder>();
         services.AddSingleton<IProductSheetReader, ClosedXmlProductSheetReader>();
         services.AddSingleton<IProductSheetTemplate, ClosedXmlProductSheetTemplate>();
+        services.AddSingleton<IFileHasher, Sha256FileHasher>();
 
         return services;
     }
