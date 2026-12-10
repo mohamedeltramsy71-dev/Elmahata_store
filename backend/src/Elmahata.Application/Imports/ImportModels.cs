@@ -61,6 +61,9 @@ public sealed record ImportBatchItem(
 
 public sealed record ImportBatchDetails(ImportBatchItem Batch, ImportReport Report);
 
+/// <summary>What applying a file did.</summary>
+public sealed record ImportApplyResult(ImportBatchItem Batch, ImportSummary Summary, ImportMissing Created);
+
 /// <summary>What is kept in the report of a batch. The rows are kept only when the file has no error, so that it can be applied.</summary>
 public sealed record ImportBatchDocument(ImportReport Report, IReadOnlyList<SheetRow>? Rows);
 

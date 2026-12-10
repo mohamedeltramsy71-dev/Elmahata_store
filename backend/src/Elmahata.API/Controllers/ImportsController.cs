@@ -16,12 +16,14 @@ public sealed class ImportsController : ApiControllerBase
     private readonly IProductSheetTemplate _template;
     private readonly ImportReader _reader;
     private readonly ProductImportPreviewService _preview;
+    private readonly ProductImportApplyService _apply;
 
-    public ImportsController(IProductSheetTemplate template, ImportReader reader, ProductImportPreviewService preview)
+    public ImportsController(IProductSheetTemplate template, ImportReader reader, ProductImportPreviewService preview, ProductImportApplyService apply)
     {
         _template = template;
         _reader = reader;
         _preview = preview;
+        _apply = apply;
     }
 
     /// <summary>The empty Excel file with the columns the import accepts.</summary>
@@ -66,6 +68,23 @@ public sealed class ImportsController : ApiControllerBase
 
         await using var stream = file.OpenReadStream();
         var result = await _preview.PreviewAsync(stream, file.FileName, branchId, cancellationToken);
+
+        return result.IsSuccess ? Ok(result.Value) : result.Error.ToResponse();
+    }
+
+    /// <summary>
+    /// Applies a previewed file: creates the products and variants and brings in the opening stock.
+    /// Names that do not exist yet are created only when createMissing is true.
+    /// </summary>
+    [HttpPost("{id:long}/apply")]
+    [HasPermission("Imports.Run")]
+    [Idempotent]
+    public async Task<ActionResult<ImportApplyResult>> Apply(
+        long id,
+        [FromQuery] bool createMissing,
+        CancellationToken cancellationToken)
+    {
+        var result = await _apply.ApplyAsync(id, createMissing, cancellationToken);
 
         return result.IsSuccess ? Ok(result.Value) : result.Error.ToResponse();
     }

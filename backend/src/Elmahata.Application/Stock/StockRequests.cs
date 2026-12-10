@@ -32,6 +32,9 @@ public sealed record StockMoveRequest(
 
     public long? ShiftId { get; init; }
 
+    /// <summary>The imported file that brought this stock in, if any.</summary>
+    public long? ImportBatchId { get; init; }
+
     public string? Reason { get; init; }
 
     /// <summary>

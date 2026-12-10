@@ -20,6 +20,7 @@ internal static class StockRegistration
         services.AddScoped<StockCountPostingService>();
         services.AddScoped<ProductImportPreviewService>();
         services.AddScoped<ImportReader>();
+        services.AddScoped<ProductImportApplyService>();
 
         return services;
     }

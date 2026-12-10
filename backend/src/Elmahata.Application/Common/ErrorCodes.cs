@@ -106,6 +106,10 @@ public static class ErrorCodes
     public const string DuplicateColumns = "duplicate_columns";
     public const string TooManyRows = "too_many_rows";
     public const string ImportAlreadyApplied = "import_already_applied";
+    public const string ImportNotPreviewed = "import_not_previewed";
+    public const string ImportHasErrors = "import_has_errors";
+    public const string ImportHasMissing = "import_has_missing";
+    public const string ImportChanged = "import_changed";
 
     // Client version
     public const string ClientVersionRequired = "client_version_required";
