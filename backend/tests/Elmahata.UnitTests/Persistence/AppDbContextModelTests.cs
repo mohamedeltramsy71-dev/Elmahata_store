@@ -1,4 +1,4 @@
-using Elmahata.Domain.Common;
+﻿using Elmahata.Domain.Common;
 using Elmahata.Domain.Identity;
 using Elmahata.Domain.Settings;
 using Elmahata.Domain.Shifts;
@@ -24,11 +24,11 @@ public class AppDbContextModelTests
     }
 
     [Fact]
-    public void Model_has_the_thirty_nine_tables()
+    public void Model_has_the_fifty_tables()
     {
         using var context = CreateContext();
 
-        GetModel(context).GetEntityTypes().Count().ShouldBe(39);
+        GetModel(context).GetEntityTypes().Count().ShouldBe(50);
     }
 
     [Fact]
@@ -41,7 +41,7 @@ public class AppDbContextModelTests
             .Where(entity => typeof(IBranchOwned).IsAssignableFrom(entity.ClrType))
             .ToList();
 
-        branchOwned.Count.ShouldBe(10);
+        branchOwned.Count.ShouldBe(15);
         branchOwned.ShouldAllBe(entity => entity.GetQueryFilter() != null);
     }
 
