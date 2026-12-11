@@ -183,20 +183,51 @@ public class ProductUnitServiceTests : DatabaseTest
     {
         var seed = await SeedAsync();
         var warranty = new DateTime(2027, 5, 1, 0, 0, 0, DateTimeKind.Utc);
+        long purchaseLineId;
+
+        await using (var scope = CreateScope())
+        {
+            var context = scope.ServiceProvider.GetRequiredService<Elmahata.Infrastructure.Persistence.AppDbContext>();
+            var supplier = new Elmahata.Domain.Suppliers.Supplier
+            {
+                Kind = Elmahata.Domain.Suppliers.SupplierKind.Company,
+                Name = "Test Supplier",
+            };
+            var invoice = new Elmahata.Domain.Purchasing.PurchaseInvoice
+            {
+                Number = "P-0001",
+                BranchId = seed.Branch,
+                Supplier = supplier,
+                InvoiceDateUtc = new DateTime(2026, 5, 1, 0, 0, 0, DateTimeKind.Utc),
+                Total = 100m,
+            };
+            var line = new Elmahata.Domain.Purchasing.PurchaseInvoiceLine
+            {
+                PurchaseInvoice = invoice,
+                VariantId = seed.Tracked[0],
+                Location = StockLocation.Goods,
+                Quantity = 1,
+                UnitCost = 100m,
+                LineTotal = 100m,
+            };
+            context.PurchaseInvoiceLines.Add(line);
+            await context.SaveChangesAsync(TestContext.Current.CancellationToken);
+            purchaseLineId = line.Id;
+        }
 
         await RegisterAsync(Request(
             seed.Branch,
             Entry(seed.Tracked[0], First, 100m) with { Condition = ProductUnitCondition.Used } with
             {
                 ConditionNotes = "  scratched screen  ",
-                PurchaseLineId = 77,
+                PurchaseLineId = purchaseLineId,
                 WarrantyEndsAtUtc = warranty,
             }));
 
         var unit = (await UnitsAsync()).ShouldHaveSingleItem();
         unit.Condition.ShouldBe(ProductUnitCondition.Used);
         unit.ConditionNotes.ShouldBe("scratched screen");
-        unit.PurchaseLineId.ShouldBe(77);
+        unit.PurchaseLineId.ShouldBe(purchaseLineId);
         unit.WarrantyEndsAtUtc.ShouldBe(warranty);
     }
 
