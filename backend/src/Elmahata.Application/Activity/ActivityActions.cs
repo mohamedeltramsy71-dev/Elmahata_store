@@ -67,6 +67,7 @@ public static class ActivityActions
     public const string SupplierIdentityViewed = "Supplier.IdentityViewed";
     public const string SupplierIdentityImageUpdated = "Supplier.IdentityImageUpdated";
     public const string SupplierIdentityImageRemoved = "Supplier.IdentityImageRemoved";
+    public const string SupplierAccountAdjusted = "Supplier.AccountAdjusted";
     public const string PurchaseInvoiceCreated = "PurchaseInvoice.Created";
     public const string PurchaseInvoiceCancelled = "PurchaseInvoice.Cancelled";
     public const string PurchaseReturnCreated = "PurchaseReturn.Created";

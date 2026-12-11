@@ -110,6 +110,7 @@ public static class ErrorCodes
     public const string SupplierIdentityImageTooLarge = "supplier_identity_image_too_large";
     public const string SupplierInUse = "supplier_in_use";
     public const string SupplierInactive = "supplier_inactive";
+    public const string SupplierAdjustmentAmountZero = "supplier_adjustment_amount_zero";
 
     // Purchasing
     public const string PurchaseInvoiceAlreadyCancelled = "purchase_invoice_already_cancelled";
@@ -121,6 +122,7 @@ public static class ErrorCodes
     public const string PurchaseReturnQuantityExceeded = "purchase_return_quantity_exceeded";
     public const string PurchaseReturnUnitUnavailable = "purchase_return_unit_unavailable";
     public const string PurchaseReturnRefundExceedsTotal = "purchase_return_refund_exceeds_total";
+    public const string SupplierPaymentAlreadyVoided = "supplier_payment_already_voided";
 
     // Repeated operations
     public const string IdempotencyKeyRequired = "idempotency_key_required";
