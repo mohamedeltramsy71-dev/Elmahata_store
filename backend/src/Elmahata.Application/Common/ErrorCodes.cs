@@ -93,6 +93,22 @@ public static class ErrorCodes
     public const string PrintProfileInactive = "print_profile_inactive";
     public const string PrintProfileInUse = "print_profile_in_use";
 
+    // Payment methods
+    public const string PaymentMethodNameTaken = "payment_method_name_taken";
+    public const string SystemPaymentMethodLocked = "system_payment_method_locked";
+
+    // Suppliers
+    public const string SupplierNameTaken = "supplier_name_taken";
+    public const string SupplierPhoneRequired = "supplier_phone_required";
+    public const string SupplierPhoneTaken = "supplier_phone_taken";
+    public const string SupplierNationalIdRequired = "supplier_national_id_required";
+    public const string SupplierNationalIdInvalid = "supplier_national_id_invalid";
+    public const string SupplierNationalIdTaken = "supplier_national_id_taken";
+    public const string SupplierNotIndividual = "supplier_not_individual";
+    public const string SupplierIdentityImageInvalid = "supplier_identity_image_invalid";
+    public const string SupplierIdentityImageTooLarge = "supplier_identity_image_too_large";
+    public const string SupplierInUse = "supplier_in_use";
+
     // Repeated operations
     public const string IdempotencyKeyRequired = "idempotency_key_required";
     public const string InvalidIdempotencyKey = "invalid_idempotency_key";

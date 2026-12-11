@@ -59,4 +59,12 @@ public static class ActivityActions
     public const string StockCountCancelled = "StockCount.Cancelled";
     public const string StockCountPosted = "StockCount.Posted";
     public const string ImportApplied = "Import.Applied";
+    public const string PaymentMethodCreated = "PaymentMethod.Created";
+    public const string PaymentMethodUpdated = "PaymentMethod.Updated";
+    public const string SupplierCreated = "Supplier.Created";
+    public const string SupplierUpdated = "Supplier.Updated";
+    public const string SupplierDeleted = "Supplier.Deleted";
+    public const string SupplierIdentityViewed = "Supplier.IdentityViewed";
+    public const string SupplierIdentityImageUpdated = "Supplier.IdentityImageUpdated";
+    public const string SupplierIdentityImageRemoved = "Supplier.IdentityImageRemoved";
 }
