@@ -1,4 +1,4 @@
-using Elmahata.Domain.Activity;
+﻿using Elmahata.Domain.Activity;
 using Elmahata.Domain.Branches;
 using Elmahata.Domain.Catalog;
 using Elmahata.Domain.Customers;
@@ -7,9 +7,12 @@ using Elmahata.Domain.Identity;
 using Elmahata.Domain.Imports;
 using Elmahata.Domain.Inventory;
 using Elmahata.Domain.Numbering;
+using Elmahata.Domain.Payments;
 using Elmahata.Domain.Printing;
+using Elmahata.Domain.Purchasing;
 using Elmahata.Domain.Settings;
 using Elmahata.Domain.Shifts;
+using Elmahata.Domain.Suppliers;
 using Elmahata.Domain.Terminals;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
@@ -96,6 +99,28 @@ public interface IAppDbContext
     DbSet<StockCountUnit> StockCountUnits { get; }
 
     DbSet<ImportBatch> ImportBatches { get; }
+
+    DbSet<Supplier> Suppliers { get; }
+
+    DbSet<SupplierIdentity> SupplierIdentities { get; }
+
+    DbSet<SupplierBranchBalance> SupplierBranchBalances { get; }
+
+    DbSet<SupplierEntry> SupplierEntries { get; }
+
+    DbSet<PaymentMethod> PaymentMethods { get; }
+
+    DbSet<PurchaseInvoice> PurchaseInvoices { get; }
+
+    DbSet<PurchaseInvoiceLine> PurchaseInvoiceLines { get; }
+
+    DbSet<PurchaseReturn> PurchaseReturns { get; }
+
+    DbSet<PurchaseReturnLine> PurchaseReturnLines { get; }
+
+    DbSet<PurchaseReturnUnit> PurchaseReturnUnits { get; }
+
+    DbSet<SupplierPayment> SupplierPayments { get; }
 
     /// <summary>Gives access to transactions.</summary>
     DatabaseFacade Database { get; }

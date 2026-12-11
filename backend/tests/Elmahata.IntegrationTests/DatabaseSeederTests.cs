@@ -1,8 +1,9 @@
-using Elmahata.Application.Abstractions;
+﻿using Elmahata.Application.Abstractions;
 using Elmahata.Application.Numbering;
 using Elmahata.Domain.Branches;
 using Elmahata.Domain.Catalog;
 using Elmahata.Domain.Numbering;
+using Elmahata.Domain.Payments;
 using Elmahata.Domain.Printing;
 using Elmahata.Infrastructure;
 using Elmahata.Infrastructure.Persistence;
@@ -21,6 +22,7 @@ namespace Elmahata.IntegrationTests;
 public class DatabaseSeederTests : DatabaseTest
 {
     private static readonly string[] StarterNames = ["اللون", "المقاس", "الموديل", "السعة"];
+    private static readonly string[] StarterPaymentMethodNames = ["نقدي", "فودافون كاش", "إنستا باي"];
 
     public DatabaseSeederTests(ApiFactory factory)
         : base(factory)
@@ -34,7 +36,7 @@ public class DatabaseSeederTests : DatabaseTest
 
         await SeedAsync(cancellationToken);
 
-        (await CountAsync(cancellationToken)).ShouldBe(new Counts(1, 150, 3, 161, 2, 5, 1, 2));
+        (await CountAsync(cancellationToken)).ShouldBe(new Counts(1, 156, 3, 167, 2, 5, 1, 2));
         await using var scope = CreateScope();
         var context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var owner = await context.Users.SingleAsync(cancellationToken);
@@ -128,7 +130,7 @@ public class DatabaseSeederTests : DatabaseTest
 
         await seeder.SeedAsync(requireOwner: false, cancellationToken);
 
-        (await CountAsync(cancellationToken)).ShouldBe(new Counts(1, 150, 3, 161, 2, 5, 0, 0));
+        (await CountAsync(cancellationToken)).ShouldBe(new Counts(1, 156, 3, 167, 2, 5, 0, 0));
     }
 
     [Fact]
@@ -184,6 +186,39 @@ public class DatabaseSeederTests : DatabaseTest
             .ShouldBe("الخامة");
     }
 
+    [Fact]
+    public async Task Starter_payment_methods_are_added_once()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+
+        await SeedAsync(cancellationToken);
+        await SeedAsync(cancellationToken);
+
+        (await ReadPaymentMethodNamesAsync(cancellationToken)).ShouldBe(StarterPaymentMethodNames);
+    }
+
+    [Fact]
+    public async Task System_cash_is_added_without_readding_starter_wallets_when_table_is_not_empty()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await using (var scope = CreateScope())
+        {
+            var context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            context.PaymentMethods.Add(new PaymentMethod
+            {
+                Name = "محفظة خاصة",
+                Kind = PaymentMethodKind.Wallet,
+                DisplayOrder = 5,
+            });
+            await context.SaveChangesAsync(cancellationToken);
+        }
+
+        await SeedAsync(cancellationToken);
+
+        (await ReadPaymentMethodNamesAsync(cancellationToken))
+            .ShouldBe(new[] { "نقدي", "محفظة خاصة" });
+    }
+
     private static DatabaseSeeder CreateSeederWithoutOwner(AsyncServiceScope scope) => new(
         scope.ServiceProvider.GetRequiredService<AppDbContext>(),
         new Pbkdf2PasswordHasher(),
@@ -220,6 +255,17 @@ public class DatabaseSeederTests : DatabaseTest
             .VariantAttributes
             .OrderBy(attribute => attribute.DisplayOrder)
             .Select(attribute => attribute.Name)
+            .ToListAsync(cancellationToken);
+    }
+
+    private async Task<List<string>> ReadPaymentMethodNamesAsync(CancellationToken cancellationToken)
+    {
+        await using var scope = CreateScope();
+
+        return await scope.ServiceProvider.GetRequiredService<AppDbContext>()
+            .PaymentMethods
+            .OrderBy(method => method.DisplayOrder)
+            .Select(method => method.Name)
             .ToListAsync(cancellationToken);
     }
 

@@ -1,4 +1,4 @@
-using Elmahata.Application.Abstractions;
+﻿using Elmahata.Application.Abstractions;
 using Elmahata.Domain.Activity;
 using Elmahata.Domain.Branches;
 using Elmahata.Domain.Catalog;
@@ -8,9 +8,12 @@ using Elmahata.Domain.Identity;
 using Elmahata.Domain.Imports;
 using Elmahata.Domain.Inventory;
 using Elmahata.Domain.Numbering;
+using Elmahata.Domain.Payments;
 using Elmahata.Domain.Printing;
+using Elmahata.Domain.Purchasing;
 using Elmahata.Domain.Settings;
 using Elmahata.Domain.Shifts;
+using Elmahata.Domain.Suppliers;
 using Elmahata.Domain.Terminals;
 using Microsoft.EntityFrameworkCore;
 
@@ -104,6 +107,28 @@ public sealed class AppDbContext : DbContext, IAppDbContext
 
     public DbSet<ImportBatch> ImportBatches => Set<ImportBatch>();
 
+    public DbSet<Supplier> Suppliers => Set<Supplier>();
+
+    public DbSet<SupplierIdentity> SupplierIdentities => Set<SupplierIdentity>();
+
+    public DbSet<SupplierBranchBalance> SupplierBranchBalances => Set<SupplierBranchBalance>();
+
+    public DbSet<SupplierEntry> SupplierEntries => Set<SupplierEntry>();
+
+    public DbSet<PaymentMethod> PaymentMethods => Set<PaymentMethod>();
+
+    public DbSet<PurchaseInvoice> PurchaseInvoices => Set<PurchaseInvoice>();
+
+    public DbSet<PurchaseInvoiceLine> PurchaseInvoiceLines => Set<PurchaseInvoiceLine>();
+
+    public DbSet<PurchaseReturn> PurchaseReturns => Set<PurchaseReturn>();
+
+    public DbSet<PurchaseReturnLine> PurchaseReturnLines => Set<PurchaseReturnLine>();
+
+    public DbSet<PurchaseReturnUnit> PurchaseReturnUnits => Set<PurchaseReturnUnit>();
+
+    public DbSet<SupplierPayment> SupplierPayments => Set<SupplierPayment>();
+
     // Read by the query filters on every query, so they always follow the current user.
     private bool HasAllBranchAccess => _currentUser.HasAllBranchAccess;
 
@@ -120,6 +145,7 @@ public sealed class AppDbContext : DbContext, IAppDbContext
         ApplyQueryFilters(modelBuilder);
         ApplyCatalogFilters(modelBuilder);
         ApplyInventoryFilters(modelBuilder);
+        ApplyPurchasingFilters(modelBuilder);
     }
 
     // EF Core 8 allows one filter per entity, so every filter is defined in the methods
@@ -230,5 +256,45 @@ public sealed class AppDbContext : DbContext, IAppDbContext
         modelBuilder.Entity<StockCountUnit>().HasQueryFilter(
             scan => HasAllBranchAccess
                 || (CurrentBranchId != null && scan.StockCountLine.StockCount.BranchId == CurrentBranchId));
+    }
+
+    // Suppliers are shared company-wide; their balances, ledgers, and purchasing documents are branch-scoped.
+    private void ApplyPurchasingFilters(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<Supplier>().HasQueryFilter(supplier => !supplier.IsDeleted);
+
+        modelBuilder.Entity<SupplierIdentity>().HasQueryFilter(identity => !identity.Supplier.IsDeleted);
+
+        modelBuilder.Entity<SupplierBranchBalance>().HasQueryFilter(
+            balance => HasAllBranchAccess
+                || (CurrentBranchId != null && balance.BranchId == CurrentBranchId));
+
+        modelBuilder.Entity<SupplierEntry>().HasQueryFilter(
+            entry => HasAllBranchAccess
+                || (CurrentBranchId != null && entry.BranchId == CurrentBranchId));
+
+        modelBuilder.Entity<PurchaseInvoice>().HasQueryFilter(
+            invoice => HasAllBranchAccess
+                || (CurrentBranchId != null && invoice.BranchId == CurrentBranchId));
+
+        modelBuilder.Entity<PurchaseInvoiceLine>().HasQueryFilter(
+            line => HasAllBranchAccess
+                || (CurrentBranchId != null && line.PurchaseInvoice.BranchId == CurrentBranchId));
+
+        modelBuilder.Entity<PurchaseReturn>().HasQueryFilter(
+            ret => HasAllBranchAccess
+                || (CurrentBranchId != null && ret.BranchId == CurrentBranchId));
+
+        modelBuilder.Entity<PurchaseReturnLine>().HasQueryFilter(
+            line => HasAllBranchAccess
+                || (CurrentBranchId != null && line.PurchaseReturn.BranchId == CurrentBranchId));
+
+        modelBuilder.Entity<PurchaseReturnUnit>().HasQueryFilter(
+            unit => HasAllBranchAccess
+                || (CurrentBranchId != null && unit.PurchaseReturnLine.PurchaseReturn.BranchId == CurrentBranchId));
+
+        modelBuilder.Entity<SupplierPayment>().HasQueryFilter(
+            payment => HasAllBranchAccess
+                || (CurrentBranchId != null && payment.BranchId == CurrentBranchId));
     }
 }

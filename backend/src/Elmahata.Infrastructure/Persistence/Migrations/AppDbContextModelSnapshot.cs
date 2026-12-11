@@ -1142,6 +1142,8 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("BranchId");
 
+                    b.HasIndex("PurchaseLineId");
+
                     b.HasIndex("Serial1")
                         .IsUnique();
 
@@ -1550,6 +1552,54 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                     b.ToTable("DocumentSequences");
                 });
 
+            modelBuilder.Entity("Elmahata.Domain.Payments.PaymentMethod", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("CreatedById")
+                        .HasColumnType("int");
+
+                    b.Property<int>("DisplayOrder")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("IsSystem")
+                        .HasColumnType("bit");
+
+                    b.Property<byte>("Kind")
+                        .HasColumnType("tinyint");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(60)
+                        .HasColumnType("nvarchar(60)");
+
+                    b.Property<DateTime?>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("UpdatedById")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Name")
+                        .IsUnique();
+
+                    b.ToTable("PaymentMethods", t =>
+                        {
+                            t.HasCheckConstraint("CK_PaymentMethods_Kind", "[Kind] BETWEEN 1 AND 3");
+                        });
+                });
+
             modelBuilder.Entity("Elmahata.Domain.Printing.BarcodeLabelSettings", b =>
                 {
                     b.Property<int>("PrintProfileId")
@@ -1766,6 +1816,402 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                     b.ToTable("TerminalPrinters");
                 });
 
+            modelBuilder.Entity("Elmahata.Domain.Purchasing.PurchaseInvoice", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("CancelReason")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<DateTime?>("CancelledAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("CancelledById")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("CreatedById")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("InvoiceDateUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<string>("Number")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<decimal>("PaidAtCreation")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int?>("PaymentMethodId")
+                        .HasColumnType("int");
+
+                    b.Property<byte>("Status")
+                        .HasColumnType("tinyint");
+
+                    b.Property<int>("SupplierId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("SupplierInvoiceNo")
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<long?>("SupplierPaymentId")
+                        .HasColumnType("bigint");
+
+                    b.Property<decimal>("Total")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTime?>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("UpdatedById")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CancelledById");
+
+                    b.HasIndex("PaymentMethodId");
+
+                    b.HasIndex("SupplierPaymentId");
+
+                    b.HasIndex("BranchId", "InvoiceDateUtc");
+
+                    b.HasIndex("BranchId", "Number")
+                        .IsUnique();
+
+                    b.HasIndex("SupplierId", "InvoiceDateUtc");
+
+                    b.HasIndex("BranchId", "SupplierId", "SupplierInvoiceNo")
+                        .IsUnique()
+                        .HasFilter("[SupplierInvoiceNo] IS NOT NULL AND [Status] = 1");
+
+                    b.ToTable("PurchaseInvoices", t =>
+                        {
+                            t.HasCheckConstraint("CK_PurchaseInvoices_PaidAtCreation", "[PaidAtCreation] >= 0 AND [PaidAtCreation] <= [Total]");
+
+                            t.HasCheckConstraint("CK_PurchaseInvoices_Status", "[Status] BETWEEN 1 AND 2");
+
+                            t.HasCheckConstraint("CK_PurchaseInvoices_Total", "[Total] >= 0");
+                        });
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Purchasing.PurchaseInvoiceLine", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<decimal?>("AppliedMinSalePrice")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal?>("AppliedSalePrice")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal>("LineTotal")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<byte>("Location")
+                        .HasColumnType("tinyint");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<long>("PurchaseInvoiceId")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("Quantity")
+                        .HasColumnType("int");
+
+                    b.Property<int>("ReturnedQuantity")
+                        .HasColumnType("int");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<decimal>("UnitCost")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("decimal(18,4)");
+
+                    b.Property<int>("VariantId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PurchaseInvoiceId");
+
+                    b.HasIndex("VariantId");
+
+                    b.ToTable("PurchaseInvoiceLines", t =>
+                        {
+                            t.HasCheckConstraint("CK_PurchaseInvoiceLines_Location", "[Location] BETWEEN 1 AND 2");
+
+                            t.HasCheckConstraint("CK_PurchaseInvoiceLines_Quantity", "[Quantity] > 0");
+
+                            t.HasCheckConstraint("CK_PurchaseInvoiceLines_ReturnedQuantity", "[ReturnedQuantity] >= 0 AND [ReturnedQuantity] <= [Quantity]");
+
+                            t.HasCheckConstraint("CK_PurchaseInvoiceLines_UnitCost", "[UnitCost] > 0");
+                        });
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Purchasing.PurchaseReturn", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("CreatedById")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Number")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<long>("PurchaseInvoiceId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<long?>("RefundPaymentId")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTime>("ReturnDateUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("SupplierId")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("Total")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTime?>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("UpdatedById")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PurchaseInvoiceId");
+
+                    b.HasIndex("RefundPaymentId");
+
+                    b.HasIndex("SupplierId");
+
+                    b.HasIndex("BranchId", "Number")
+                        .IsUnique();
+
+                    b.ToTable("PurchaseReturns", t =>
+                        {
+                            t.HasCheckConstraint("CK_PurchaseReturns_Total", "[Total] >= 0");
+                        });
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Purchasing.PurchaseReturnLine", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<decimal>("LineTotal")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<byte>("Location")
+                        .HasColumnType("tinyint");
+
+                    b.Property<long>("PurchaseInvoiceLineId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("PurchaseReturnId")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("Quantity")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("UnitCost")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("decimal(18,4)");
+
+                    b.Property<int>("VariantId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PurchaseInvoiceLineId");
+
+                    b.HasIndex("PurchaseReturnId");
+
+                    b.HasIndex("VariantId");
+
+                    b.ToTable("PurchaseReturnLines", t =>
+                        {
+                            t.HasCheckConstraint("CK_PurchaseReturnLines_Location", "[Location] BETWEEN 1 AND 2");
+
+                            t.HasCheckConstraint("CK_PurchaseReturnLines_Quantity", "[Quantity] > 0");
+
+                            t.HasCheckConstraint("CK_PurchaseReturnLines_UnitCost", "[UnitCost] > 0");
+                        });
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Purchasing.PurchaseReturnUnit", b =>
+                {
+                    b.Property<long>("PurchaseReturnLineId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("ProductUnitId")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("PurchaseReturnLineId", "ProductUnitId");
+
+                    b.HasIndex("ProductUnitId");
+
+                    b.ToTable("PurchaseReturnUnits");
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Purchasing.SupplierPayment", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("CreatedById")
+                        .HasColumnType("int");
+
+                    b.Property<byte>("Direction")
+                        .HasColumnType("tinyint");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<string>("Number")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<DateTime>("PaidAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("PaymentMethodId")
+                        .HasColumnType("int");
+
+                    b.Property<long?>("PurchaseInvoiceId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long?>("PurchaseReturnId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Reference")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<long?>("ShiftId")
+                        .HasColumnType("bigint");
+
+                    b.Property<byte>("Status")
+                        .HasColumnType("tinyint");
+
+                    b.Property<int>("SupplierId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("UpdatedById")
+                        .HasColumnType("int");
+
+                    b.Property<string>("VoidReason")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<DateTime?>("VoidedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("VoidedById")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PaymentMethodId");
+
+                    b.HasIndex("PurchaseInvoiceId");
+
+                    b.HasIndex("PurchaseReturnId");
+
+                    b.HasIndex("ShiftId");
+
+                    b.HasIndex("SupplierId");
+
+                    b.HasIndex("VoidedById");
+
+                    b.HasIndex("BranchId", "Number")
+                        .IsUnique();
+
+                    b.ToTable("SupplierPayments", t =>
+                        {
+                            t.HasCheckConstraint("CK_SupplierPayments_Amount", "[Amount] > 0");
+
+                            t.HasCheckConstraint("CK_SupplierPayments_Direction", "[Direction] BETWEEN 1 AND 2");
+
+                            t.HasCheckConstraint("CK_SupplierPayments_Status", "[Status] BETWEEN 1 AND 2");
+                        });
+                });
+
             modelBuilder.Entity("Elmahata.Domain.Settings.AppSetting", b =>
                 {
                     b.Property<int>("Id")
@@ -1882,6 +2328,217 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                     b.HasIndex("TerminalId", "OpenedAtUtc");
 
                     b.ToTable("Shifts");
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Suppliers.Supplier", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Address")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("CreatedById")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("DeletedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("bit");
+
+                    b.Property<byte>("Kind")
+                        .HasColumnType("tinyint");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<string>("Phone")
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<DateTime?>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("UpdatedById")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Name")
+                        .IsUnique()
+                        .HasFilter("[Kind] = 1 AND [IsDeleted] = 0");
+
+                    b.HasIndex("Phone")
+                        .IsUnique()
+                        .HasFilter("[Kind] = 2 AND [IsDeleted] = 0 AND [Phone] IS NOT NULL");
+
+                    b.ToTable("Suppliers", t =>
+                        {
+                            t.HasCheckConstraint("CK_Suppliers_Kind", "[Kind] BETWEEN 1 AND 2");
+                        });
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Suppliers.SupplierBranchBalance", b =>
+                {
+                    b.Property<int>("SupplierId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("Balance")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("SupplierId", "BranchId");
+
+                    b.HasIndex("BranchId");
+
+                    b.ToTable("SupplierBranchBalances");
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Suppliers.SupplierEntry", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal>("BalanceAfter")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("CreatedById")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<long?>("ReversalOfEntryId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long?>("SourceId")
+                        .HasColumnType("bigint");
+
+                    b.Property<byte?>("SourceType")
+                        .HasColumnType("tinyint");
+
+                    b.Property<int>("SupplierId")
+                        .HasColumnType("int");
+
+                    b.Property<byte>("Type")
+                        .HasColumnType("tinyint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreatedById");
+
+                    b.HasIndex("ReversalOfEntryId");
+
+                    b.HasIndex("SupplierId");
+
+                    b.HasIndex("SourceType", "SourceId");
+
+                    b.HasIndex("BranchId", "SupplierId", "Id");
+
+                    b.ToTable("SupplierEntries", t =>
+                        {
+                            t.HasCheckConstraint("CK_SupplierEntries_Amount", "[Amount] <> 0");
+
+                            t.HasCheckConstraint("CK_SupplierEntries_Type", "[Type] BETWEEN 1 AND 8");
+                        });
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Suppliers.SupplierIdentity", b =>
+                {
+                    b.Property<int>("SupplierId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("BackImageContentType")
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<byte[]>("BackImageEncrypted")
+                        .HasColumnType("varbinary(max)");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("CreatedById")
+                        .HasColumnType("int");
+
+                    b.Property<string>("FrontImageContentType")
+                        .HasMaxLength(50)
+                        .HasColumnType("nvarchar(50)");
+
+                    b.Property<byte[]>("FrontImageEncrypted")
+                        .HasColumnType("varbinary(max)");
+
+                    b.Property<string>("NationalIdEncrypted")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<string>("NationalIdHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("NationalIdLast4")
+                        .IsRequired()
+                        .HasMaxLength(4)
+                        .HasColumnType("nvarchar(4)");
+
+                    b.Property<DateTime?>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("UpdatedById")
+                        .HasColumnType("int");
+
+                    b.HasKey("SupplierId");
+
+                    b.HasIndex("NationalIdHash")
+                        .IsUnique();
+
+                    b.ToTable("SupplierIdentities");
                 });
 
             modelBuilder.Entity("Elmahata.Domain.Terminals.Terminal", b =>
@@ -2181,6 +2838,11 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.HasOne("Elmahata.Domain.Purchasing.PurchaseInvoiceLine", null)
+                        .WithMany()
+                        .HasForeignKey("PurchaseLineId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("Elmahata.Domain.Catalog.ProductVariant", "Variant")
                         .WithMany()
                         .HasForeignKey("VariantId")
@@ -2425,6 +3087,200 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                     b.Navigation("Terminal");
                 });
 
+            modelBuilder.Entity("Elmahata.Domain.Purchasing.PurchaseInvoice", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Branches.Branch", "Branch")
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Identity.User", "CancelledBy")
+                        .WithMany()
+                        .HasForeignKey("CancelledById")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Elmahata.Domain.Payments.PaymentMethod", "PaymentMethod")
+                        .WithMany()
+                        .HasForeignKey("PaymentMethodId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Elmahata.Domain.Suppliers.Supplier", "Supplier")
+                        .WithMany()
+                        .HasForeignKey("SupplierId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Purchasing.SupplierPayment", "SupplierPayment")
+                        .WithMany()
+                        .HasForeignKey("SupplierPaymentId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Branch");
+
+                    b.Navigation("CancelledBy");
+
+                    b.Navigation("PaymentMethod");
+
+                    b.Navigation("Supplier");
+
+                    b.Navigation("SupplierPayment");
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Purchasing.PurchaseInvoiceLine", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Purchasing.PurchaseInvoice", "PurchaseInvoice")
+                        .WithMany("Lines")
+                        .HasForeignKey("PurchaseInvoiceId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Catalog.ProductVariant", "Variant")
+                        .WithMany()
+                        .HasForeignKey("VariantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("PurchaseInvoice");
+
+                    b.Navigation("Variant");
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Purchasing.PurchaseReturn", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Branches.Branch", "Branch")
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Purchasing.PurchaseInvoice", "PurchaseInvoice")
+                        .WithMany()
+                        .HasForeignKey("PurchaseInvoiceId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Purchasing.SupplierPayment", "RefundPayment")
+                        .WithMany()
+                        .HasForeignKey("RefundPaymentId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Elmahata.Domain.Suppliers.Supplier", "Supplier")
+                        .WithMany()
+                        .HasForeignKey("SupplierId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Branch");
+
+                    b.Navigation("PurchaseInvoice");
+
+                    b.Navigation("RefundPayment");
+
+                    b.Navigation("Supplier");
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Purchasing.PurchaseReturnLine", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Purchasing.PurchaseInvoiceLine", "PurchaseInvoiceLine")
+                        .WithMany()
+                        .HasForeignKey("PurchaseInvoiceLineId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Purchasing.PurchaseReturn", "PurchaseReturn")
+                        .WithMany("Lines")
+                        .HasForeignKey("PurchaseReturnId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Catalog.ProductVariant", "Variant")
+                        .WithMany()
+                        .HasForeignKey("VariantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("PurchaseInvoiceLine");
+
+                    b.Navigation("PurchaseReturn");
+
+                    b.Navigation("Variant");
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Purchasing.PurchaseReturnUnit", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Inventory.ProductUnit", "ProductUnit")
+                        .WithMany()
+                        .HasForeignKey("ProductUnitId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Purchasing.PurchaseReturnLine", "PurchaseReturnLine")
+                        .WithMany("Units")
+                        .HasForeignKey("PurchaseReturnLineId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("ProductUnit");
+
+                    b.Navigation("PurchaseReturnLine");
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Purchasing.SupplierPayment", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Branches.Branch", "Branch")
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Payments.PaymentMethod", "PaymentMethod")
+                        .WithMany()
+                        .HasForeignKey("PaymentMethodId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Purchasing.PurchaseInvoice", "PurchaseInvoice")
+                        .WithMany()
+                        .HasForeignKey("PurchaseInvoiceId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Elmahata.Domain.Purchasing.PurchaseReturn", "PurchaseReturn")
+                        .WithMany()
+                        .HasForeignKey("PurchaseReturnId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Elmahata.Domain.Shifts.Shift", "Shift")
+                        .WithMany()
+                        .HasForeignKey("ShiftId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Elmahata.Domain.Suppliers.Supplier", "Supplier")
+                        .WithMany()
+                        .HasForeignKey("SupplierId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Identity.User", "VoidedBy")
+                        .WithMany()
+                        .HasForeignKey("VoidedById")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Branch");
+
+                    b.Navigation("PaymentMethod");
+
+                    b.Navigation("PurchaseInvoice");
+
+                    b.Navigation("PurchaseReturn");
+
+                    b.Navigation("Shift");
+
+                    b.Navigation("Supplier");
+
+                    b.Navigation("VoidedBy");
+                });
+
             modelBuilder.Entity("Elmahata.Domain.Settings.AppSetting", b =>
                 {
                     b.HasOne("Elmahata.Domain.Branches.Branch", "Branch")
@@ -2465,6 +3321,69 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                     b.Navigation("ClosedBy");
 
                     b.Navigation("Terminal");
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Suppliers.SupplierBranchBalance", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Branches.Branch", "Branch")
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Suppliers.Supplier", "Supplier")
+                        .WithMany("BranchBalances")
+                        .HasForeignKey("SupplierId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Branch");
+
+                    b.Navigation("Supplier");
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Suppliers.SupplierEntry", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Branches.Branch", "Branch")
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Identity.User", "CreatedBy")
+                        .WithMany()
+                        .HasForeignKey("CreatedById")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Elmahata.Domain.Suppliers.SupplierEntry", "ReversalOfEntry")
+                        .WithMany()
+                        .HasForeignKey("ReversalOfEntryId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Elmahata.Domain.Suppliers.Supplier", "Supplier")
+                        .WithMany()
+                        .HasForeignKey("SupplierId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Branch");
+
+                    b.Navigation("CreatedBy");
+
+                    b.Navigation("ReversalOfEntry");
+
+                    b.Navigation("Supplier");
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Suppliers.SupplierIdentity", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Suppliers.Supplier", "Supplier")
+                        .WithOne("Identity")
+                        .HasForeignKey("Elmahata.Domain.Suppliers.SupplierIdentity", "SupplierId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Supplier");
                 });
 
             modelBuilder.Entity("Elmahata.Domain.Terminals.Terminal", b =>
@@ -2524,6 +3443,28 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                     b.Navigation("BarcodeLabelSettings");
 
                     b.Navigation("ReceiptSettings");
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Purchasing.PurchaseInvoice", b =>
+                {
+                    b.Navigation("Lines");
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Purchasing.PurchaseReturn", b =>
+                {
+                    b.Navigation("Lines");
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Purchasing.PurchaseReturnLine", b =>
+                {
+                    b.Navigation("Units");
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Suppliers.Supplier", b =>
+                {
+                    b.Navigation("BranchBalances");
+
+                    b.Navigation("Identity");
                 });
 #pragma warning restore 612, 618
         }

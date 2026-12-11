@@ -1,4 +1,4 @@
-using System.Globalization;
+﻿using System.Globalization;
 using Elmahata.Application.Abstractions;
 using Elmahata.Application.Authentication;
 using Elmahata.Application.Imports;
@@ -32,6 +32,7 @@ public static class DependencyInjection
         services.AddSingleton<IPasswordHasher, Pbkdf2PasswordHasher>();
         services.AddSingleton<ITemporaryPasswordGenerator, TemporaryPasswordGenerator>();
         AddTokens(services);
+        AddPiiProtection(services);
         services.AddScoped<AuditInterceptor>();
         services.AddScoped<AppendOnlyGuard>();
         services.AddScoped<ClosedShiftGuard>();
@@ -41,6 +42,7 @@ public static class DependencyInjection
         services.AddScoped<IUserLock, UserRowLock>();
         services.AddScoped<IStockRowLock, StockRowLock>();
         services.AddScoped<ISerialLock, SerialLock>();
+        services.AddScoped<ISupplierBalanceLock, SupplierBalanceLock>();
         services.AddScoped<IDocumentNumberService, DocumentNumberService>();
         services.AddSingleton<ISaveConflictDetector, SaveConflictDetector>();
         services.AddScoped<IDatabasePing, DatabasePing>();
@@ -72,6 +74,19 @@ public static class DependencyInjection
         services.AddSingleton<IRefreshTokenGenerator, RefreshTokenGenerator>();
         services.AddSingleton(provider => new SessionSettings(TimeSpan.FromDays(
             provider.GetRequiredService<IOptions<JwtSettings>>().Value.RefreshTokenDays)));
+    }
+
+    private static void AddPiiProtection(IServiceCollection services)
+    {
+        services.AddSingleton<IValidateOptions<PiiEncryptionSettings>, PiiEncryptionSettingsValidator>();
+        services.AddOptions<PiiEncryptionSettings>()
+            .Configure<IConfiguration>((settings, configuration) =>
+            {
+                var section = configuration.GetSection(PiiEncryptionSettings.SectionName);
+                settings.PiiEncryptionKey = section[nameof(PiiEncryptionSettings.PiiEncryptionKey)] ?? string.Empty;
+            })
+            .ValidateOnStart();
+        services.AddSingleton<IPiiProtector, AesGcmPiiProtector>();
     }
 
     // A value that is not a number becomes zero, which the validator rejects.

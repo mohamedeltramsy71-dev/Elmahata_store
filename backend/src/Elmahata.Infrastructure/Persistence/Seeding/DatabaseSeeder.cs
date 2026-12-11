@@ -1,4 +1,4 @@
-using Elmahata.Application.Abstractions;
+﻿using Elmahata.Application.Abstractions;
 using Elmahata.Application.Authorization;
 using Elmahata.Application.Numbering;
 using Elmahata.Application.Printing;
@@ -6,6 +6,7 @@ using Elmahata.Application.Settings;
 using Elmahata.Domain.Branches;
 using Elmahata.Domain.Catalog;
 using Elmahata.Domain.Identity;
+using Elmahata.Domain.Payments;
 using Elmahata.Domain.Settings;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
@@ -21,8 +22,10 @@ public sealed class DatabaseSeeder
 {
     private const string MainBranchName = "الفرع الرئيسي";
     private const string OwnerSection = "Seed:Owner";
+    private const string CashPaymentMethodName = "نقدي";
 
     private static readonly string[] StarterAttributes = ["اللون", "المقاس", "الموديل", "السعة"];
+    private static readonly string[] StarterWallets = ["فودافون كاش", "إنستا باي"];
 
     private readonly AppDbContext _context;
     private readonly IPasswordHasher _passwordHasher;
@@ -57,6 +60,7 @@ public sealed class DatabaseSeeder
         await AddMissingPrintProfilesAsync(branch.Id, cancellationToken);
         await AddMissingSequencesAsync(cancellationToken);
         await AddStarterAttributesAsync(cancellationToken);
+        await AddPaymentMethodsAsync(cancellationToken);
         await AddMissingSettingsAsync(cancellationToken);
         await SyncOwnerUsersAsync(ownerRoles, requireOwner, cancellationToken);
         await _context.SaveChangesAsync(cancellationToken);
@@ -227,6 +231,49 @@ public sealed class DatabaseSeeder
         _context.VariantAttributes.AddRange(
             StarterAttributes.Select((name, index) =>
                 new VariantAttribute { Name = name, DisplayOrder = index + 1 }));
+    }
+
+    // System Cash is always ensured; starter wallets are seeded only when the table is empty.
+    private async Task AddPaymentMethodsAsync(CancellationToken cancellationToken)
+    {
+        var isEmpty = !await _context.PaymentMethods.AnyAsync(cancellationToken);
+
+        if (isEmpty)
+        {
+            _context.PaymentMethods.Add(new PaymentMethod
+            {
+                Name = CashPaymentMethodName,
+                Kind = PaymentMethodKind.Cash,
+                IsSystem = true,
+                DisplayOrder = 1,
+            });
+
+            _context.PaymentMethods.AddRange(
+                StarterWallets.Select((name, index) => new PaymentMethod
+                {
+                    Name = name,
+                    Kind = PaymentMethodKind.Wallet,
+                    IsSystem = false,
+                    DisplayOrder = index + 2,
+                }));
+
+            return;
+        }
+
+        var hasSystemCash = await _context.PaymentMethods.AnyAsync(
+            method => method.IsSystem && method.Kind == PaymentMethodKind.Cash,
+            cancellationToken);
+
+        if (!hasSystemCash)
+        {
+            _context.PaymentMethods.Add(new PaymentMethod
+            {
+                Name = CashPaymentMethodName,
+                Kind = PaymentMethodKind.Cash,
+                IsSystem = true,
+                DisplayOrder = 1,
+            });
+        }
     }
 
     private async Task AddMissingSettingsAsync(CancellationToken cancellationToken)

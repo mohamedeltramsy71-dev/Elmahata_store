@@ -1,4 +1,4 @@
-using Elmahata.Application.Abstractions;
+﻿using Elmahata.Application.Abstractions;
 using Elmahata.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -27,6 +27,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
         @"Server=.\SQLEXPRESS;Database=Elmahata_Test;Trusted_Connection=True;TrustServerCertificate=True";
 
     private readonly string _signingKey = Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N");
+    private readonly string _piiEncryptionKey = Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N");
 
     private string _connectionString = string.Empty;
     private Respawner? _respawner;
@@ -114,6 +115,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
             {
                 ["ConnectionStrings:Default"] = connectionString,
                 ["Jwt:SigningKey"] = _signingKey,
+                ["Security:PiiEncryptionKey"] = _piiEncryptionKey,
                 ["Seed:Enabled"] = "false",
                 ["Api:MinClientVersion"] = MinClientVersion,
                 ["Logs:Folder"] = LogFolder,

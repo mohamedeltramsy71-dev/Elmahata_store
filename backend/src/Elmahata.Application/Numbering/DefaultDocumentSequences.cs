@@ -1,4 +1,4 @@
-using Elmahata.Domain.Numbering;
+﻿using Elmahata.Domain.Numbering;
 
 namespace Elmahata.Application.Numbering;
 
@@ -25,6 +25,7 @@ public static class DefaultDocumentSequences
             // No prefix: the product code service writes the code itself.
             [DocumentType.ProductCode] = null,
             [DocumentType.StockCount] = "SC",
+            [DocumentType.SupplierPayment] = "SP",
         };
 
     public static IReadOnlyList<DocumentSequence> Create(int branchId) =>

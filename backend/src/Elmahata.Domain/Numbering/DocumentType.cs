@@ -1,4 +1,4 @@
-namespace Elmahata.Domain.Numbering;
+﻿namespace Elmahata.Domain.Numbering;
 
 public enum DocumentType : byte
 {
@@ -11,4 +11,5 @@ public enum DocumentType : byte
     Exchange = 7,
     ProductCode = 8,
     StockCount = 9,
+    SupplierPayment = 10,
 }
