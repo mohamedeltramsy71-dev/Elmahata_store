@@ -1,4 +1,4 @@
-namespace Elmahata.Application.Activity;
+﻿namespace Elmahata.Application.Activity;
 
 /// <summary>The kinds of things a record is about. Existing values never change.</summary>
 public static class ActivityEntityTypes
@@ -20,4 +20,5 @@ public static class ActivityEntityTypes
     public const string StockMovement = "StockMovement";
     public const string StockCount = "StockCount";
     public const string ImportBatch = "ImportBatch";
+    public const string PaymentMethod = "PaymentMethod";
 }

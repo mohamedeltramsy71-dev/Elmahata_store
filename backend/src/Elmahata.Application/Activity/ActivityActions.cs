@@ -1,4 +1,4 @@
-namespace Elmahata.Application.Activity;
+﻿namespace Elmahata.Application.Activity;
 
 /// <summary>
 /// The recorded operations. Records keep these values and clients filter by them,
@@ -59,4 +59,6 @@ public static class ActivityActions
     public const string StockCountCancelled = "StockCount.Cancelled";
     public const string StockCountPosted = "StockCount.Posted";
     public const string ImportApplied = "Import.Applied";
+    public const string PaymentMethodCreated = "PaymentMethod.Created";
+    public const string PaymentMethodUpdated = "PaymentMethod.Updated";
 }

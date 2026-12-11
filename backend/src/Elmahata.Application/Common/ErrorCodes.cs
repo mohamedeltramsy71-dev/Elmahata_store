@@ -1,4 +1,4 @@
-namespace Elmahata.Application.Common;
+﻿namespace Elmahata.Application.Common;
 
 /// <summary>
 /// Stable codes returned to clients. Clients depend on them, so existing values never change.
@@ -92,6 +92,10 @@ public static class ErrorCodes
     public const string PrintProfileIsDefault = "print_profile_is_default";
     public const string PrintProfileInactive = "print_profile_inactive";
     public const string PrintProfileInUse = "print_profile_in_use";
+
+    // Payment methods
+    public const string PaymentMethodNameTaken = "payment_method_name_taken";
+    public const string SystemPaymentMethodLocked = "system_payment_method_locked";
 
     // Repeated operations
     public const string IdempotencyKeyRequired = "idempotency_key_required";
