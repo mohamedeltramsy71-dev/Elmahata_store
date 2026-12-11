@@ -1,8 +1,9 @@
 /*
   Creates the runtime login of the API with the minimum permissions, and forbids it from
-  changing or deleting the activity log and the stock ledger (StockMovements).
+  changing or deleting append-only ledgers (ActivityLogs, StockMovements, SupplierEntries).
 
-  Run it AFTER the migrations (ActivityLogs and StockMovements must exist), with an account that can create logins.
+  Run it AFTER the migrations (ActivityLogs, StockMovements and SupplierEntries must exist),
+  with an account that can create logins.
   No secret lives in this file: the names and the password come from sqlcmd variables.
 
   sqlcmd -S <server> -E -b -i 01-app-login.sql -v DbName="Elmahata" AppLogin="elmahata_app" AppPassword="<password>"
@@ -43,6 +44,10 @@ GO
 DENY UPDATE, DELETE ON OBJECT::[dbo].[StockMovements] TO [$(AppLogin)];
 GO
 
+-- The supplier ledger is append only: reversals and adjustments are new entries, never edits.
+DENY UPDATE, DELETE ON OBJECT::[dbo].[SupplierEntries] TO [$(AppLogin)];
+GO
+
 -- Check that the result is what we meant.
 EXECUTE AS USER = N'$(AppLogin)';
 SELECT
@@ -52,6 +57,9 @@ SELECT
     HAS_PERMS_BY_NAME(N'dbo.StockMovements', N'OBJECT', N'INSERT') AS CanInsertMovements,
     HAS_PERMS_BY_NAME(N'dbo.StockMovements', N'OBJECT', N'UPDATE') AS CanUpdateMovements,
     HAS_PERMS_BY_NAME(N'dbo.StockMovements', N'OBJECT', N'DELETE') AS CanDeleteMovements,
+    HAS_PERMS_BY_NAME(N'dbo.SupplierEntries', N'OBJECT', N'INSERT') AS CanInsertSupplierEntries,
+    HAS_PERMS_BY_NAME(N'dbo.SupplierEntries', N'OBJECT', N'UPDATE') AS CanUpdateSupplierEntries,
+    HAS_PERMS_BY_NAME(N'dbo.SupplierEntries', N'OBJECT', N'DELETE') AS CanDeleteSupplierEntries,
     HAS_PERMS_BY_NAME(N'dbo.Users', N'OBJECT', N'UPDATE') AS CanUpdateUsers,
     HAS_PERMS_BY_NAME(DB_NAME(), N'DATABASE', N'CREATE TABLE') AS CanCreateTables;
 REVERT;
