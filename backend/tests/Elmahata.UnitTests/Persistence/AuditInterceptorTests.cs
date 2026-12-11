@@ -1,4 +1,4 @@
-using Elmahata.Domain.Branches;
+﻿using Elmahata.Domain.Branches;
 using Elmahata.Domain.Common;
 using Elmahata.Domain.Terminals;
 using Elmahata.UnitTests.Fakes;
@@ -117,9 +117,10 @@ public class AuditInterceptorTests
 
         auditable.ShouldBe(new[]
         {
-            "Branch", "Brand", "Category", "CustomerAccount", "ImportBatch", "PrintProfile",
-            "Product", "ProductUnit", "ProductVariant", "Shift", "StockCount", "Terminal", "User",
-            "VariantAttribute", "VariantAttributeValue",
+            "Branch", "Brand", "Category", "CustomerAccount", "ImportBatch", "PaymentMethod",
+            "PrintProfile", "Product", "ProductUnit", "ProductVariant", "PurchaseInvoice",
+            "PurchaseReturn", "Shift", "StockCount", "Supplier", "SupplierIdentity",
+            "SupplierPayment", "Terminal", "User", "VariantAttribute", "VariantAttributeValue",
         });
     }
 
