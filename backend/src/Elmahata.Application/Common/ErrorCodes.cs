@@ -117,6 +117,10 @@ public static class ErrorCodes
     public const string PurchaseInvoiceUnitUnavailable = "purchase_invoice_unit_unavailable";
     public const string PurchasePaidExceedsTotal = "purchase_paid_exceeds_total";
     public const string PaymentMethodRequired = "payment_method_required";
+    public const string PurchaseReturnInvoiceCancelled = "purchase_return_invoice_cancelled";
+    public const string PurchaseReturnQuantityExceeded = "purchase_return_quantity_exceeded";
+    public const string PurchaseReturnUnitUnavailable = "purchase_return_unit_unavailable";
+    public const string PurchaseReturnRefundExceedsTotal = "purchase_return_refund_exceeds_total";
 
     // Repeated operations
     public const string IdempotencyKeyRequired = "idempotency_key_required";
