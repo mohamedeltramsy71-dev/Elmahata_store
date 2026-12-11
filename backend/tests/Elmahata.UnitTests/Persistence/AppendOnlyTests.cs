@@ -1,4 +1,4 @@
-using Elmahata.Domain.Activity;
+﻿using Elmahata.Domain.Activity;
 using Elmahata.Domain.Common;
 using Shouldly;
 
@@ -24,7 +24,7 @@ public class AppendOnlyTests
     {
         var names = AppendOnlyTypes().Select(type => type.Name).Order().ToArray();
 
-        names.ShouldBe(new[] { "ActivityLog", "StockMovement" });
+        names.ShouldBe(new[] { "ActivityLog", "StockMovement", "SupplierEntry" });
     }
 
     [Fact]
