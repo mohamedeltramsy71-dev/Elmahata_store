@@ -1,4 +1,4 @@
-using Elmahata.Domain.Identity;
+﻿using Elmahata.Domain.Identity;
 using static Elmahata.Domain.Identity.PermissionAction;
 
 namespace Elmahata.Application.Authorization;
@@ -39,8 +39,13 @@ public static class PermissionCatalog
         Custom("Products", "Imports", "Run", "استيراد من Excel واعتماده", ownerOnly: true),
 
         .. Screen(Desktop, "Purchasing", "Suppliers", "الموردين", [.. Crud, Print, Export]),
+        Custom("Purchasing", "Suppliers", "ViewIdentity", "عرض بطاقة الفرد البائع", ownerOnly: true),
+        .. Screen(Desktop, "Purchasing", "SupplierAccounts", "حسابات الموردين", View),
+        Custom("Purchasing", "SupplierAccounts", "Adjust", "تسوية يدوية لحساب مورد", ownerOnly: true),
         .. Screen(Desktop, "Purchasing", "SupplierPayments", "دفعات الموردين", View, Create),
+        Custom("Purchasing", "SupplierPayments", "Void", "إبطال دفعة مورد"),
         .. Screen(Desktop, "Purchasing", "Purchases", "فواتير الشراء", [.. Crud, Print]),
+        Custom("Purchasing", "Purchases", "Cancel", "إلغاء فاتورة شراء"),
         .. Screen(Desktop, "Purchasing", "PurchaseReturns", "مرتجعات الشراء", View, Create, Print),
 
         .. Screen(Desktop, "Inventory", "Stock", "المخزون", View, Create, Update),
@@ -76,6 +81,7 @@ public static class PermissionCatalog
         .. Screen(Desktop, "Reports", "Reports", "التقارير", View, Print, Export),
         Custom("Reports", "Reports", "ViewProfit", "رؤية الأرباح"),
         Custom("Reports", "Reports", "Products", "تقارير المنتجات"),
+        Custom("Reports", "Reports", "Suppliers", "تقارير الموردين"),
     ];
 
     private static List<PermissionDefinition> WebPermissions() =>

@@ -1,4 +1,4 @@
-using Elmahata.Application.Authorization;
+﻿using Elmahata.Application.Authorization;
 using Elmahata.Domain.Identity;
 using Shouldly;
 
@@ -19,7 +19,7 @@ public class PermissionCatalogTests
     {
         var all = PermissionCatalog.All;
 
-        all.Count(permission => permission.Scope == PermissionScope.Desktop).ShouldBe(114);
+        all.Count(permission => permission.Scope == PermissionScope.Desktop).ShouldBe(120);
         all.Count(permission => permission.Scope == PermissionScope.Web).ShouldBe(36);
     }
 
@@ -40,6 +40,8 @@ public class PermissionCatalogTests
             "Sales.SellBelowMinPrice",
             "Sales.SellBeyondStock",
             "Imports.Run",
+            "Suppliers.ViewIdentity",
+            "SupplierAccounts.Adjust",
         ];
 
         ownerOnly.ShouldBe(expected, ignoreOrder: true);
@@ -72,6 +74,28 @@ public class PermissionCatalogTests
             "Reports.Products",
             "Imports.Run",
             "Sales.SellBeyondStock",
+        ];
+
+        var desktop = PermissionCatalog.All
+            .Where(permission => permission.Scope == PermissionScope.Desktop)
+            .Select(permission => permission.Code)
+            .ToList();
+
+        added.ShouldBeSubsetOf(desktop);
+        SystemRoles.CashierPermissions.Intersect(added).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void Purchasing_and_supplier_permissions_exist_and_the_cashier_gets_none_of_them()
+    {
+        string[] added =
+        [
+            "Suppliers.ViewIdentity",
+            "SupplierAccounts.View",
+            "SupplierAccounts.Adjust",
+            "SupplierPayments.Void",
+            "Purchases.Cancel",
+            "Reports.Suppliers",
         ];
 
         var desktop = PermissionCatalog.All
