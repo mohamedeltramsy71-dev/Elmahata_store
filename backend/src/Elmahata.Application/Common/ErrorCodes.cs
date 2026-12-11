@@ -1,4 +1,4 @@
-﻿namespace Elmahata.Application.Common;
+namespace Elmahata.Application.Common;
 
 /// <summary>
 /// Stable codes returned to clients. Clients depend on them, so existing values never change.
@@ -96,6 +96,18 @@ public static class ErrorCodes
     // Payment methods
     public const string PaymentMethodNameTaken = "payment_method_name_taken";
     public const string SystemPaymentMethodLocked = "system_payment_method_locked";
+
+    // Suppliers
+    public const string SupplierNameTaken = "supplier_name_taken";
+    public const string SupplierPhoneRequired = "supplier_phone_required";
+    public const string SupplierPhoneTaken = "supplier_phone_taken";
+    public const string SupplierNationalIdRequired = "supplier_national_id_required";
+    public const string SupplierNationalIdInvalid = "supplier_national_id_invalid";
+    public const string SupplierNationalIdTaken = "supplier_national_id_taken";
+    public const string SupplierNotIndividual = "supplier_not_individual";
+    public const string SupplierIdentityImageInvalid = "supplier_identity_image_invalid";
+    public const string SupplierIdentityImageTooLarge = "supplier_identity_image_too_large";
+    public const string SupplierInUse = "supplier_in_use";
 
     // Repeated operations
     public const string IdempotencyKeyRequired = "idempotency_key_required";
