@@ -22,4 +22,6 @@ public static class ActivityEntityTypes
     public const string ImportBatch = "ImportBatch";
     public const string PaymentMethod = "PaymentMethod";
     public const string Supplier = "Supplier";
+    public const string PurchaseInvoice = "PurchaseInvoice";
+    public const string SupplierPayment = "SupplierPayment";
 }

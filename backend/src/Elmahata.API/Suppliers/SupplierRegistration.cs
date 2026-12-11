@@ -8,6 +8,7 @@ internal static class SupplierRegistration
     {
         services.AddScoped<SupplierReader>();
         services.AddScoped<SupplierService>();
+        services.AddScoped<SupplierLedgerWriter>();
 
         return services;
     }

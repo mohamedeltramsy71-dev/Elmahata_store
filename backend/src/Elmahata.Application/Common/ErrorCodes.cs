@@ -96,6 +96,7 @@ public static class ErrorCodes
     // Payment methods
     public const string PaymentMethodNameTaken = "payment_method_name_taken";
     public const string SystemPaymentMethodLocked = "system_payment_method_locked";
+    public const string PaymentMethodInactive = "payment_method_inactive";
 
     // Suppliers
     public const string SupplierNameTaken = "supplier_name_taken";
@@ -108,6 +109,14 @@ public static class ErrorCodes
     public const string SupplierIdentityImageInvalid = "supplier_identity_image_invalid";
     public const string SupplierIdentityImageTooLarge = "supplier_identity_image_too_large";
     public const string SupplierInUse = "supplier_in_use";
+    public const string SupplierInactive = "supplier_inactive";
+
+    // Purchasing
+    public const string PurchaseInvoiceAlreadyCancelled = "purchase_invoice_already_cancelled";
+    public const string PurchaseInvoiceHasReturns = "purchase_invoice_has_returns";
+    public const string PurchaseInvoiceUnitUnavailable = "purchase_invoice_unit_unavailable";
+    public const string PurchasePaidExceedsTotal = "purchase_paid_exceeds_total";
+    public const string PaymentMethodRequired = "payment_method_required";
 
     // Repeated operations
     public const string IdempotencyKeyRequired = "idempotency_key_required";
