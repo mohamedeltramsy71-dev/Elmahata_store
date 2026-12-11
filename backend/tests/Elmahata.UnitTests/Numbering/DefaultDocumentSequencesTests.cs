@@ -1,4 +1,4 @@
-using Elmahata.Application.Numbering;
+﻿using Elmahata.Application.Numbering;
 using Elmahata.Domain.Numbering;
 using Shouldly;
 
@@ -30,9 +30,10 @@ public class DefaultDocumentSequencesTests
     }
 
     [Fact]
-    public void Product_codes_are_numbers_only_and_stock_counts_start_with_SC()
+    public void Product_codes_are_numbers_only_and_stock_counts_and_supplier_payments_have_expected_prefixes()
     {
         DefaultDocumentSequences.Prefixes[DocumentType.ProductCode].ShouldBeNull();
         DefaultDocumentSequences.Prefixes[DocumentType.StockCount].ShouldBe("SC");
+        DefaultDocumentSequences.Prefixes[DocumentType.SupplierPayment].ShouldBe("SP");
     }
 }
