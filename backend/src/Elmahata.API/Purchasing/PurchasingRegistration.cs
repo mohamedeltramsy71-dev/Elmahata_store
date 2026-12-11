@@ -8,6 +8,8 @@ internal static class PurchasingRegistration
     {
         services.AddScoped<PurchaseInvoiceReader>();
         services.AddScoped<PurchaseInvoiceService>();
+        services.AddScoped<PurchaseReturnReader>();
+        services.AddScoped<PurchaseReturnService>();
 
         return services;
     }
