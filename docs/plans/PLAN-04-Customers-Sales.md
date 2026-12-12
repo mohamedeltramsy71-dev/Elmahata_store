@@ -74,8 +74,8 @@
 
 | العملية | العقد المقترح |
 |---|---|
-| العملاء | `GET /customers?phone=…` أو `?search=…`، و`POST /customers`، و`GET /customers/{id}`، و`GET /customers/{id}/statement` |
-| الكاشير والفواتير | إعادة استخدام بحث الكتالوج والأكواد، ثم `POST /sale-invoices/preview`، و`POST /sale-invoices`، و`GET /sale-invoices` بالفلاتر، و`GET /sale-invoices/{id}`، و`POST /sale-invoices/{id}/cancel` |
+| العملاء | `GET /customers?phone=…` أو `?search=…`، و`POST /customers`، و`GET /customers/{id}`، و`GET /customers/{id}/invoices`، و`GET /customers/{id}/statement` |
+| الكاشير والفواتير | `GET /sale-invoices/items?q=…` للبحث من الكتالوج، و`GET /sale-invoices/items/lookup?code=…` أو `?serial=…` للاختيار، و`POST /sale-invoices/preview`، و`POST /sale-invoices`، و`GET /sale-invoices` بالفلاتر، و`GET /sale-invoices/{id}`، و`POST /sale-invoices/{id}/cancel` |
 | التحصيل والرد | `POST /customer-payments`، و`GET /customer-payments/{id}`، و`POST /customer-payments/{id}/void`. تمثل دفعة البيع الفوري والتحصيل اللاحق سندين مختلفين عند حدوثهما فعليًا |
 | المرتجعات والاستبدال | `POST /sale-returns`، و`GET /sale-returns/{id}`، و`POST /exchanges`، و`GET /exchanges/{id}` |
 | الإيصال والضمان والتصدير | `GET /sale-invoices/{id}/receipt`، و`GET /sale-invoices/{id}/warranty`، وتصدير القائمة بنفس فلاتر الاستعلام. يستعمل الديسكتوب إعدادات الطابعة من المجموعة ١ |
