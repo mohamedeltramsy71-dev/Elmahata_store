@@ -113,7 +113,7 @@ public sealed class PurchaseInvoiceService
                 return Result<PurchaseInvoiceDetails>.Failure(PurchaseInvoiceErrors.InvalidLineCost);
             }
 
-            if (!Enum.IsDefined(line.Location))
+            if (line.Location is not (StockLocation.Goods or StockLocation.Storage))
             {
                 return Result<PurchaseInvoiceDetails>.Failure(StockErrors.InvalidLocation);
             }

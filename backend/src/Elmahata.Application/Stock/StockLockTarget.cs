@@ -7,6 +7,7 @@ public enum StockRowKind
     Storage = 2,
     BranchCost = 3,
     CompanyCost = 4,
+    Damaged = 5,
 }
 
 /// <summary>One row to lock. The cost of the company belongs to no branch, so its branch is zero.</summary>
@@ -18,6 +19,8 @@ public readonly record struct StockLockTarget(int VariantId, int BranchId, Stock
 
     public static StockLockTarget BranchCost(int variantId, int branchId) =>
         new(variantId, branchId, StockRowKind.BranchCost);
+
+    public static StockLockTarget Damaged(int variantId, int branchId) => new(variantId, branchId, StockRowKind.Damaged);
 
     public static StockLockTarget CompanyCost(int variantId) => new(variantId, 0, StockRowKind.CompanyCost);
 }

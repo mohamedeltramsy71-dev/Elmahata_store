@@ -1,0 +1,286 @@
+using System.Globalization;
+using Elmahata.Application.Abstractions;
+using Elmahata.Application.Activity;
+using Elmahata.Application.Common;
+using Elmahata.Application.Customers;
+using Elmahata.Application.Numbering;
+using Elmahata.Domain.Customers;
+using Elmahata.Domain.Numbering;
+using Elmahata.Domain.Sales;
+using Elmahata.Domain.Shifts;
+using Microsoft.EntityFrameworkCore;
+
+namespace Elmahata.Application.Sales;
+
+internal sealed record ExchangePosting(SaleReturn Return, decimal BalanceBeforeReturn, SaleReceiptDraft? Refund);
+
+public sealed class SaleReturnService
+{
+    private readonly IAppDbContext _context;
+    private readonly ICurrentUser _user;
+    private readonly IClock _clock;
+    private readonly IActivityLogger _activity;
+    private readonly SaleShiftResolver _shifts;
+    private readonly SaleCorrectionLocks _locks;
+    private readonly SaleReturnPreparation _prepare;
+    private readonly SaleReturnStockWriter _stock;
+    private readonly CustomerLedgerWriter _ledger;
+    private readonly SaleRefundWriter _refunds;
+    private readonly SalePostingService _sales;
+    private readonly IDocumentNumberService _numbers;
+
+    public SaleReturnService(
+        IAppDbContext context, ICurrentUser user, IClock clock, IActivityLogger activity,
+        SaleShiftResolver shifts, SaleCorrectionLocks locks, SaleReturnPreparation prepare, SaleReturnStockWriter stock,
+        CustomerLedgerWriter ledger, SaleRefundWriter refunds, SalePostingService sales, IDocumentNumberService numbers)
+    {
+        _context = context;
+        _user = user;
+        _clock = clock;
+        _activity = activity;
+        _shifts = shifts;
+        _locks = locks;
+        _prepare = prepare;
+        _stock = stock;
+        _ledger = ledger;
+        _refunds = refunds;
+        _sales = sales;
+        _numbers = numbers;
+    }
+
+    private int Cashier => _user.UserId ?? throw new InvalidOperationException("A cashier must be signed in.");
+
+    public async Task<Result<SaleReturnDetails>> CreateAsync(SaleReturnRequest request, CancellationToken cancellationToken)
+    {
+        var stage = await PrepareAsync(request, replacement: null, cancellationToken);
+        if (stage.IsFailure)
+        {
+            return Result<SaleReturnDetails>.Failure(stage.Error);
+        }
+
+        var work = stage.Value;
+        decimal? after = work.Invoice.CustomerId.HasValue ? work.OpeningBalance - work.Return.TotalCredit : null;
+        var refundError = SaleRefundWriter.CheckRefund(work.Return.TotalCredit, 0m, after, work.Refund?.Request.Amount ?? 0m);
+        if (refundError is not null)
+        {
+            return Result<SaleReturnDetails>.Failure(refundError);
+        }
+
+        var stock = await RestoreAsync(work, cancellationToken);
+        if (stock.IsFailure)
+        {
+            return Result<SaleReturnDetails>.Failure(stock.Error);
+        }
+
+        var ret = work.Return;
+        ret.Number = (await _numbers.NextAsync(ret.BranchId, DocumentType.SaleReturn, cancellationToken)).Text;
+        var refund = await _refunds.WriteAsync(ret, work.Refund, work.Balance, exchangeId: null, cancellationToken);
+        LogReturn(ret);
+        await _context.SaveChangesAsync(cancellationToken);
+        return Result<SaleReturnDetails>.Success(ToDetails(ret, refund));
+    }
+
+    public async Task<Result<ExchangeResult>> ExchangeAsync(PostExchangeRequest request, CancellationToken cancellationToken)
+    {
+        var stage = await PrepareAsync(request, request.Replacement, cancellationToken);
+        if (stage.IsFailure)
+        {
+            return Result<ExchangeResult>.Failure(stage.Error);
+        }
+
+        var work = stage.Value;
+        var stock = await RestoreAsync(work, cancellationToken);
+        if (stock.IsFailure)
+        {
+            return Result<ExchangeResult>.Failure(stock.Error);
+        }
+
+        var posted = await _sales.PostReplacementAsync(
+            request.Replacement, new ExchangePosting(work.Return, work.OpeningBalance, work.Refund), cancellationToken);
+        if (posted.IsFailure)
+        {
+            return Result<ExchangeResult>.Failure(posted.Error);
+        }
+
+        // The controller returns a conflict for a changed quote. The idempotency transaction rolls back the staged return.
+        if (posted.Value.PriceChange is { } changed)
+        {
+            return Result<ExchangeResult>.Success(new(null, changed));
+        }
+
+        LogReturn(work.Return);
+        await _context.SaveChangesAsync(cancellationToken);
+        return Result<ExchangeResult>.Success(new(posted.Value.Exchange, null));
+    }
+
+    public async Task<Result<SaleReturnDetails>> GetAsync(long id, CancellationToken cancellationToken)
+    {
+        var ret = await _context.SaleReturns.AsNoTracking().Include(item => item.Lines).ThenInclude(line => line.Units)
+            .SingleOrDefaultAsync(item => item.Id == id, cancellationToken);
+        if (ret is null)
+        {
+            return Result<SaleReturnDetails>.Failure(Error.NotFound("المرتجع غير موجود."));
+        }
+
+        var refund = await _context.CustomerPayments.AsNoTracking()
+            .SingleOrDefaultAsync(item => item.ReturnId == id && item.Direction == CustomerPaymentDirection.Refund, cancellationToken);
+        return Result<SaleReturnDetails>.Success(ToDetails(ret, refund));
+    }
+
+    public async Task<Result<ExchangeDetails>> GetExchangeAsync(long id, CancellationToken cancellationToken)
+    {
+        var exchange = await _context.Exchanges.AsNoTracking()
+            .Include(item => item.ReplacementInvoice).SingleOrDefaultAsync(item => item.Id == id, cancellationToken);
+        if (exchange is null)
+        {
+            return Result<ExchangeDetails>.Failure(Error.NotFound("الاستبدال غير موجود."));
+        }
+
+        decimal refunded = await _context.CustomerPayments.AsNoTracking()
+            .Where(item => item.ExchangeId == id && item.Direction == CustomerPaymentDirection.Refund)
+            .SumAsync(item => item.Amount, cancellationToken);
+        return Result<ExchangeDetails>.Success(ToExchange(exchange, exchange.ReplacementInvoice, refunded));
+    }
+
+    internal static ExchangeDetails ToExchange(Exchange exchange, SaleInvoice invoice, decimal refunded) => new(
+        exchange.Id, exchange.Number, exchange.BranchId, exchange.ShiftId, exchange.ReturnId, exchange.ReplacementInvoiceId,
+        exchange.OffsetAmount, invoice.Total, invoice.PaidAtPosting, refunded, invoice.DueAtPosting);
+
+    private async Task<Result<ReturnWork>> PrepareAsync(
+        SaleReturnRequest request, PostSaleRequest? replacement, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(request.Reason))
+        {
+            return Result<ReturnWork>.Failure(Error.Validation("اكتب سبب المرتجع."));
+        }
+
+        var replacements = replacement?.Lines.OfType<PostSaleLineRequest>().ToArray() ?? [];
+        if (replacement is not null && (replacements.Length is 0 or > 100 || replacements.Length != replacement.Lines.Count
+            || replacements.Any(line => line.VariantId <= 0 || line.ProductUnitIds is { Count: > 1_000 })
+            || replacements.Sum(line => line.ProductUnitIds?.Count ?? 0) > 1_000))
+        {
+            return Result<ReturnWork>.Failure(Error.Validation("راجع بنود الفاتورة البديلة."));
+        }
+
+        var found = await _shifts.AcquireAsync(Cashier, request.MachineKey, cancellationToken);
+        if (found.IsFailure)
+        {
+            return Result<ReturnWork>.Failure(found.Error);
+        }
+
+        Shift shift = found.Value;
+        var locked = await _locks.AcquireAsync(request.InvoiceId, shift.BranchId, replacements, cancellationToken);
+        if (locked.IsFailure)
+        {
+            return Result<ReturnWork>.Failure(locked.Error);
+        }
+
+        var invoice = locked.Value;
+        if (replacement is not null && (replacement.CustomerId != invoice.CustomerId
+            || !string.Equals(replacement.MachineKey.Trim(), request.MachineKey.Trim(), StringComparison.OrdinalIgnoreCase)))
+        {
+            return Result<ReturnWork>.Failure(Error.Validation("الاستبدال يتطلب نفس العميل وجهاز الكاشير."));
+        }
+
+        DateTime posted = _clock.UtcNow;
+        var result = await _prepare.PrepareAsync(invoice, request, posted, replacement is not null, cancellationToken);
+        if (result.IsFailure)
+        {
+            return Result<ReturnWork>.Failure(result.Error);
+        }
+
+        var receipts = await _refunds.PrepareAsync(request.Refund, cancellationToken);
+        if (receipts.IsFailure)
+        {
+            return Result<ReturnWork>.Failure(receipts.Error);
+        }
+
+        var prepared = result.Value;
+        var returnedUnitIds = prepared.Lines.SelectMany(line => line.Units).Select(piece => piece.Unit.Id).ToHashSet();
+        if (replacements.SelectMany(line => line.ProductUnitIds ?? []).Any(returnedUnitIds.Contains))
+        {
+            return Result<ReturnWork>.Failure(Error.Conflict("اختر جهازًا بديلًا مختلفًا عن الجهاز المرتجع."));
+        }
+
+        var balance = await _ledger.LockBalanceAsync(invoice.CustomerId, invoice.BranchId, cancellationToken);
+        decimal opening = balance?.Balance ?? 0m;
+        try
+        {
+            if (invoice.CustomerId.HasValue)
+            {
+                _ = CustomerLedgerRules.NextBalance(opening, -prepared.Total);
+            }
+        }
+        catch (ArgumentOutOfRangeException)
+        {
+            return Result<ReturnWork>.Failure(Error.Conflict("رصيد العميل بعد العملية يتجاوز الحد المسموح."));
+        }
+
+        var ret = new SaleReturn
+        {
+            Number = $"TMP-{Guid.NewGuid():N}"[..20],
+            BranchId = invoice.BranchId,
+            ShiftId = shift.Id,
+            PostedById = Cashier,
+            PostedAtUtc = posted,
+            OriginalInvoiceId = invoice.Id,
+            CustomerId = invoice.CustomerId,
+            GoodsRefund = prepared.Goods,
+            TotalCredit = prepared.Total,
+            DeliveryFeeRefund = prepared.Delivery,
+            DeliveryRefundReason = prepared.DeliveryReason,
+            Reason = request.Reason.Trim(),
+        };
+        foreach (var line in prepared.Lines)
+        {
+            ret.Lines.Add(line.Entity);
+        }
+
+        return Result<ReturnWork>.Success(new(invoice, ret, prepared, balance, opening, receipts.Value.SingleOrDefault()));
+    }
+
+    private async Task<Result> RestoreAsync(ReturnWork work, CancellationToken cancellationToken)
+    {
+        var ret = work.Return;
+        _context.SaleReturns.Add(ret);
+        await _context.SaveChangesAsync(cancellationToken);
+
+        var result = await _stock.RestoreAsync(ret.BranchId, ret.ShiftId,
+            DocumentType.SaleReturn, ret.Id, work.Prepared.Lines, ret.Reason, cancellationToken);
+        if (result.IsFailure)
+        {
+            return result;
+        }
+
+        if (ret.CustomerId is int id && ret.TotalCredit > 0m)
+        {
+            work.Balance ??= _ledger.CreateBalance(id, ret.BranchId);
+            _ledger.AppendReturn(work.Balance, ret);
+            await _context.SaveChangesAsync(cancellationToken);
+        }
+
+        return Result.Success();
+    }
+
+    private void LogReturn(SaleReturn ret) => _activity.Add(new ActivityEntry(
+        ActivityActions.SaleReturnPosted, ActivityEntityTypes.SaleReturn, ret.Id.ToString(CultureInfo.InvariantCulture))
+    {
+        Actor = new ActivityActor(ret.PostedById, ret.BranchId),
+        Reason = ret.Reason,
+        NewValues = new { ret.Number, ret.OriginalInvoiceId, ret.TotalCredit, ret.DeliveryFeeRefund },
+    });
+
+    private static SaleReturnDetails ToDetails(SaleReturn ret, CustomerPayment? refund) => new(
+        ret.Id, ret.Number, ret.OriginalInvoiceId, ret.BranchId, ret.ShiftId, ret.CustomerId, ret.PostedAtUtc,
+        ret.GoodsRefund, ret.DeliveryFeeRefund, ret.TotalCredit, ret.Reason, refund?.Number, refund?.Amount ?? 0m,
+        ret.Lines.OrderBy(line => line.Id).Select(line => new SaleReturnLineDetails(
+            line.Id, line.OriginalSaleLineId, line.Quantity, line.Disposition, line.NetRefund, line.Reason,
+            line.ConditionNotes, line.Units.Select(unit => unit.SaleLineUnitId).Order().ToArray())).ToArray());
+
+    private sealed record ReturnWork(
+        SaleInvoice Invoice, SaleReturn Return, PreparedReturn Prepared,
+        CustomerBranchBalance? OriginalBalance, decimal OpeningBalance, SaleReceiptDraft? Refund)
+    {
+        internal CustomerBranchBalance? Balance { get; set; } = OriginalBalance;
+    }
+}

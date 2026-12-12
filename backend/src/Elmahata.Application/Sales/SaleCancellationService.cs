@@ -1,0 +1,196 @@
+using System.Globalization;
+using Elmahata.Application.Abstractions;
+using Elmahata.Application.Activity;
+using Elmahata.Application.Common;
+using Elmahata.Application.Customers;
+using Elmahata.Domain.Customers;
+using Elmahata.Domain.Numbering;
+using Elmahata.Domain.Payments;
+using Elmahata.Domain.Sales;
+using Microsoft.EntityFrameworkCore;
+
+namespace Elmahata.Application.Sales;
+
+public sealed class SaleCancellationService
+{
+    private static readonly Error FinancialMismatch = Error.Conflict(
+        "راجع سندات وقيد الفاتورة قبل الإلغاء.", "sale_cancellation_payment_mismatch");
+
+    private readonly IAppDbContext _context;
+    private readonly ICurrentUser _user;
+    private readonly IClock _clock;
+    private readonly IActivityLogger _activity;
+    private readonly SaleShiftResolver _shifts;
+    private readonly SaleCorrectionLocks _locks;
+    private readonly SaleReturnPreparation _prepare;
+    private readonly SaleReturnStockWriter _stock;
+    private readonly CustomerLedgerWriter _ledger;
+    private readonly SaleRefundWriter _refunds;
+
+    public SaleCancellationService(
+        IAppDbContext context, ICurrentUser user, IClock clock, IActivityLogger activity, SaleShiftResolver shifts,
+        SaleCorrectionLocks locks, SaleReturnPreparation prepare, SaleReturnStockWriter stock,
+        CustomerLedgerWriter ledger, SaleRefundWriter refunds)
+    {
+        _context = context;
+        _user = user;
+        _clock = clock;
+        _activity = activity;
+        _shifts = shifts;
+        _locks = locks;
+        _prepare = prepare;
+        _stock = stock;
+        _ledger = ledger;
+        _refunds = refunds;
+    }
+
+    public async Task<Result<SaleCancellationDetails>> CancelAsync(
+        long id, CancelSaleRequest request, CancellationToken cancellationToken)
+    {
+        string reason = request.Reason.Trim();
+        if (reason.Length == 0)
+        {
+            return Fail(Error.Validation("اكتب سبب إلغاء الفاتورة."));
+        }
+
+        int cashier = _user.UserId ?? throw new InvalidOperationException("A cashier must be signed in.");
+        var shift = await _shifts.AcquireAsync(cashier, request.MachineKey, cancellationToken);
+        if (shift.IsFailure)
+        {
+            return Fail(shift.Error);
+        }
+
+        var locked = await _locks.AcquireAsync(id, shift.Value.BranchId, [], cancellationToken);
+        if (locked.IsFailure)
+        {
+            return Fail(locked.Error);
+        }
+
+        var invoice = locked.Value;
+        if (invoice.ShiftId != shift.Value.Id)
+        {
+            return Fail(Error.Conflict("إلغاء الفاتورة يتطلب وردية البيع الأصلية المفتوحة.", "sale_cancel_original_shift_required"));
+        }
+
+        if (await _context.SaleReturns.AnyAsync(ret => ret.OriginalInvoiceId == id, cancellationToken)
+            || await _context.Exchanges.AnyAsync(exchange => exchange.ReplacementInvoiceId == id, cancellationToken))
+        {
+            return Fail(Error.Conflict("الفاتورة مرتبطة بمرتجع أو استبدال.", "sale_cancel_has_corrections"));
+        }
+
+        var prepared = await _prepare.PrepareCancellationAsync(invoice, reason, cancellationToken);
+        if (prepared.IsFailure)
+        {
+            return Fail(prepared.Error);
+        }
+
+        var receipts = await _context.CustomerPayments.AsNoTracking()
+            .Where(payment => payment.InvoiceId == id && payment.Purpose == CustomerPaymentPurpose.InvoiceReceipt)
+            .OrderBy(payment => payment.Id).ToListAsync(cancellationToken);
+        if (receipts.Sum(payment => payment.Amount) != invoice.PaidAtPosting
+            || receipts.Any(payment => payment.CustomerId != invoice.CustomerId || payment.ShiftId != invoice.ShiftId))
+        {
+            return Fail(FinancialMismatch);
+        }
+
+        var walletIds = receipts.Where(receipt => receipt.PaymentMethodKindSnapshot == PaymentMethodKind.Wallet)
+            .Select(receipt => receipt.Id).ToHashSet();
+        var wallet = new Dictionary<long, string>();
+        foreach (var reference in request.WalletRefunds ?? [])
+        {
+            if (reference is null || string.IsNullOrWhiteSpace(reference.WalletReference)
+                || !wallet.TryAdd(reference.PaymentId, reference.WalletReference.Trim()))
+            {
+                return Fail(Error.Validation("راجع مراجع رد عمليات المحفظة."));
+            }
+        }
+
+        if (receipts.Count > 0 && !request.ConfirmRefund || !walletIds.SetEquals(wallet.Keys))
+        {
+            return Fail(Error.Validation("أكد رد كل المدفوعات وسجّل مرجع رد كل عملية محفظة.", "sale_cancel_refund_confirmation"));
+        }
+
+        var balance = await _ledger.LockBalanceAsync(invoice.CustomerId, invoice.BranchId, cancellationToken);
+        long[] paymentIds = [.. receipts.Select(payment => payment.Id)];
+        if (paymentIds.Length > 0 && await _context.CustomerPayments.AnyAsync(payment => payment.ReversalOfPaymentId != null
+            && paymentIds.Contains(payment.ReversalOfPaymentId.Value), cancellationToken))
+        {
+            return Fail(FinancialMismatch);
+        }
+
+        CustomerEntry? saleEntry = null;
+        var paymentEntries = new Dictionary<long, CustomerEntry>();
+        if (invoice.CustomerId is int customerId && invoice.Total > 0m)
+        {
+            saleEntry = await _context.CustomerEntries.AsNoTracking()
+                .SingleOrDefaultAsync(entry => entry.SaleInvoiceId == id && entry.CustomerId == customerId, cancellationToken);
+            paymentEntries = await _context.CustomerEntries.AsNoTracking()
+                .Where(entry => entry.CustomerId == customerId && entry.BranchId == invoice.BranchId
+                    && entry.PaymentId != null && paymentIds.Contains(entry.PaymentId.Value))
+                .ToDictionaryAsync(entry => entry.PaymentId!.Value, cancellationToken);
+            if (balance is null || saleEntry?.SignedAmount != invoice.Total
+                || receipts.Any(receipt => !paymentEntries.TryGetValue(receipt.Id, out var entry) || entry.SignedAmount != -receipt.Amount))
+            {
+                return Fail(FinancialMismatch);
+            }
+
+            try
+            {
+                decimal next = CustomerLedgerRules.NextBalance(balance.Balance, -invoice.Total);
+                foreach (var receipt in receipts)
+                {
+                    next = CustomerLedgerRules.NextBalance(next, receipt.Amount);
+                }
+            }
+            catch (ArgumentOutOfRangeException)
+            {
+                return Fail(FinancialMismatch);
+            }
+        }
+
+        var cancellation = new SaleCancellation
+        {
+            SaleInvoiceId = invoice.Id,
+            BranchId = invoice.BranchId,
+            ShiftId = invoice.ShiftId,
+            CancelledAtUtc = _clock.UtcNow,
+            CancelledById = cashier,
+            Reason = reason,
+        };
+        _context.SaleCancellations.Add(cancellation);
+
+        var moved = await _stock.RestoreAsync(invoice.BranchId, invoice.ShiftId, DocumentType.SaleInvoice,
+            invoice.Id, prepared.Value, reason, cancellationToken);
+        if (moved.IsFailure)
+        {
+            return Fail(moved.Error);
+        }
+
+        invoice.Status = SaleInvoiceStatus.Cancelled;
+        if (balance is not null && saleEntry is not null)
+        {
+            _ledger.AppendCancellation(balance, cancellation, saleEntry);
+        }
+
+        await _context.SaveChangesAsync(cancellationToken);
+        foreach (var receipt in receipts)
+        {
+            await _refunds.ReverseAsync(cancellation, receipt, balance, paymentEntries.GetValueOrDefault(receipt.Id),
+                wallet.GetValueOrDefault(receipt.Id), cancellationToken);
+        }
+
+        _activity.Add(new ActivityEntry(ActivityActions.SaleInvoiceCancelled, ActivityEntityTypes.SaleInvoice,
+            invoice.Id.ToString(CultureInfo.InvariantCulture))
+        {
+            Reason = reason,
+            Actor = new ActivityActor(cashier, invoice.BranchId),
+            NewValues = new { invoice.Number, CancellationId = cancellation.Id, invoice.PaidAtPosting },
+        });
+        await _context.SaveChangesAsync(cancellationToken);
+
+        return Result<SaleCancellationDetails>.Success(new(
+            cancellation.Id, invoice.Id, invoice.Number, cancellation.CancelledAtUtc, invoice.PaidAtPosting));
+    }
+
+    private static Result<SaleCancellationDetails> Fail(Error error) => Result<SaleCancellationDetails>.Failure(error);
+}

@@ -24,9 +24,9 @@ public sealed record PostedSalePayment(
 
 public sealed record ChangedSalePricing(string Code, string Message, SalePricing Pricing, IReadOnlyList<SalePriceLine> Lines);
 
-public sealed record SalePostingResult(PostedSale? Sale, ChangedSalePricing? PriceChange)
+public sealed record SalePostingResult(PostedSale? Sale, ChangedSalePricing? PriceChange, ExchangeDetails? Exchange = null)
 {
-    internal static SalePostingResult Created(PostedSale sale) => new(sale, null);
+    internal static SalePostingResult Created(PostedSale sale, ExchangeDetails? exchange = null) => new(sale, null, exchange);
 
     internal static SalePostingResult Reprice(SalePricing pricing, IReadOnlyList<SalePriceLine> lines) =>
         new(null, new ChangedSalePricing(

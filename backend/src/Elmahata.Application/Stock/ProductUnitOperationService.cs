@@ -74,7 +74,7 @@ public sealed class ProductUnitOperationService
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        if (!Enum.IsDefined(request.To))
+        if (request.To is not (StockLocation.Goods or StockLocation.Storage))
         {
             return Result<RegisteredUnit>.Failure(StockErrors.InvalidLocation);
         }

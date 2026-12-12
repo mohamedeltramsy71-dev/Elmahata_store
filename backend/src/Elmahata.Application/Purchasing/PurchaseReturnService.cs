@@ -108,7 +108,7 @@ public sealed class PurchaseReturnService
             }
 
             var location = reqLine.Location ?? invoiceLine.Location;
-            if (!Enum.IsDefined(location))
+            if (location is not (StockLocation.Goods or StockLocation.Storage))
             {
                 return Result<PurchaseReturnDetails>.Failure(StockErrors.InvalidLocation);
             }
