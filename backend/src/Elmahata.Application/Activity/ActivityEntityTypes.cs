@@ -26,4 +26,5 @@ public static class ActivityEntityTypes
     public const string PurchaseReturn = "PurchaseReturn";
     public const string SupplierPayment = "SupplierPayment";
     public const string SaleInvoice = "SaleInvoice";
+    public const string CustomerPayment = "CustomerPayment";
 }

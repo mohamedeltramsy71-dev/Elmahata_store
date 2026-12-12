@@ -8,6 +8,7 @@ using Elmahata.Application.Suppliers;
 using Elmahata.Domain.Common;
 using Elmahata.Domain.Inventory;
 using Elmahata.Domain.Numbering;
+using Elmahata.Domain.Payments;
 using Elmahata.Domain.Purchasing;
 using Elmahata.Domain.Suppliers;
 using Microsoft.EntityFrameworkCore;
@@ -26,6 +27,7 @@ public sealed class PurchaseInvoiceService
     private readonly IProductUnitService _units;
     private readonly ISerialLock _serialLock;
     private readonly SupplierLedgerWriter _ledger;
+    private readonly SupplierPaymentShiftLock _paymentShifts;
     private readonly IDocumentNumberService _numbers;
     private readonly IActivityLogger _activity;
     private readonly IClock _clock;
@@ -38,6 +40,7 @@ public sealed class PurchaseInvoiceService
         IProductUnitService units,
         ISerialLock serialLock,
         SupplierLedgerWriter ledger,
+        SupplierPaymentShiftLock paymentShifts,
         IDocumentNumberService numbers,
         IActivityLogger activity,
         IClock clock,
@@ -49,6 +52,7 @@ public sealed class PurchaseInvoiceService
         _units = units;
         _serialLock = serialLock;
         _ledger = ledger;
+        _paymentShifts = paymentShifts;
         _numbers = numbers;
         _activity = activity;
         _clock = clock;
@@ -148,6 +152,7 @@ public sealed class PurchaseInvoiceService
         }
 
         string? paymentMethodName = null;
+        PaymentMethodKind paymentMethodKind = default;
         if (paidAtCreation > 0m)
         {
             if (request.PaymentMethodId is not { } methodId)
@@ -158,7 +163,7 @@ public sealed class PurchaseInvoiceService
             var method = await _context.PaymentMethods
                 .AsNoTracking()
                 .Where(item => item.Id == methodId)
-                .Select(item => new { item.Id, item.Name, item.IsActive })
+                .Select(item => new { item.Id, item.Name, item.IsActive, item.Kind })
                 .SingleOrDefaultAsync(cancellationToken);
 
             if (method is null)
@@ -173,25 +178,7 @@ public sealed class PurchaseInvoiceService
 
             paymentMethodName = method.Name;
 
-            if (request.ShiftId is { } shiftId)
-            {
-                var shift = await _context.Shifts
-                    .IgnoreQueryFilters()
-                    .AsNoTracking()
-                    .Where(item => item.Id == shiftId && item.BranchId == branchId)
-                    .Select(item => new { item.Id, item.ClosedAtUtc })
-                    .SingleOrDefaultAsync(cancellationToken);
-
-                if (shift is null)
-                {
-                    return Result<PurchaseInvoiceDetails>.Failure(PurchaseInvoiceErrors.ShiftNotFound);
-                }
-
-                if (shift.ClosedAtUtc is not null)
-                {
-                    return Result<PurchaseInvoiceDetails>.Failure(PurchaseInvoiceErrors.ShiftClosed);
-                }
-            }
+            paymentMethodKind = method.Kind;
         }
 
         var branchName = await _context.Branches
@@ -210,6 +197,12 @@ public sealed class PurchaseInvoiceService
 
         try
         {
+            if (paidAtCreation > 0m
+                && await _paymentShifts.CheckOpenAsync(branchId, request.ShiftId, cancellationToken) is { } shiftError)
+            {
+                return Result<PurchaseInvoiceDetails>.Failure(shiftError);
+            }
+
             // Insert invoice & lines with a temporary unique number so we get IDs before locking sequences.
             var invoice = new PurchaseInvoice
             {
@@ -348,6 +341,7 @@ public sealed class PurchaseInvoiceService
                     SupplierId = supplier.Id,
                     Direction = SupplierPaymentDirection.ToSupplier,
                     PaymentMethodId = request.PaymentMethodId!.Value,
+                    PaymentMethodKindSnapshot = paymentMethodKind,
                     Amount = paidAtCreation,
                     PaidAtUtc = now,
                     ShiftId = request.ShiftId,
@@ -514,6 +508,19 @@ public sealed class PurchaseInvoiceService
 
         try
         {
+            if (invoice.SupplierPaymentId is long originalPaymentId)
+            {
+                var paymentShift = await _context.SupplierPayments.IgnoreQueryFilters().AsNoTracking()
+                    .Where(payment => payment.Id == originalPaymentId)
+                    .Select(payment => payment.ShiftId).SingleOrDefaultAsync(cancellationToken);
+                await _paymentShifts.LockForReversalAsync(paymentShift, cancellationToken);
+                if (paymentShift.HasValue && await _context.PurchaseInvoices.AsNoTracking()
+                    .AnyAsync(item => item.Id == id && item.Status == PurchaseInvoiceStatus.Cancelled, cancellationToken))
+                {
+                    return Result<PurchaseInvoiceDetails>.Failure(PurchaseInvoiceErrors.AlreadyCancelled);
+                }
+            }
+
             // Lock order 1 (ADR-0007): Inventory out for non-serial lines.
             foreach (var group in invoice.Lines
                 .Where(line => !line.Variant.Product.IsSerialTracked)

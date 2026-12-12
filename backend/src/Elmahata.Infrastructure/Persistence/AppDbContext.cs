@@ -17,6 +17,7 @@ using Elmahata.Domain.Shifts;
 using Elmahata.Domain.Suppliers;
 using Elmahata.Domain.Terminals;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace Elmahata.Infrastructure.Persistence;
 
@@ -160,6 +161,9 @@ public sealed class AppDbContext : DbContext, IAppDbContext
     private bool HasAllBranchAccess => _currentUser.HasAllBranchAccess;
 
     private int? CurrentBranchId => _currentUser.BranchId;
+
+    public Task<IDbContextTransaction> BeginConsistentReadAsync(CancellationToken cancellationToken) =>
+        Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
     {

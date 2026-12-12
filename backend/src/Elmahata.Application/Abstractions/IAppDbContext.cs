@@ -17,6 +17,7 @@ using Elmahata.Domain.Suppliers;
 using Elmahata.Domain.Terminals;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Storage;
 
 namespace Elmahata.Application.Abstractions;
 
@@ -151,6 +152,9 @@ public interface IAppDbContext
 
     /// <summary>Gives access to transactions.</summary>
     DatabaseFacade Database { get; }
+
+    /// <summary>Starts a read transaction for a result assembled from multiple queries.</summary>
+    Task<IDbContextTransaction> BeginConsistentReadAsync(CancellationToken cancellationToken);
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
 }

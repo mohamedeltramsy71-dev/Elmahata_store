@@ -1,5 +1,6 @@
 using Elmahata.Application.Abstractions;
 using Elmahata.Application.Common;
+using Elmahata.Application.Customers;
 using Elmahata.Application.Numbering;
 using Elmahata.Domain.Customers;
 using Elmahata.Domain.Numbering;
@@ -17,13 +18,13 @@ public sealed class SalePostingPayments
     internal static readonly Error InvalidPayments = Error.Validation("راجع طرق الدفع والمبالغ المدفوعة.", "sale_payments_invalid");
 
     private readonly IAppDbContext _context;
-    private readonly ICustomerBalanceLock _balanceLock;
+    private readonly CustomerLedgerWriter _ledger;
     private readonly IDocumentNumberService _numbers;
 
-    public SalePostingPayments(IAppDbContext context, ICustomerBalanceLock balanceLock, IDocumentNumberService numbers)
+    public SalePostingPayments(IAppDbContext context, CustomerLedgerWriter ledger, IDocumentNumberService numbers)
     {
         _context = context;
-        _balanceLock = balanceLock;
+        _ledger = ledger;
         _numbers = numbers;
     }
 
@@ -57,18 +58,9 @@ public sealed class SalePostingPayments
             entries.Select(entry => new SaleReceiptDraft(entry, methods[entry.PaymentMethodId])).ToArray());
     }
 
-    internal async Task<CustomerBranchBalance?> LockBalanceAsync(
-        int? customerId, int branchId, CancellationToken cancellationToken)
-    {
-        if (customerId is not int id)
-        {
-            return null;
-        }
-
-        await _balanceLock.AcquireAsync(id, branchId, cancellationToken);
-        return await _context.CustomerBranchBalances.SingleOrDefaultAsync(
-            balance => balance.BranchId == branchId && balance.CustomerId == id, cancellationToken);
-    }
+    internal Task<CustomerBranchBalance?> LockBalanceAsync(
+        int? customerId, int branchId, CancellationToken cancellationToken) =>
+        _ledger.LockBalanceAsync(customerId, branchId, cancellationToken);
 
     internal async Task<IReadOnlyList<CustomerPayment>> WriteAsync(
         SaleInvoice invoice,
@@ -80,11 +72,10 @@ public sealed class SalePostingPayments
         {
             if (balance is null)
             {
-                balance = new CustomerBranchBalance { CustomerId = id, BranchId = invoice.BranchId };
-                _context.CustomerBranchBalances.Add(balance);
+                balance = _ledger.CreateBalance(id, invoice.BranchId);
             }
 
-            Append(balance, invoice, CustomerEntryKind.Sale, invoice.Total, payment: null);
+            _ledger.AppendSale(balance, invoice);
             await _context.SaveChangesAsync(cancellationToken);
         }
 
@@ -114,7 +105,7 @@ public sealed class SalePostingPayments
             receipts.Add(receipt);
             if (balance is not null)
             {
-                Append(balance, invoice, CustomerEntryKind.Receipt, receipt.Amount, receipt);
+                _ledger.AppendPayment(balance, receipt);
             }
 
             // Ledger IDs follow the successive balances, including split tender on one invoice.
@@ -122,31 +113,5 @@ public sealed class SalePostingPayments
         }
 
         return receipts;
-    }
-
-    private void Append(
-        CustomerBranchBalance balance,
-        SaleInvoice invoice,
-        CustomerEntryKind kind,
-        decimal amount,
-        CustomerPayment? payment)
-    {
-        decimal signed = CustomerLedgerRules.SignedAmount(kind, amount);
-        balance.Balance = CustomerLedgerRules.NextBalance(balance.Balance, signed);
-        balance.UpdatedAtUtc = invoice.PostedAtUtc;
-
-        _context.CustomerEntries.Add(new CustomerEntry
-        {
-            CustomerId = balance.CustomerId,
-            BranchId = invoice.BranchId,
-            BranchBalance = balance,
-            Kind = kind,
-            SignedAmount = signed,
-            BalanceAfter = balance.Balance,
-            OccurredAtUtc = invoice.PostedAtUtc,
-            CreatedById = invoice.PostedById,
-            SaleInvoiceId = kind == CustomerEntryKind.Sale ? invoice.Id : null,
-            Payment = payment,
-        });
     }
 }

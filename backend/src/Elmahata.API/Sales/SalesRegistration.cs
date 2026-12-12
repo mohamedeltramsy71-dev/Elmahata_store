@@ -8,6 +8,9 @@ internal static class SalesRegistration
     public static IServiceCollection AddSales(this IServiceCollection services)
     {
         services.AddScoped<CustomerService>();
+        services.AddScoped<CustomerLedgerWriter>();
+        services.AddScoped<CustomerPaymentService>();
+        services.AddScoped<CustomerStatementReader>();
         services.AddScoped<CashierStockReader>();
         services.AddScoped<CashierItemReader>();
         services.AddScoped<SalePreviewService>();

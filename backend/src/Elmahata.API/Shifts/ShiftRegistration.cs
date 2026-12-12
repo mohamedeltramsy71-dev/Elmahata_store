@@ -9,7 +9,7 @@ internal static class ShiftRegistration
     {
         services.AddScoped<TerminalReader>();
         services.AddScoped<TerminalService>();
-        services.AddScoped<IShiftCashCalculator, OpeningShiftCashCalculator>();
+        services.AddScoped<IShiftCashCalculator, ShiftCashCalculator>();
         services.AddScoped<ShiftReader>();
         services.AddScoped<ShiftService>();
 

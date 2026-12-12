@@ -10,10 +10,12 @@ namespace Elmahata.API.Controllers;
 public sealed class CustomersController : ApiControllerBase
 {
     private readonly CustomerService _customers;
+    private readonly CustomerStatementReader _statements;
 
-    public CustomersController(CustomerService customers)
+    public CustomersController(CustomerService customers, CustomerStatementReader statements)
     {
         _customers = customers;
+        _statements = statements;
     }
 
     [HttpGet]
@@ -64,5 +66,14 @@ public sealed class CustomersController : ApiControllerBase
         return result.Value.Created
             ? CreatedAtAction(nameof(Get), new { id = customer.Id }, customer)
             : Ok(customer);
+    }
+
+    [HttpGet("{id:int}/statement")]
+    [HasPermission("Customers.ViewStatement")]
+    public async Task<ActionResult<CustomerStatement>> Statement(
+        int id, [FromQuery] CustomerStatementQuery request, CancellationToken cancellationToken)
+    {
+        var result = await _statements.GetAsync(id, request, cancellationToken);
+        return result.IsSuccess ? result.Value : result.Error.ToResponse();
     }
 }
