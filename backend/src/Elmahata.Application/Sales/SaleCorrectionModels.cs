@@ -72,6 +72,9 @@ public sealed class CancelSaleRequest
 
 public sealed class CancelPaymentReference
 {
+    [Range(typeof(long), "1", "9223372036854775807", ErrorMessage = ValidationMessages.Range)]
+    public long? WalletAccountId { get; init; }
+
     [Range(1, long.MaxValue, ErrorMessage = ValidationMessages.Range)]
     public long PaymentId { get; init; }
 

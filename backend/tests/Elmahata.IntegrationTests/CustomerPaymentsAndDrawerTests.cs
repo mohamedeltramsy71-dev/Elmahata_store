@@ -7,6 +7,7 @@ using Elmahata.Application.Sales;
 using Elmahata.Application.Time;
 using Elmahata.Domain.Catalog;
 using Elmahata.Domain.Customers;
+using Elmahata.Domain.Finance;
 using Elmahata.Domain.Identity;
 using Elmahata.Domain.Inventory;
 using Elmahata.Domain.Payments;
@@ -32,6 +33,243 @@ public sealed class CustomerPaymentsAndDrawerTests : CatalogTestBase
     public CustomerPaymentsAndDrawerTests(ApiFactory factory)
         : base(factory)
     {
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Purchase_and_correction_write_their_linked_supplier_money_entries(bool cancel)
+    {
+        using var owner = await OwnerClientAsync();
+        var setup = await ArrangeAsync(startingBalance: 60m, openingCash: 0m);
+        await EnableLedgerAsync(setup, wallets: false);
+        using var funded = await SendAsync(owner, Payments, "fund-purchase", Money(setup, setup.Cash, 60m));
+        funded.StatusCode.ShouldBe(HttpStatusCode.Created);
+
+        Factory.CurrentUser.IsAuthenticated = true;
+        Factory.CurrentUser.HasAllBranchAccess = true;
+        Factory.CurrentUser.UserId = setup.CashierId;
+        await using var purchaseScope = CreateScope();
+        var purchase = await purchaseScope.ServiceProvider.GetRequiredService<PurchaseInvoiceService>().CreateAsync(new()
+        {
+            BranchId = setup.BranchId, SupplierId = setup.SupplierId, PaidAtCreation = 40m,
+            PaymentMethodId = setup.Cash, ShiftId = setup.ShiftId,
+            Lines = [new() { VariantId = setup.VariantId, Quantity = 1, UnitCost = 40m }],
+        }, Token);
+        purchase.IsSuccess.ShouldBeTrue(purchase.Error?.Code);
+
+        await using var returnScope = CreateScope();
+        var db = returnScope.ServiceProvider.GetRequiredService<AppDbContext>();
+        long? correctionPayment;
+        if (cancel)
+        {
+            using var close = await CloseAsync(owner, setup.ShiftId, 20m);
+            close.StatusCode.ShouldBe(HttpStatusCode.OK);
+            var next = Shift.Open(setup.BranchId, setup.TerminalId, setup.CashierId, Factory.Clock.UtcNow, 20m);
+            db.Shifts.Add(next);
+            await db.SaveChangesAsync(Token);
+            var cancelled = await returnScope.ServiceProvider.GetRequiredService<PurchaseInvoiceService>().CancelAsync(
+                purchase.Value.Id, new() { Reason = "Cancelled the purchase", ShiftId = next.Id }, Token);
+            cancelled.IsSuccess.ShouldBeTrue(cancelled.Error?.Code);
+            correctionPayment = purchase.Value.SupplierPaymentId;
+        }
+        else
+        {
+            var returned = await returnScope.ServiceProvider.GetRequiredService<PurchaseReturnService>().CreateAsync(new()
+            {
+                PurchaseInvoiceId = purchase.Value.Id, RefundAmount = 40m, Reason = "Full refund",
+                PaymentMethodId = setup.Cash, ShiftId = setup.ShiftId,
+                Lines = [new() { PurchaseInvoiceLineId = purchase.Value.Lines.Single().Id, Quantity = 1 }],
+            }, Token);
+            returned.IsSuccess.ShouldBeTrue(returned.Error?.Code);
+            correctionPayment = returned.Value.RefundPaymentId;
+        }
+
+        var headers = await db.MoneyTransactions.Where(t => t.Kind == MoneyTransactionKind.SupplierPayment)
+            .OrderBy(t => t.Id).ToListAsync(Token);
+        headers.Select(t => t.SupplierPaymentId).ToArray().ShouldBe(
+            new[] { purchase.Value.SupplierPaymentId, correctionPayment });
+        headers[1].SourceEvent.ShouldBe(cancel ? SupplierMoneyEvent.Voided : SupplierMoneyEvent.Posted);
+        var amounts = await db.MoneyEntries.OrderBy(e => e.Id).Select(e => e.SignedAmount).ToArrayAsync(Token);
+        amounts.ShouldBe(new[] { 60m, -40m, 40m });
+    }
+
+    [Fact]
+    public async Task Active_drawer_uses_ledger_and_later_supplier_void_uses_execution_shift()
+    {
+        using var owner = await OwnerClientAsync();
+        var setup = await ArrangeAsync(openingCash: 0m);
+        var accounts = await EnableLedgerAsync(setup, wallets: true);
+        using var cashIn = await SendAsync(owner, SupplierPayments, "active-supplier-cash-in",
+            SupplierMoney(setup, SupplierPaymentDirection.FromSupplier, setup.Cash, 60m));
+        cashIn.StatusCode.ShouldBe(HttpStatusCode.Created);
+        using var cashOut = await SendAsync(owner, SupplierPayments, "active-supplier-cash-out",
+            SupplierMoney(setup, SupplierPaymentDirection.ToSupplier, setup.Cash, 40m));
+        cashOut.StatusCode.ShouldBe(HttpStatusCode.Created);
+        long paymentId = (await BodyAsync(cashOut)).GetProperty("id").GetInt64();
+
+        using var wallet = await SendAsync(owner, SupplierPayments, "active-supplier-wallet", new
+        {
+            setup.SupplierId, setup.ShiftId, Direction = (int)SupplierPaymentDirection.FromSupplier,
+            PaymentMethodId = setup.Wallet, WalletAccountId = accounts[1], Amount = 10m,
+        });
+        wallet.StatusCode.ShouldBe(HttpStatusCode.Created);
+        using var closed = await CloseAsync(owner, setup.ShiftId, 20m);
+        closed.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await BodyAsync(closed)).GetProperty("expectedCash").GetDecimal().ShouldBe(20m);
+
+        string url = SupplierPayments + $"/{paymentId}/void";
+        using var missingShift = await SendAsync(owner, url, "active-void-missing-shift", new { Reason = "Cash returned" });
+        missingShift.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+
+        await using var scope = CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var next = Shift.Open(setup.BranchId, setup.TerminalId, setup.CashierId, Factory.Clock.UtcNow, 20m);
+        db.Shifts.Add(next);
+        await db.SaveChangesAsync(Token);
+        using var reversed = await SendAsync(owner, url, "active-void-new-shift", new { Reason = "Cash returned", ShiftId = next.Id });
+        reversed.StatusCode.ShouldBe(HttpStatusCode.OK);
+        using var nextClose = await CloseAsync(owner, next.Id, 60m);
+        nextClose.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await BodyAsync(nextClose)).GetProperty("expectedCash").GetDecimal().ShouldBe(60m);
+
+        var headers = await db.MoneyTransactions.IgnoreQueryFilters().Where(t => t.SupplierPaymentId == paymentId)
+            .OrderBy(t => t.Id).ToListAsync(Token);
+        headers.Count.ShouldBe(2);
+        headers[0].SourceEvent.ShouldBe(SupplierMoneyEvent.Posted);
+        headers[1].SourceEvent.ShouldBe(SupplierMoneyEvent.Voided);
+        headers[1].ReversalOfId.ShouldBe(headers[0].Id);
+        var reversal = await db.MoneyEntries.IgnoreQueryFilters().SingleAsync(e => e.TransactionId == headers[1].Id, Token);
+        reversal.ShiftId.ShouldBe(next.Id);
+        reversal.SignedAmount.ShouldBe(40m);
+        using var original = await owner.GetAsync($"/api/v1/shifts/{setup.ShiftId}", Token);
+        original.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await BodyAsync(original)).GetProperty("expectedCash").GetDecimal().ShouldBe(20m);
+    }
+
+    [Fact]
+    public async Task Split_sale_and_cancellation_mirror_each_payment_with_running_balances()
+    {
+        using var owner = await OwnerClientAsync();
+        var setup = await ArrangeAsync();
+        var accounts = await EnableLedgerAsync(setup, wallets: true);
+        const string sales = "/api/v1/sale-invoices";
+        using var sold = await SendAsync(owner, sales, "ledger-split-sale", new PostSaleRequest
+        {
+            MachineKey = setup.MachineKey,
+            ExpectedTotal = 50m,
+            Lines = [new() { VariantId = setup.VariantId, Quantity = 1, ExpectedCatalogUnitPrice = 50m }],
+            Payments = [
+                new() { PaymentMethodId = setup.Cash, Amount = 10m },
+                new() { PaymentMethodId = setup.Wallet, Amount = 30m, WalletAccountId = accounts[2], WalletReference = "sale-wallet" },
+                new() { PaymentMethodId = setup.Cash, Amount = 10m },
+            ],
+        });
+        sold.StatusCode.ShouldBe(HttpStatusCode.Created);
+        long invoice = (await BodyAsync(sold)).GetProperty("id").GetInt64();
+        await using var scope = CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var walletPayment = await db.CustomerPayments.IgnoreQueryFilters().SingleAsync(p =>
+            p.InvoiceId == invoice && p.PaymentMethodId == setup.Wallet, Token);
+        using var cancelled = await SendAsync(owner, sales + $"/{invoice}/cancel", "ledger-split-cancel",
+            new CancelSaleRequest
+            {
+                MachineKey = setup.MachineKey, ConfirmRefund = true, Reason = "Correct split sale",
+                WalletRefunds = [new() { PaymentId = walletPayment.Id, WalletAccountId = accounts[2], WalletReference = "cancel-wallet" }],
+            });
+        cancelled.StatusCode.ShouldBe(HttpStatusCode.OK);
+
+        var entries = await db.MoneyEntries.IgnoreQueryFilters().OrderBy(e => e.Id).ToListAsync(Token);
+        entries.Select(e => e.SignedAmount).ToArray().ShouldBe(new[] { 10m, 30m, 10m, -10m, -30m, -10m });
+        entries.Select(e => e.BalanceAfter).ToArray().ShouldBe(new[] { 10m, 30m, 20m, 10m, 0m, 0m });
+        entries.Select(e => e.AccountId).ToArray().ShouldBe(new[] { accounts[0], accounts[2], accounts[0],
+            accounts[0], accounts[2], accounts[0] });
+        var headers = await db.MoneyTransactions.IgnoreQueryFilters().OrderBy(t => t.Id).ToListAsync(Token);
+        headers.Skip(3).Select(t => t.ReversalOfId).ToArray().ShouldBe(headers.Take(3).Select(t => (long?)t.Id).ToArray());
+    }
+
+    [Fact]
+    public async Task Active_branch_records_one_cash_entry_per_receipt_and_links_its_reversal()
+    {
+        using var owner = await OwnerClientAsync();
+        var setup = await ArrangeAsync(startingBalance: 100m);
+        var accounts = await EnableLedgerAsync(setup, wallets: false);
+
+        using var receipt = await SendAsync(owner, Payments, "ledger-collect", Money(setup, setup.Cash, 30m));
+        receipt.StatusCode.ShouldBe(HttpStatusCode.Created);
+        long id = (await BodyAsync(receipt)).GetProperty("id").GetInt64();
+        using var replay = await SendAsync(owner, Payments, "ledger-collect", Money(setup, setup.Cash, 30m));
+        replay.StatusCode.ShouldBe(HttpStatusCode.Created);
+        (await BodyAsync(replay)).GetProperty("id").GetInt64().ShouldBe(id);
+
+        using var reversed = await SendAsync(owner, Payments + $"/{id}/void", "ledger-reverse",
+            new { setup.MachineKey, Reason = "Reversed cash" });
+        reversed.StatusCode.ShouldBe(HttpStatusCode.Created);
+        await using var scope = CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var headers = await db.MoneyTransactions.IgnoreQueryFilters().OrderBy(t => t.Id).ToListAsync(Token);
+        headers.Count.ShouldBe(2);
+        headers[0].CustomerPaymentId.ShouldBe(id);
+        headers[1].ReversalOfId.ShouldBe(headers[0].Id);
+        var entries = await db.MoneyEntries.IgnoreQueryFilters().OrderBy(e => e.Id).ToListAsync(Token);
+        entries.Select(e => e.SignedAmount).ToArray().ShouldBe(new[] { 30m, -30m });
+        entries.ShouldAllBe(e => e.AccountId == accounts[0] && e.ShiftId == setup.ShiftId);
+        (await db.MoneyAccounts.IgnoreQueryFilters().SingleAsync(Token)).Balance.ShouldBe(0m);
+    }
+
+    [Fact]
+    public async Task Multiple_wallets_require_selection_and_refund_checks_the_chosen_balance()
+    {
+        using var owner = await OwnerClientAsync();
+        var setup = await ArrangeAsync(startingBalance: -50m);
+        var accounts = await EnableLedgerAsync(setup, wallets: true);
+
+        object Request(long? walletAccountId) => new
+        {
+            setup.CustomerId, setup.MachineKey, PaymentMethodId = setup.Wallet,
+            WalletAccountId = walletAccountId, Amount = 5m, Reason = "Credit refund",
+        };
+
+        using var ambiguous = await SendAsync(owner, Payments + "/refund", "ambiguous", Request(null));
+        ambiguous.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        (await BodyAsync(ambiguous)).GetProperty("code").GetString().ShouldBe("finance_account_unavailable");
+        using var empty = await SendAsync(owner, Payments + "/refund", "empty", Request(accounts[1]));
+        empty.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        (await BodyAsync(empty)).GetProperty("code").GetString().ShouldBe("finance_insufficient_funds");
+        await using var scope = CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        (await db.CustomerPayments.IgnoreQueryFilters().AnyAsync(Token)).ShouldBeFalse();
+        (await db.MoneyEntries.IgnoreQueryFilters().AnyAsync(Token)).ShouldBeFalse();
+    }
+
+    private async Task<long[]> EnableLedgerAsync(Drawer setup, bool wallets)
+    {
+        await using var scope = CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        db.FinanceActivations.Add(new FinanceActivation
+        {
+            BranchId = setup.BranchId, ActivatedById = setup.CashierId,
+            StartedAtUtc = Factory.Clock.UtcNow.AddMinutes(-1), Reason = "Ledger test fixture",
+        });
+        var accounts = new List<MoneyAccount>
+        {
+            new() { BranchId = setup.BranchId, TerminalId = setup.TerminalId, Kind = AccountKind.Drawer, Name = "Drawer" },
+        };
+        if (wallets)
+        {
+            foreach (string key in new[] { "first", "second" })
+            {
+                accounts.Add(new MoneyAccount
+                {
+                    BranchId = setup.BranchId, Kind = AccountKind.Wallet,
+                    PaymentMethodId = setup.Wallet, Name = key, WalletKey = key,
+                });
+            }
+        }
+
+        db.MoneyAccounts.AddRange(accounts);
+        await db.SaveChangesAsync(Token);
+        return accounts.Select(a => a.Id).ToArray();
     }
 
     [Fact]
@@ -202,7 +440,7 @@ public sealed class CustomerPaymentsAndDrawerTests : CatalogTestBase
         (await context.CustomerPayments.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(posted ? 1 : 0);
     }
 
-    private async Task<Drawer> ArrangeAsync(decimal startingBalance = 0m)
+    private async Task<Drawer> ArrangeAsync(decimal startingBalance = 0m, decimal openingCash = 100m)
     {
         await using var scope = CreateScope();
         var context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
@@ -222,7 +460,7 @@ public sealed class CustomerPaymentsAndDrawerTests : CatalogTestBase
         };
         context.AddRange(terminal, customer, supplier, variant);
         await context.SaveChangesAsync(Token);
-        var shift = Shift.Open(branch, terminal.Id, owner, Factory.Clock.UtcNow, 100m);
+        var shift = Shift.Open(branch, terminal.Id, owner, Factory.Clock.UtcNow, openingCash);
         context.Shifts.Add(shift);
         context.StockLevels.Add(new StockLevel { BranchId = branch, VariantId = variant.Id, Quantity = 2 });
         await context.SaveChangesAsync(Token);

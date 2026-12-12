@@ -73,8 +73,16 @@ public sealed class SaleReturnService
         }
 
         var ret = work.Return;
+        var postings = await _refunds.Money.PrepareBatchAsync(work.Shift, work.Refund is { } draft
+            ? [SalePostingPayments.MoneyLine(draft, CustomerPaymentDirection.Refund)] : [], cancellationToken);
+        if (postings.IsFailure)
+        {
+            return Result<SaleReturnDetails>.Failure(postings.Error);
+        }
+
         ret.Number = (await _numbers.NextAsync(ret.BranchId, DocumentType.SaleReturn, cancellationToken)).Text;
-        var refund = await _refunds.WriteAsync(ret, work.Refund, work.Balance, exchangeId: null, cancellationToken);
+        var refund = await _refunds.WriteAsync(ret, work.Refund, work.Balance, exchangeId: null,
+            postings.Value.SingleOrDefault(), cancellationToken);
         LogReturn(ret);
         await _context.SaveChangesAsync(cancellationToken);
         return Result<SaleReturnDetails>.Success(ToDetails(ret, refund));
@@ -236,7 +244,7 @@ public sealed class SaleReturnService
             ret.Lines.Add(line.Entity);
         }
 
-        return Result<ReturnWork>.Success(new(invoice, ret, prepared, balance, opening, receipts.Value.SingleOrDefault()));
+        return Result<ReturnWork>.Success(new(invoice, ret, prepared, balance, opening, receipts.Value.SingleOrDefault(), shift));
     }
 
     private async Task<Result> RestoreAsync(ReturnWork work, CancellationToken cancellationToken)
@@ -279,7 +287,7 @@ public sealed class SaleReturnService
 
     private sealed record ReturnWork(
         SaleInvoice Invoice, SaleReturn Return, PreparedReturn Prepared,
-        CustomerBranchBalance? OriginalBalance, decimal OpeningBalance, SaleReceiptDraft? Refund)
+        CustomerBranchBalance? OriginalBalance, decimal OpeningBalance, SaleReceiptDraft? Refund, Shift Shift)
     {
         internal CustomerBranchBalance? Balance { get; set; } = OriginalBalance;
     }

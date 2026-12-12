@@ -51,6 +51,7 @@ public static class DependencyInjection
         services.AddScoped<IFinanceRowLocks, FinanceRowLocks>();
         services.AddScoped<MoneyPostingService>();
         services.AddScoped<FinanceActivationService>();
+        services.AddScoped<PaymentMoneyPosting>();
         services.AddScoped<ISaleInvoiceLock, SaleInvoiceLock>();
         services.AddScoped<IDocumentNumberService, DocumentNumberService>();
         services.AddSingleton<ISaveConflictDetector, SaveConflictDetector>();

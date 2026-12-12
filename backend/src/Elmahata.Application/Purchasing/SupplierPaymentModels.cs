@@ -32,6 +32,9 @@ public sealed class SupplierPaymentListQuery
 
 public sealed class CreateSupplierPaymentRequest
 {
+    [Range(typeof(long), "1", "9223372036854775807", ErrorMessage = ValidationMessages.Range)]
+    public long? WalletAccountId { get; init; }
+
     /// <summary>Only for users who work in every branch.</summary>
     [Range(1, int.MaxValue, ErrorMessage = ValidationMessages.Range)]
     public int? BranchId { get; init; }
@@ -62,6 +65,12 @@ public sealed class CreateSupplierPaymentRequest
 
 public sealed class VoidSupplierPaymentRequest
 {
+    [Range(typeof(long), "1", "9223372036854775807", ErrorMessage = ValidationMessages.Range)]
+    public long? ShiftId { get; init; }
+
+    [Range(typeof(long), "1", "9223372036854775807", ErrorMessage = ValidationMessages.Range)]
+    public long? WalletAccountId { get; init; }
+
     [Required(ErrorMessage = ValidationMessages.Required)]
     [MaxLength(500, ErrorMessage = ValidationMessages.MaxLength)]
     public string Reason { get; init; } = string.Empty;

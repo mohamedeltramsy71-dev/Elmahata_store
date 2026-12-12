@@ -1,6 +1,7 @@
 using Elmahata.Application.Abstractions;
 using Elmahata.Application.Common;
 using Elmahata.Application.Customers;
+using Elmahata.Application.Finance;
 using Elmahata.Application.Numbering;
 using Elmahata.Domain.Customers;
 using Elmahata.Domain.Numbering;
@@ -20,12 +21,15 @@ public sealed class SalePostingPayments
     private readonly IAppDbContext _context;
     private readonly CustomerLedgerWriter _ledger;
     private readonly IDocumentNumberService _numbers;
+    internal PaymentMoneyPosting Money { get; }
 
-    public SalePostingPayments(IAppDbContext context, CustomerLedgerWriter ledger, IDocumentNumberService numbers)
+    public SalePostingPayments(IAppDbContext context, CustomerLedgerWriter ledger, IDocumentNumberService numbers,
+        PaymentMoneyPosting money)
     {
         _context = context;
         _ledger = ledger;
         _numbers = numbers;
+        Money = money;
     }
 
     internal async Task<Result<IReadOnlyList<SaleReceiptDraft>>> LoadAsync(
@@ -66,6 +70,7 @@ public sealed class SalePostingPayments
         SaleInvoice invoice,
         IReadOnlyList<SaleReceiptDraft> paymentDrafts,
         CustomerBranchBalance? balance,
+        IReadOnlyList<PaymentMoneyPosting.Preparation> postings,
         CancellationToken cancellationToken,
         long? exchangeId = null)
     {
@@ -81,8 +86,10 @@ public sealed class SalePostingPayments
         }
 
         var receipts = new List<CustomerPayment>(paymentDrafts.Count);
-        foreach (var draft in paymentDrafts)
+        for (int index = 0; index < paymentDrafts.Count; index++)
         {
+            var draft = paymentDrafts[index];
+            var posting = postings[index];
             var number = await _numbers.NextAsync(invoice.BranchId, DocumentType.CustomerPayment, cancellationToken);
             var receipt = new CustomerPayment
             {
@@ -90,7 +97,7 @@ public sealed class SalePostingPayments
                 BranchId = invoice.BranchId,
                 ShiftId = invoice.ShiftId,
                 PostedById = invoice.PostedById,
-                PostedAtUtc = invoice.PostedAtUtc,
+                PostedAtUtc = posting.Account is null ? invoice.PostedAtUtc : posting.AtUtc,
                 CustomerId = invoice.CustomerId,
                 InvoiceId = invoice.Id,
                 ExchangeId = exchangeId,
@@ -112,8 +119,16 @@ public sealed class SalePostingPayments
 
             // Ledger IDs follow the successive balances, including split tender on one invoice.
             await _context.SaveChangesAsync(cancellationToken);
+            await Money.PostAsync(posting, receipt, cancellationToken);
+            if (posting.Account is not null)
+            {
+                await _context.SaveChangesAsync(cancellationToken);
+            }
         }
 
         return receipts;
     }
+
+    internal static PaymentMoneyPosting.Line MoneyLine(SaleReceiptDraft draft, CustomerPaymentDirection direction) =>
+        new(draft.Method.Kind, draft.Method.Id, draft.Request.WalletAccountId, direction, draft.Request.Amount);
 }
