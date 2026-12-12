@@ -986,6 +986,626 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Elmahata.Domain.Finance.AdvanceDeduction", b =>
+                {
+                    b.Property<long>("PayrollRunId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("AdvanceId")
+                        .HasColumnType("bigint");
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("EmployeeId")
+                        .HasColumnType("int");
+
+                    b.HasKey("PayrollRunId", "AdvanceId");
+
+                    b.HasIndex("EmployeeId", "AdvanceId");
+
+                    b.HasIndex("BranchId", "EmployeeId", "PayrollRunId");
+
+                    b.ToTable("AdvanceDeductions", t =>
+                        {
+                            t.HasCheckConstraint("CK_AdvanceDeductions_Amount", "[Amount] > 0");
+                        });
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Finance.Employee", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<int>("UserId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId")
+                        .IsUnique();
+
+                    b.ToTable("Employees");
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Finance.EmployeeAdvance", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("ApprovedById")
+                        .HasColumnType("int");
+
+                    b.Property<int>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("EmployeeId")
+                        .HasColumnType("int");
+
+                    b.Property<long>("MoneyTransactionId")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTime>("PaidAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ApprovedById");
+
+                    b.HasIndex("MoneyTransactionId")
+                        .IsUnique();
+
+                    b.HasIndex("BranchId", "MoneyTransactionId");
+
+                    b.HasIndex("EmployeeId", "PaidAtUtc", "Id");
+
+                    b.ToTable("EmployeeAdvances", t =>
+                        {
+                            t.HasCheckConstraint("CK_EmployeeAdvances_Amount", "[Amount] > 0 AND LEN([Reason]) > 0");
+                        });
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Finance.Expense", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("CategoryId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("CategoryNameSnapshot")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("nvarchar(160)");
+
+                    b.Property<int>("CreatedById")
+                        .HasColumnType("int");
+
+                    b.Property<int>("ExpenseKind")
+                        .HasColumnType("int");
+
+                    b.Property<long?>("MoneyTransactionId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<long?>("PayrollRunId")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTime>("RecognizedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<long?>("ReversalOfExpenseId")
+                        .HasColumnType("bigint");
+
+                    b.Property<decimal>("SignedAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreatedById");
+
+                    b.HasIndex("PayrollRunId")
+                        .IsUnique()
+                        .HasFilter("[PayrollRunId] IS NOT NULL");
+
+                    b.HasIndex("ReversalOfExpenseId")
+                        .IsUnique()
+                        .HasFilter("[ReversalOfExpenseId] IS NOT NULL");
+
+                    b.HasIndex("BranchId", "CategoryId");
+
+                    b.HasIndex("BranchId", "MoneyTransactionId");
+
+                    b.HasIndex("BranchId", "PayrollRunId");
+
+                    b.HasIndex("BranchId", "ReversalOfExpenseId");
+
+                    b.HasIndex("MoneyTransactionId", "ExpenseKind")
+                        .IsUnique()
+                        .HasFilter("[MoneyTransactionId] IS NOT NULL");
+
+                    b.HasIndex("BranchId", "RecognizedAtUtc", "CategoryId");
+
+                    b.ToTable("Expenses", t =>
+                        {
+                            t.HasCheckConstraint("CK_Expenses_Amount", "([ReversalOfExpenseId] IS NULL AND [SignedAmount] > 0)\nOR ([ReversalOfExpenseId] IS NOT NULL AND [ReversalOfExpenseId] <> [Id] AND [SignedAmount] < 0)");
+
+                            t.HasCheckConstraint("CK_Expenses_Source", "([ExpenseKind] IN (1, 2) AND [MoneyTransactionId] IS NOT NULL AND [PayrollRunId] IS NULL)\nOR ([ExpenseKind] = 3 AND [MoneyTransactionId] IS NULL AND [PayrollRunId] IS NOT NULL AND [ReversalOfExpenseId] IS NULL)");
+                        });
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Finance.ExpenseCategory", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("nvarchar(160)");
+
+                    b.Property<string>("NormalizedName")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("nvarchar(160)");
+
+                    b.Property<int?>("SystemKind")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BranchId", "NormalizedName")
+                        .IsUnique();
+
+                    b.HasIndex("BranchId", "SystemKind")
+                        .IsUnique()
+                        .HasFilter("[SystemKind] IS NOT NULL");
+
+                    b.ToTable("ExpenseCategories", t =>
+                        {
+                            t.HasCheckConstraint("CK_ExpenseCategories_Name", "LEN([Name]) > 0 AND LEN([NormalizedName]) > 0");
+
+                            t.HasCheckConstraint("CK_ExpenseCategories_SystemKind", "[SystemKind] IS NULL OR ([SystemKind] IN (2, 3) AND [IsActive] = 1)");
+                        });
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Finance.FinanceActivation", b =>
+                {
+                    b.Property<int>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("ActivatedById")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<DateTime>("StartedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("BranchId");
+
+                    b.HasIndex("ActivatedById");
+
+                    b.ToTable("FinanceActivations", t =>
+                        {
+                            t.HasCheckConstraint("CK_FinanceActivations_Reason", "LEN([Reason]) > 0");
+                        });
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Finance.MoneyAccount", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<decimal>("Balance")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
+                    b.Property<int>("Kind")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("nvarchar(160)");
+
+                    b.Property<int?>("PaymentMethodId")
+                        .HasColumnType("int");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<int?>("TerminalId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("WalletKey")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PaymentMethodId");
+
+                    b.HasIndex("TerminalId")
+                        .IsUnique()
+                        .HasFilter("[TerminalId] IS NOT NULL");
+
+                    b.HasIndex("BranchId", "PaymentMethodId");
+
+                    b.HasIndex("BranchId", "WalletKey")
+                        .IsUnique()
+                        .HasFilter("[WalletKey] IS NOT NULL");
+
+                    b.ToTable("MoneyAccounts", t =>
+                        {
+                            t.HasCheckConstraint("CK_MoneyAccounts_Balance", "[Balance] >= 0 AND ([IsActive] = 1 OR [Balance] = 0)");
+
+                            t.HasCheckConstraint("CK_MoneyAccounts_Name", "LEN([Name]) > 0");
+
+                            t.HasCheckConstraint("CK_MoneyAccounts_Shape", "([Kind] = 1 AND [TerminalId] IS NOT NULL AND [PaymentMethodId] IS NULL AND [WalletKey] IS NULL)\nOR ([Kind] = 2 AND [TerminalId] IS NULL AND [PaymentMethodId] IS NOT NULL AND [WalletKey] IS NOT NULL AND LEN([WalletKey]) > 0)");
+                        });
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Finance.MoneyEntry", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<long>("AccountId")
+                        .HasColumnType("bigint");
+
+                    b.Property<decimal>("BalanceAfter")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("LineNo")
+                        .HasColumnType("int");
+
+                    b.Property<int>("Role")
+                        .HasColumnType("int");
+
+                    b.Property<long?>("ShiftId")
+                        .HasColumnType("bigint");
+
+                    b.Property<decimal>("SignedAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<long>("TransactionId")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AccountId", "Id");
+
+                    b.HasIndex("BranchId", "AccountId");
+
+                    b.HasIndex("BranchId", "TransactionId");
+
+                    b.HasIndex("ShiftId", "Id");
+
+                    b.HasIndex("TransactionId", "LineNo")
+                        .IsUnique();
+
+                    b.ToTable("MoneyEntries", t =>
+                        {
+                            t.HasCheckConstraint("CK_MoneyEntries_Amount", "[SignedAmount] <> 0 AND [BalanceAfter] >= 0 AND [LineNo] > 0");
+
+                            t.HasCheckConstraint("CK_MoneyEntries_Role", "([Role] IN (1, 4, 7) AND [SignedAmount] > 0)\nOR ([Role] IN (2, 3, 5) AND [SignedAmount] < 0) OR [Role] = 6");
+                        });
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Finance.MoneyTransaction", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("ActorId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<long?>("CustomerPaymentId")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("Kind")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Number")
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<DateTime>("OccurredAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<string>("Reference")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<long?>("ReversalOfId")
+                        .HasColumnType("bigint");
+
+                    b.Property<int?>("SourceEvent")
+                        .HasColumnType("int");
+
+                    b.Property<long?>("SupplierPaymentId")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ActorId");
+
+                    b.HasIndex("CustomerPaymentId")
+                        .IsUnique()
+                        .HasFilter("[CustomerPaymentId] IS NOT NULL");
+
+                    b.HasIndex("ReversalOfId")
+                        .IsUnique()
+                        .HasFilter("[ReversalOfId] IS NOT NULL");
+
+                    b.HasIndex("BranchId", "Number")
+                        .IsUnique()
+                        .HasFilter("[Number] IS NOT NULL");
+
+                    b.HasIndex("BranchId", "ReversalOfId");
+
+                    b.HasIndex("SupplierPaymentId", "SourceEvent")
+                        .IsUnique()
+                        .HasFilter("[SupplierPaymentId] IS NOT NULL AND [SourceEvent] IS NOT NULL");
+
+                    b.HasIndex("BranchId", "OccurredAtUtc", "Id");
+
+                    b.ToTable("MoneyTransactions", t =>
+                        {
+                            t.HasCheckConstraint("CK_MoneyTransactions_Kind", "[Kind] BETWEEN 1 AND 12");
+
+                            t.HasCheckConstraint("CK_MoneyTransactions_Number", "[Number] IS NULL OR LEN([Number]) > 0");
+
+                            t.HasCheckConstraint("CK_MoneyTransactions_Reversal", "[ReversalOfId] IS NULL OR ([ReversalOfId] <> [Id] AND [Kind] IN (5, 6, 11))");
+
+                            t.HasCheckConstraint("CK_MoneyTransactions_Source", "([Kind] = 5 AND [CustomerPaymentId] IS NOT NULL AND [SupplierPaymentId] IS NULL AND [SourceEvent] IS NULL)\nOR ([Kind] = 6 AND [CustomerPaymentId] IS NULL AND [SupplierPaymentId] IS NOT NULL AND [SourceEvent] IS NOT NULL AND [SourceEvent] IN (1, 2))\nOR ([Kind] NOT IN (5, 6) AND [CustomerPaymentId] IS NULL AND [SupplierPaymentId] IS NULL AND [SourceEvent] IS NULL)");
+                        });
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Finance.PayrollPayment", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<long>("MoneyTransactionId")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTime>("PaidAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("PaidById")
+                        .HasColumnType("int");
+
+                    b.Property<long>("PayrollRunId")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("MoneyTransactionId")
+                        .IsUnique();
+
+                    b.HasIndex("PaidById");
+
+                    b.HasIndex("BranchId", "MoneyTransactionId");
+
+                    b.HasIndex("BranchId", "PayrollRunId");
+
+                    b.ToTable("PayrollPayments", t =>
+                        {
+                            t.HasCheckConstraint("CK_PayrollPayments_Amount", "[Amount] > 0");
+                        });
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Finance.PayrollRun", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<decimal>("AdvanceDeducted")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTime>("ApprovedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("ApprovedById")
+                        .HasColumnType("int");
+
+                    b.Property<int>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<DateOnly>("DueDate")
+                        .HasColumnType("date");
+
+                    b.Property<int>("EmployeeId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("EmployeeNameSnapshot")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<decimal>("GrossSalary")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal>("NetPayable")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<string>("Number")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<DateOnly>("SalaryMonth")
+                        .HasColumnType("date");
+
+                    b.Property<long>("SalaryTermId")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ApprovedById");
+
+                    b.HasIndex("BranchId", "Number")
+                        .IsUnique();
+
+                    b.HasIndex("EmployeeId", "SalaryMonth")
+                        .IsUnique();
+
+                    b.HasIndex("BranchId", "EmployeeId", "SalaryTermId");
+
+                    b.ToTable("PayrollRuns", t =>
+                        {
+                            t.HasCheckConstraint("CK_PayrollRuns_Amounts", "[GrossSalary] > 0 AND [AdvanceDeducted] BETWEEN 0 AND [GrossSalary]\nAND [NetPayable] = [GrossSalary] - [AdvanceDeducted]");
+
+                            t.HasCheckConstraint("CK_PayrollRuns_Month", "DAY([SalaryMonth]) = 1 AND [DueDate] BETWEEN [SalaryMonth] AND EOMONTH([SalaryMonth])");
+
+                            t.HasCheckConstraint("CK_PayrollRuns_Number", "LEN([Number]) > 0");
+                        });
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Finance.SalaryTerm", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("CreatedById")
+                        .HasColumnType("int");
+
+                    b.Property<DateOnly>("EffectiveMonth")
+                        .HasColumnType("date");
+
+                    b.Property<int>("EmployeeId")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("MonthlySalary")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("PayDay")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreatedById");
+
+                    b.HasIndex("EmployeeId", "EffectiveMonth")
+                        .IsUnique();
+
+                    b.ToTable("SalaryTerms", t =>
+                        {
+                            t.HasCheckConstraint("CK_SalaryTerms_Terms", "DAY([EffectiveMonth]) = 1 AND [MonthlySalary] > 0 AND [PayDay] BETWEEN 1 AND 31");
+                        });
+                });
+
             modelBuilder.Entity("Elmahata.Domain.Idempotency.IdempotencyKey", b =>
                 {
                     b.Property<long>("Id")
@@ -3855,6 +4475,294 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                     b.Navigation("ReversalOfPayment");
 
                     b.Navigation("Shift");
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Finance.AdvanceDeduction", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Branches.Branch", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Finance.Employee", null)
+                        .WithMany()
+                        .HasForeignKey("EmployeeId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Finance.EmployeeAdvance", null)
+                        .WithMany()
+                        .HasForeignKey("EmployeeId", "AdvanceId")
+                        .HasPrincipalKey("EmployeeId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Finance.PayrollRun", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId", "EmployeeId", "PayrollRunId")
+                        .HasPrincipalKey("BranchId", "EmployeeId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Finance.Employee", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Identity.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Finance.EmployeeAdvance", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Identity.User", null)
+                        .WithMany()
+                        .HasForeignKey("ApprovedById")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Branches.Branch", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Finance.Employee", null)
+                        .WithMany()
+                        .HasForeignKey("EmployeeId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Finance.MoneyTransaction", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId", "MoneyTransactionId")
+                        .HasPrincipalKey("BranchId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Finance.Expense", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Branches.Branch", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Identity.User", null)
+                        .WithMany()
+                        .HasForeignKey("CreatedById")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Finance.ExpenseCategory", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId", "CategoryId")
+                        .HasPrincipalKey("BranchId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Finance.MoneyTransaction", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId", "MoneyTransactionId")
+                        .HasPrincipalKey("BranchId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Elmahata.Domain.Finance.PayrollRun", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId", "PayrollRunId")
+                        .HasPrincipalKey("BranchId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Elmahata.Domain.Finance.Expense", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId", "ReversalOfExpenseId")
+                        .HasPrincipalKey("BranchId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Finance.ExpenseCategory", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Branches.Branch", "Branch")
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Branch");
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Finance.FinanceActivation", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Identity.User", null)
+                        .WithMany()
+                        .HasForeignKey("ActivatedById")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Branches.Branch", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Finance.MoneyAccount", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Branches.Branch", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Payments.PaymentMethod", null)
+                        .WithMany()
+                        .HasForeignKey("PaymentMethodId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Elmahata.Domain.Terminals.Terminal", null)
+                        .WithMany()
+                        .HasForeignKey("TerminalId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Finance.MoneyEntry", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Branches.Branch", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Shifts.Shift", null)
+                        .WithMany()
+                        .HasForeignKey("ShiftId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Elmahata.Domain.Finance.MoneyAccount", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId", "AccountId")
+                        .HasPrincipalKey("BranchId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Finance.MoneyTransaction", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId", "TransactionId")
+                        .HasPrincipalKey("BranchId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Finance.MoneyTransaction", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Identity.User", null)
+                        .WithMany()
+                        .HasForeignKey("ActorId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Branches.Branch", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Customers.CustomerPayment", null)
+                        .WithMany()
+                        .HasForeignKey("CustomerPaymentId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Elmahata.Domain.Purchasing.SupplierPayment", null)
+                        .WithMany()
+                        .HasForeignKey("SupplierPaymentId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Elmahata.Domain.Finance.MoneyTransaction", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId", "ReversalOfId")
+                        .HasPrincipalKey("BranchId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Finance.PayrollPayment", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Branches.Branch", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Identity.User", null)
+                        .WithMany()
+                        .HasForeignKey("PaidById")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Finance.MoneyTransaction", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId", "MoneyTransactionId")
+                        .HasPrincipalKey("BranchId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Finance.PayrollRun", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId", "PayrollRunId")
+                        .HasPrincipalKey("BranchId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Finance.PayrollRun", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Identity.User", null)
+                        .WithMany()
+                        .HasForeignKey("ApprovedById")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Branches.Branch", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Finance.Employee", null)
+                        .WithMany()
+                        .HasForeignKey("EmployeeId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Finance.SalaryTerm", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId", "EmployeeId", "SalaryTermId")
+                        .HasPrincipalKey("BranchId", "EmployeeId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Finance.SalaryTerm", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Branches.Branch", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Identity.User", null)
+                        .WithMany()
+                        .HasForeignKey("CreatedById")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Finance.Employee", null)
+                        .WithMany()
+                        .HasForeignKey("EmployeeId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Elmahata.Domain.Idempotency.IdempotencyKey", b =>

@@ -36,5 +36,9 @@ public class DefaultDocumentSequencesTests
         DefaultDocumentSequences.Prefixes[DocumentType.StockCount].ShouldBe("SC");
         DefaultDocumentSequences.Prefixes[DocumentType.SupplierPayment].ShouldBe("SP");
         DefaultDocumentSequences.Prefixes[DocumentType.CustomerPayment].ShouldBe("CP");
+        DefaultDocumentSequences.Prefixes[DocumentType.MoneyTransaction].ShouldBe("MT");
+        DefaultDocumentSequences.Prefixes[DocumentType.PayrollRun].ShouldBe("PAY");
+        ((int)DocumentType.MoneyTransaction).ShouldBe(12);
+        ((int)DocumentType.PayrollRun).ShouldBe(13);
     }
 }

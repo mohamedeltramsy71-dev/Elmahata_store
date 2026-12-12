@@ -13,4 +13,6 @@ public enum DocumentType : byte
     StockCount = 9,
     SupplierPayment = 10,
     CustomerPayment = 11,
+    MoneyTransaction = 12,
+    PayrollRun = 13,
 }

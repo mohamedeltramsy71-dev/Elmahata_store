@@ -3,6 +3,7 @@ using Elmahata.Domain.Activity;
 using Elmahata.Domain.Branches;
 using Elmahata.Domain.Catalog;
 using Elmahata.Domain.Customers;
+using Elmahata.Domain.Finance;
 using Elmahata.Domain.Idempotency;
 using Elmahata.Domain.Identity;
 using Elmahata.Domain.Imports;
@@ -30,6 +31,30 @@ public sealed class AppDbContext : DbContext, IAppDbContext
     {
         _currentUser = currentUser;
     }
+
+    public DbSet<FinanceActivation> FinanceActivations => Set<FinanceActivation>();
+
+    public DbSet<MoneyAccount> MoneyAccounts => Set<MoneyAccount>();
+
+    public DbSet<MoneyTransaction> MoneyTransactions => Set<MoneyTransaction>();
+
+    public DbSet<MoneyEntry> MoneyEntries => Set<MoneyEntry>();
+
+    public DbSet<ExpenseCategory> ExpenseCategories => Set<ExpenseCategory>();
+
+    public DbSet<Expense> Expenses => Set<Expense>();
+
+    public DbSet<Employee> Employees => Set<Employee>();
+
+    public DbSet<SalaryTerm> SalaryTerms => Set<SalaryTerm>();
+
+    public DbSet<EmployeeAdvance> EmployeeAdvances => Set<EmployeeAdvance>();
+
+    public DbSet<PayrollRun> PayrollRuns => Set<PayrollRun>();
+
+    public DbSet<AdvanceDeduction> AdvanceDeductions => Set<AdvanceDeduction>();
+
+    public DbSet<PayrollPayment> PayrollPayments => Set<PayrollPayment>();
 
     public DbSet<Branch> Branches => Set<Branch>();
 
@@ -178,6 +203,35 @@ public sealed class AppDbContext : DbContext, IAppDbContext
         ApplyInventoryFilters(modelBuilder);
         ApplyPurchasingFilters(modelBuilder);
         ApplySalesFilters(modelBuilder);
+        ApplyFinanceFilters(modelBuilder);
+    }
+
+    private void ApplyFinanceFilters(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<FinanceActivation>().HasQueryFilter(
+            row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
+        modelBuilder.Entity<MoneyAccount>().HasQueryFilter(
+            row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
+        modelBuilder.Entity<MoneyTransaction>().HasQueryFilter(
+            row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
+        modelBuilder.Entity<MoneyEntry>().HasQueryFilter(
+            row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
+        modelBuilder.Entity<ExpenseCategory>().HasQueryFilter(
+            row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
+        modelBuilder.Entity<Expense>().HasQueryFilter(
+            row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
+        modelBuilder.Entity<SalaryTerm>().HasQueryFilter(
+            row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
+        modelBuilder.Entity<EmployeeAdvance>().HasQueryFilter(
+            row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
+        modelBuilder.Entity<PayrollRun>().HasQueryFilter(
+            row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
+        modelBuilder.Entity<AdvanceDeduction>().HasQueryFilter(
+            row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
+        modelBuilder.Entity<PayrollPayment>().HasQueryFilter(
+            row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
+        modelBuilder.Entity<Employee>().HasQueryFilter(employee => HasAllBranchAccess
+            || (CurrentBranchId != null && SalaryTerms.Any(term => term.EmployeeId == employee.Id && term.BranchId == CurrentBranchId)));
     }
 
     // EF Core 8 allows one filter per entity, so every filter is defined in the methods

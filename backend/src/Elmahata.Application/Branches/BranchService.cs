@@ -2,6 +2,7 @@ using System.Globalization;
 using Elmahata.Application.Abstractions;
 using Elmahata.Application.Activity;
 using Elmahata.Application.Common;
+using Elmahata.Application.Finance;
 using Elmahata.Application.Numbering;
 using Elmahata.Application.Printing;
 using Elmahata.Domain.Branches;
@@ -121,6 +122,8 @@ public sealed class BranchService
     // The data is linked to the branch itself, because the branch has no id before it is saved.
     private void AddInitialData(Branch branch)
     {
+        _context.ExpenseCategories.AddRange(DefaultExpenseCategories.Create(branch));
+
         foreach (var profile in DefaultPrintProfiles.Create(branch.Id))
         {
             profile.Branch = branch;

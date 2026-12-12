@@ -1,5 +1,6 @@
 ﻿using Elmahata.Application.Abstractions;
 using Elmahata.Application.Authorization;
+using Elmahata.Application.Finance;
 using Elmahata.Application.Numbering;
 using Elmahata.Application.Printing;
 using Elmahata.Application.Settings;
@@ -59,6 +60,7 @@ public sealed class DatabaseSeeder
 
         await AddMissingPrintProfilesAsync(branch.Id, cancellationToken);
         await AddMissingSequencesAsync(cancellationToken);
+        await AddMissingExpenseCategoriesAsync(cancellationToken);
         await AddStarterAttributesAsync(cancellationToken);
         await AddPaymentMethodsAsync(cancellationToken);
         await AddMissingSettingsAsync(cancellationToken);
@@ -199,6 +201,20 @@ public sealed class DatabaseSeeder
         _context.PrintProfiles.AddRange(
             DefaultPrintProfiles.Create(branchId)
                 .Where(profile => !existingKinds.Contains(profile.Kind)));
+    }
+
+    private async Task AddMissingExpenseCategoriesAsync(CancellationToken cancellationToken)
+    {
+        var branches = await _context.Branches.ToListAsync(cancellationToken);
+        var present = (await _context.ExpenseCategories.IgnoreQueryFilters()
+                .Where(category => category.SystemKind != null)
+                .Select(category => new { category.BranchId, category.SystemKind })
+                .ToListAsync(cancellationToken))
+            .Select(category => (category.BranchId, category.SystemKind))
+            .ToHashSet();
+
+        _context.ExpenseCategories.AddRange(branches.SelectMany(DefaultExpenseCategories.Create)
+            .Where(category => !present.Contains((category.BranchId, category.SystemKind))));
     }
 
     // Every branch gets the sequences it lacks. An existing one keeps the last number it reached.

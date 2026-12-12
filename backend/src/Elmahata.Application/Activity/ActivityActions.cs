@@ -6,6 +6,8 @@ namespace Elmahata.Application.Activity;
 /// </summary>
 public static class ActivityActions
 {
+    public const string FinancePosted = "Finance.Posted";
+    public const string FinanceActivated = "Finance.Activated";
     public const string UserSignedIn = "User.SignedIn";
     public const string UserLockedOut = "User.LockedOut";
     public const string UserPasswordChanged = "User.PasswordChanged";

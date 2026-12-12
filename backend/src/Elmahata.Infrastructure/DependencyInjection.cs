@@ -1,6 +1,7 @@
 using System.Globalization;
 using Elmahata.Application.Abstractions;
 using Elmahata.Application.Authentication;
+using Elmahata.Application.Finance;
 using Elmahata.Application.Imports;
 using Elmahata.Application.Numbering;
 using Elmahata.Application.Sales;
@@ -47,6 +48,9 @@ public static class DependencyInjection
         services.AddScoped<ISupplierBalanceLock, SupplierBalanceLock>();
         services.AddScoped<ICustomerBalanceLock, CustomerBalanceLock>();
         services.AddScoped<IShiftRowLock, ShiftRowLock>();
+        services.AddScoped<IFinanceRowLocks, FinanceRowLocks>();
+        services.AddScoped<MoneyPostingService>();
+        services.AddScoped<FinanceActivationService>();
         services.AddScoped<ISaleInvoiceLock, SaleInvoiceLock>();
         services.AddScoped<IDocumentNumberService, DocumentNumberService>();
         services.AddSingleton<ISaveConflictDetector, SaveConflictDetector>();

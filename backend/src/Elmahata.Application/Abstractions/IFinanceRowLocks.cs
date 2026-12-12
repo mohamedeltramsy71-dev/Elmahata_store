@@ -1,0 +1,14 @@
+using Elmahata.Domain.Finance;
+
+namespace Elmahata.Application.Abstractions;
+
+/// <summary>Acquire each resource class once in the caller's transaction, before document numbering.</summary>
+public interface IFinanceRowLocks
+{
+    Task ActivationAsync(int branchId, CancellationToken cancellationToken);
+
+    Task<Employee> EmployeeAsync(int employeeId, CancellationToken cancellationToken);
+
+    Task<IReadOnlyDictionary<long, MoneyAccount>> AccountsAsync(
+        int branchId, IEnumerable<long> accountIds, CancellationToken cancellationToken);
+}

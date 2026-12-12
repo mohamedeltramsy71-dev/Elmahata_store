@@ -19,7 +19,7 @@ public class PermissionCatalogTests
     {
         var all = PermissionCatalog.All;
 
-        all.Count(permission => permission.Scope == PermissionScope.Desktop).ShouldBe(123);
+        all.Count(permission => permission.Scope == PermissionScope.Desktop).ShouldBe(140);
         all.Count(permission => permission.Scope == PermissionScope.Web).ShouldBe(36);
     }
 
@@ -105,6 +105,35 @@ public class PermissionCatalogTests
 
         added.ShouldBeSubsetOf(desktop);
         SystemRoles.CashierPermissions.Intersect(added).ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void Financial_actions_are_independent_and_not_granted_to_cashiers_by_default()
+    {
+        string[] finance =
+        [
+            "Cashbox.Activate",
+            "Cashbox.ManageAccounts",
+            "Cashbox.Reconcile",
+            "Cashbox.Transfer",
+            "Cashbox.UseOtherDrawer",
+            "Cashbox.Reverse",
+            "Expenses.ManageCategories",
+            "Expenses.Reverse",
+            "Employees.ManageSalary",
+            "Employees.Advance",
+            "Employees.ReverseAdvance",
+            "Payroll.View",
+            "Payroll.Approve",
+            "Payroll.Pay",
+            "Payroll.ReversePayment",
+            "Reports.Finance",
+            "Reports.Employees",
+        ];
+
+        finance.ShouldBeSubsetOf(PermissionCatalog.All.Where(p => p.Scope == PermissionScope.Desktop)
+            .Select(p => p.Code).ToArray());
+        SystemRoles.CashierPermissions.Intersect(finance).ShouldBeEmpty();
     }
 
     [Fact]
