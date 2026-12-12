@@ -1,4 +1,5 @@
 using Elmahata.API.Common;
+using Elmahata.API.Idempotency;
 using Elmahata.API.Security;
 using Elmahata.Application.Common;
 using Elmahata.Application.Sales;
@@ -11,11 +12,13 @@ public sealed class SaleInvoicesController : ApiControllerBase
 {
     private readonly CashierItemReader _items;
     private readonly SalePreviewService _previews;
+    private readonly SalePostingService _posting;
 
-    public SaleInvoicesController(CashierItemReader items, SalePreviewService previews)
+    public SaleInvoicesController(CashierItemReader items, SalePreviewService previews, SalePostingService posting)
     {
         _items = items;
         _previews = previews;
+        _posting = posting;
     }
 
     [HttpGet("items")]
@@ -46,5 +49,33 @@ public sealed class SaleInvoicesController : ApiControllerBase
     {
         var result = await _previews.PreviewAsync(request, cancellationToken);
         return result.IsSuccess ? result.Value : result.Error.ToResponse();
+    }
+
+    [HttpGet("{id:long}")]
+    [HasPermission("Invoices.View")]
+    public async Task<ActionResult<PostedSale>> Get(long id, CancellationToken cancellationToken)
+    {
+        var result = await _posting.GetAsync(id, cancellationToken);
+        return result.IsSuccess ? result.Value : result.Error.ToResponse();
+    }
+
+    [HttpPost]
+    [HasPermission("Sales.Create")]
+    [Idempotent]
+    public async Task<ActionResult<PostedSale>> Create(PostSaleRequest request, CancellationToken cancellationToken)
+    {
+        var result = await _posting.PostAsync(request, cancellationToken);
+        if (result.IsFailure)
+        {
+            return result.Error.ToResponse();
+        }
+
+        if (result.Value.PriceChange is { } priceChange)
+        {
+            return Conflict(priceChange);
+        }
+
+        var invoice = result.Value.Sale!;
+        return CreatedAtAction(nameof(Get), new { id = invoice.Id }, invoice);
     }
 }

@@ -132,7 +132,10 @@ public sealed class StockService : IStockService
                     // Only a sale of goods may go beyond what there is.
                     if (!(request.AllowBeyondStock
                         && request.Type == StockMovementType.SaleOut
-                        && request.Location == StockLocation.Goods))
+                        && request.Location == StockLocation.Goods
+                        && line.Unit is null
+                        && state.Reserved == 0
+                        && (long)state.Goods - line.Quantity >= int.MinValue))
                     {
                         return Fail(StockErrors.InsufficientStock);
                     }
@@ -157,7 +160,8 @@ public sealed class StockService : IStockService
                 now,
                 request.Reason,
                 source: request,
-                unit: line.Unit));
+                unit: line.Unit,
+                sourceLineId: line.SourceLineId));
         }
 
         var companyCosts = await CompanyCostsAsync(request.BranchId, work, cancellationToken);
@@ -352,12 +356,13 @@ public sealed class StockService : IStockService
         string? reason,
         Guid? group = null,
         StockMoveRequest? source = null,
-        ProductUnit? unit = null) =>
+        ProductUnit? unit = null,
+        long? sourceLineId = null) =>
         new()
         {
             SourceType = source?.SourceType,
             SourceId = source?.SourceId,
-            SourceLineId = source?.SourceLineId,
+            SourceLineId = sourceLineId ?? source?.SourceLineId,
             ShiftId = source?.ShiftId,
             ImportBatchId = source?.ImportBatchId,
             VariantId = variantId,

@@ -905,6 +905,14 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                     b.Property<int>("PaymentMethodId")
                         .HasColumnType("int");
 
+                    b.Property<byte>("PaymentMethodKindSnapshot")
+                        .HasColumnType("tinyint");
+
+                    b.Property<string>("PaymentMethodNameSnapshot")
+                        .IsRequired()
+                        .HasMaxLength(60)
+                        .HasColumnType("nvarchar(60)");
+
                     b.Property<DateTime>("PostedAtUtc")
                         .HasColumnType("datetime2");
 
@@ -971,6 +979,8 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                     b.ToTable("CustomerPayments", t =>
                         {
                             t.HasCheckConstraint("CK_CustomerPayments_Amounts", "[Direction] IN (1, 2) AND [Amount] > 0");
+
+                            t.HasCheckConstraint("CK_CustomerPayments_MethodSnapshot", "[PaymentMethodKindSnapshot] BETWEEN 1 AND 3 AND LEN([PaymentMethodNameSnapshot]) > 0");
 
                             t.HasCheckConstraint("CK_CustomerPayments_Source", "([Purpose] = 6 AND [ReversalOfPaymentId] IS NOT NULL AND [ReversalOfPaymentId] <> [Id]\n    AND [Reason] IS NOT NULL AND [InvoiceId] IS NULL AND [ReturnId] IS NULL AND [ExchangeId] IS NULL)\nOR ([ReversalOfPaymentId] IS NULL AND [CancellationId] IS NULL AND\n    (([Purpose] = 1 AND [Direction] = 1 AND [InvoiceId] IS NOT NULL AND [ReturnId] IS NULL AND [ExchangeId] IS NULL)\n    OR ([Purpose] = 2 AND [Direction] = 1 AND [CustomerId] IS NOT NULL\n        AND [InvoiceId] IS NULL AND [ReturnId] IS NULL AND [ExchangeId] IS NULL)\n    OR ([Purpose] = 3 AND [Direction] = 2 AND [ReturnId] IS NOT NULL AND [InvoiceId] IS NULL AND [ExchangeId] IS NULL)\n    OR ([Purpose] = 4 AND [ExchangeId] IS NOT NULL AND\n        (([Direction] = 1 AND [InvoiceId] IS NOT NULL AND [ReturnId] IS NULL)\n         OR ([Direction] = 2 AND [ReturnId] IS NOT NULL AND [InvoiceId] IS NULL)))\n    OR ([Purpose] = 5 AND [Direction] = 2 AND [CustomerId] IS NOT NULL AND [Reason] IS NOT NULL\n        AND [InvoiceId] IS NULL AND [ReturnId] IS NULL AND [ExchangeId] IS NULL)))");
                         });

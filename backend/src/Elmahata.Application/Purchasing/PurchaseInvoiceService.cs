@@ -24,6 +24,7 @@ public sealed class PurchaseInvoiceService
     private readonly StockBranchResolver _branches;
     private readonly IStockService _stock;
     private readonly IProductUnitService _units;
+    private readonly ISerialLock _serialLock;
     private readonly SupplierLedgerWriter _ledger;
     private readonly IDocumentNumberService _numbers;
     private readonly IActivityLogger _activity;
@@ -35,6 +36,7 @@ public sealed class PurchaseInvoiceService
         StockBranchResolver branches,
         IStockService stock,
         IProductUnitService units,
+        ISerialLock serialLock,
         SupplierLedgerWriter ledger,
         IDocumentNumberService numbers,
         IActivityLogger activity,
@@ -45,6 +47,7 @@ public sealed class PurchaseInvoiceService
         _branches = branches;
         _stock = stock;
         _units = units;
+        _serialLock = serialLock;
         _ledger = ledger;
         _numbers = numbers;
         _activity = activity;
@@ -243,7 +246,15 @@ public sealed class PurchaseInvoiceService
             _context.PurchaseInvoices.Add(invoice);
             await _context.SaveChangesAsync(cancellationToken);
 
-            // Lock order 1 (ADR-0007): Inventory / Costs / Serials.
+            // Acquire serial keys before the first stock movement, including on mixed purchases.
+            await _serialLock.LockAsync(preparedLines
+                .Where(item => item.Variant.Product.IsSerialTracked)
+                .SelectMany(item => item.Request.Units!)
+                .SelectMany(unit => new[] { unit.Serial1, unit.Serial2 })
+                .Where(value => !string.IsNullOrWhiteSpace(value))
+                .Select(value => SerialNumber.Normalize(value!)), cancellationToken);
+
+            // Inventory and cost locks follow the serial keys.
             foreach (var group in linePairs.Where(pair => !pair.Prepared.Variant.Product.IsSerialTracked)
                 .GroupBy(pair => pair.Entity.Location))
             {

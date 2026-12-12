@@ -14,12 +14,13 @@
 تلتزم كل عملية متعددة الموارد داخل معاملة واحدة بالترتيب الثابت التالي للأقفال (`UPDLOCK, HOLDLOCK`):
 
 0. **الوردية** عبر `IShiftRowLock` للمسارات التي ترحّل مالًا عليها. يعيد المسار قراءة الحالة والصلاحية بعد القفل. يأخذ إغلاق الوردية القفل نفسه قبل احتساب النقد.
-1. **أرصدة المخزون وتكلفة الفرع** (`StockLevels`، `StorageLevels`، `VariantBranchCosts`) عبر `IStockRowLock`، مرتَّبة تصاعدياً بـ `(VariantId, BranchId)` كما في ADR-0006.
-2. **تكلفة الشركة** (`VariantCosts`)، مرتَّبة تصاعدياً بـ `VariantId`.
-3. **بنود المستندات المرجعية** عند الحاجة (مثل `PurchaseInvoiceLines` أثناء مرتجع الشراء)، مرتَّبة تصاعدياً بـ `Id`.
-4. **رصيد المورد بالفرع** (`SupplierBranchBalances`) عبر `ISupplierBalanceLock`، مرتَّباً بـ `(SupplierId, BranchId)`.
-5. **رصيد العميل بالفرع** (`CustomerBranchBalances`) عبر `ICustomerBalanceLock`، مرتَّباً بـ `(CustomerId, BranchId)`. القفل يغطي المفتاح حتى قبل إنشاء الرصيد.
-6. **ترقيم المستند** (`IDocumentNumberService.NextAsync`) يُستدعى **آخراً** قبل `SaveChangesAsync` مباشرة، لتكون مدة قفل صف `DocumentSequences` أقصر ما يمكن. لو فيه أكثر من رقم، تُرتَّب الطلبات بـ `(BranchId, DocType, Year)`.
+1. **السيريالات** عبر `ISerialLock` عند التعامل مع القطع المسلسلة. يشترك البيع والتسجيل والنقل في أقفال مفاتيح السيريال بالترتيب نفسه. تجمع المشتريات والاستيراد مفاتيح الدفعة المسلسلة قبل أول حركة مخزون.
+2. **أرصدة المخزون وتكلفة الفرع** (`StockLevels`، `StorageLevels`، `VariantBranchCosts`) عبر `IStockRowLock`، مرتَّبة تصاعدياً بـ `(VariantId, BranchId)` كما في ADR-0006.
+3. **تكلفة الشركة** (`VariantCosts`)، مرتَّبة تصاعدياً بـ `VariantId`.
+4. **بنود المستندات المرجعية** عند الحاجة (مثل `PurchaseInvoiceLines` أثناء مرتجع الشراء)، مرتَّبة تصاعدياً بـ `Id`.
+5. **رصيد المورد بالفرع** (`SupplierBranchBalances`) عبر `ISupplierBalanceLock`، مرتَّباً بـ `(SupplierId, BranchId)`.
+6. **رصيد العميل بالفرع** (`CustomerBranchBalances`) عبر `ICustomerBalanceLock`، مرتَّباً بـ `(CustomerId, BranchId)`. القفل يغطي المفتاح حتى قبل إنشاء الرصيد.
+7. **ترقيم المستند** (`IDocumentNumberService.NextAsync`) يُستدعى **آخراً** قبل `SaveChangesAsync` مباشرة، لتكون مدة قفل صف `DocumentSequences` أقصر ما يمكن. لو فيه أكثر من رقم، تُرتَّب الطلبات بـ `(BranchId, DocType, Year)`.
 
 - لا تُفتح معاملة مستقلة داخل الخدمات التي تستدعيها نقاط `[Idempotent]`؛ تُستخدم معاملة الفلتر.
 - عند حدوث deadlock (`1205`) يُرد `409` ويعيد العميل المحاولة بنفس `Idempotency-Key`.

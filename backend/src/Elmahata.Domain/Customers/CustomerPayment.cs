@@ -40,6 +40,10 @@ public class CustomerPayment : AuditableEntity, IBranchOwned
 
     public PaymentMethod PaymentMethod { get; init; } = null!;
 
+    public PaymentMethodKind PaymentMethodKindSnapshot { get; init; }
+
+    public string PaymentMethodNameSnapshot { get; init; } = string.Empty;
+
     public decimal Amount { get; init; }
 
     public string? WalletReference { get; init; }

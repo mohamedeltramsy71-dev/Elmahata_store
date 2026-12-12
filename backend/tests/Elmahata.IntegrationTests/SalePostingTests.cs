@@ -1,0 +1,309 @@
+using System.Net;
+using System.Net.Http.Json;
+using Elmahata.Application.Sales;
+using Elmahata.Domain.Catalog;
+using Elmahata.Domain.Customers;
+using Elmahata.Domain.Identity;
+using Elmahata.Domain.Inventory;
+using Elmahata.Domain.Numbering;
+using Elmahata.Domain.Payments;
+using Elmahata.Domain.Shifts;
+using Elmahata.Domain.Terminals;
+using Elmahata.Infrastructure.Persistence;
+using Elmahata.IntegrationTests.Support;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Shouldly;
+
+namespace Elmahata.IntegrationTests;
+
+[Collection(DatabaseTestGroup.Name)]
+public sealed class SalePostingTests : CatalogTestBase
+{
+    private const string Sales = "/api/v1/sale-invoices";
+
+    public SalePostingTests(ApiFactory factory)
+        : base(factory)
+    {
+    }
+
+    [Fact]
+    public async Task Split_tender_leaves_only_the_debt_and_replay_does_not_post_again()
+    {
+        using var client = await OwnerClientAsync();
+        var setup = await ArrangeAsync(price: 1_000m);
+        var request = new PostSaleRequest
+        {
+            MachineKey = setup.MachineKey,
+            CustomerId = setup.CustomerId,
+            ExpectedTotal = 1_000m,
+            Lines = [Line(setup, 1_000m)],
+            Payments =
+            [
+                new PostSalePaymentRequest { PaymentMethodId = setup.Cash, Amount = 300m },
+                new PostSalePaymentRequest { PaymentMethodId = setup.Wallet, Amount = 200m, WalletReference = "wallet-ref" },
+            ],
+        };
+
+        using var posted = await PostAsync(client, request, "split-tender");
+        posted.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var outcome = await BodyAsync(posted);
+        outcome.GetProperty("due").GetDecimal().ShouldBe(500m);
+        outcome.GetProperty("paid").GetDecimal().ShouldBe(500m);
+        long id = outcome.GetProperty("id").GetInt64();
+        using var replay = await PostAsync(client, request, "split-tender");
+        replay.StatusCode.ShouldBe(HttpStatusCode.Created);
+        (await BodyAsync(replay)).GetProperty("id").GetInt64().ShouldBe(id);
+
+        await using var scope = CreateScope();
+        var context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var invoice = await context.SaleInvoices.IgnoreQueryFilters().Include(item => item.Lines).SingleAsync(Token);
+        var line = invoice.Lines.ShouldHaveSingleItem();
+        line.CostAmount.ShouldBe(60.1234m);
+        line.CostUnknown.ShouldBeFalse();
+
+        var movement = await context.StockMovements.IgnoreQueryFilters().SingleAsync(Token);
+        movement.SourceType.ShouldBe(DocumentType.SaleInvoice);
+        movement.SourceId.ShouldBe(id);
+        movement.SourceLineId.ShouldBe(line.Id);
+        movement.ShiftId.ShouldBe(setup.ShiftId);
+        movement.QuantityChange.ShouldBe(-1);
+
+        var ledger = await context.CustomerEntries.IgnoreQueryFilters().OrderBy(entry => entry.Id).ToListAsync(Token);
+        ledger.Select(entry => entry.SignedAmount).ShouldBe([1_000m, -300m, -200m]);
+        ledger.Select(entry => entry.BalanceAfter).ShouldBe([1_000m, 700m, 500m]);
+        (await context.CustomerBranchBalances.IgnoreQueryFilters().SingleAsync(Token)).Balance.ShouldBe(500m);
+
+        var receipts = await context.CustomerPayments.IgnoreQueryFilters().OrderBy(item => item.Id).ToListAsync(Token);
+        receipts.Select(receipt => receipt.PaymentMethodKindSnapshot).ShouldBe([PaymentMethodKind.Cash, PaymentMethodKind.Wallet]);
+        string originalName = receipts[1].PaymentMethodNameSnapshot;
+        var wallet = await context.PaymentMethods.SingleAsync(method => method.Id == setup.Wallet, Token);
+        wallet.Name = "Renamed wallet";
+        await context.SaveChangesAsync(Token);
+
+        using var readBack = await client.GetAsync(posted.Headers.Location, Token);
+        readBack.EnsureSuccessStatusCode();
+        (await BodyAsync(readBack)).GetProperty("payments")[1].GetProperty("paymentMethodName")
+            .GetString().ShouldBe(originalName);
+    }
+
+    [Fact]
+    public async Task Stale_price_returns_the_new_quote_and_the_anonymous_sale_can_be_reconfirmed()
+    {
+        using var client = await OwnerClientAsync();
+        var setup = await ArrangeAsync();
+        using var stale = await PostAsync(client, AnonCash(setup, 90m), "reprice");
+        stale.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        var quote = await BodyAsync(stale);
+        quote.GetProperty("code").GetString().ShouldBe("sale_price_changed");
+        quote.GetProperty("pricing").GetProperty("total").GetDecimal().ShouldBe(100m);
+
+        await using var scope = CreateScope();
+        var context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        (await context.SaleInvoices.IgnoreQueryFilters().AnyAsync(Token)).ShouldBeFalse();
+        (await context.StockLevels.IgnoreQueryFilters().SingleAsync(Token)).Quantity.ShouldBe(2);
+
+        using var confirmed = await PostAsync(client, AnonCash(setup, 100m), "reprice");
+        confirmed.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var result = await BodyAsync(confirmed);
+        result.GetProperty("due").GetDecimal().ShouldBe(0m);
+        (await context.CustomerEntries.IgnoreQueryFilters().AnyAsync(Token)).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task Delivery_and_serial_sale_keep_the_recipient_warranty_and_piece_cost()
+    {
+        using var client = await OwnerClientAsync();
+        var setup = await ArrangeAsync(serialTracked: true);
+        long unitId = setup.UnitId ?? throw new InvalidOperationException("Expected serialized stock.");
+        var request = new PostSaleRequest
+        {
+            MachineKey = setup.MachineKey,
+            CustomerId = setup.CustomerId,
+            ExpectedTotal = 125m,
+            Delivery = new PostSaleDeliveryRequest
+            {
+                RecipientName = "Buyer", RecipientPhone = "01012345678", City = "Nasr City",
+                Governorate = "Cairo", Address = "Delivery Address", Fee = 25m,
+            },
+            Lines = [new PostSaleLineRequest
+            {
+                VariantId = setup.VariantId, Quantity = 1, ExpectedCatalogUnitPrice = 100m, ProductUnitIds = [unitId],
+            }],
+        };
+        using var posted = await PostAsync(client, request, "serial-delivery");
+        posted.StatusCode.ShouldBe(HttpStatusCode.Created);
+
+        await using var scope = CreateScope();
+        var context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var invoice = await context.SaleInvoices.IgnoreQueryFilters().Include(item => item.Lines)
+            .ThenInclude(line => line.Units).SingleAsync(Token);
+        var line = invoice.Lines.ShouldHaveSingleItem();
+        var snapshot = line.Units.ShouldHaveSingleItem();
+        var unit = await context.ProductUnits.IgnoreQueryFilters().SingleAsync(Token);
+
+        invoice.DeliveryFee.ShouldBe(25m);
+        invoice.DueAtPosting.ShouldBe(125m);
+        invoice.Address.ShouldBe("Delivery Address");
+        invoice.CustomerPhoneSnapshot.ShouldBe("01012345678");
+        line.CostAmount.ShouldBe(74.2345m);
+        snapshot.UnitCost.ShouldBe(74.2345m);
+        snapshot.NetAmount.ShouldBe(100m);
+        snapshot.WarrantyEndsAtUtc.ShouldBe(invoice.PostedAtUtc.AddDays(30));
+        unit.Status.ShouldBe(ProductUnitStatus.Sold);
+        unit.SaleLineId.ShouldBe(line.Id);
+        unit.WarrantyEndsAtUtc.ShouldBe(snapshot.WarrantyEndsAtUtc);
+    }
+
+    [Fact]
+    public async Task An_owner_can_sell_negative_with_a_reason_but_cannot_consume_reserved_goods()
+    {
+        using var client = await OwnerClientAsync();
+        var setup = await ArrangeAsync(quantity: 1, reserved: 1);
+        using var refused = await PostAsync(client, AnonCash(setup, 100m, quantity: 2, reason: "Approved"), "override");
+        refused.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+
+        await using var scope = CreateScope();
+        var context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var level = await context.StockLevels.IgnoreQueryFilters().SingleAsync(Token);
+        level.Quantity.ShouldBe(1);
+        level.ReservedQuantity.ShouldBe(1);
+        level.ReservedQuantity = 0;
+        await context.SaveChangesAsync(Token);
+
+        using var accepted = await PostAsync(client, AnonCash(setup, 100m, quantity: 2, reason: "Approved"), "override");
+        accepted.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var movement = await context.StockMovements.IgnoreQueryFilters().SingleAsync(Token);
+        movement.IsNegativeOverride.ShouldBeTrue();
+        movement.QuantityAfter.ShouldBe(-1);
+        movement.Reason.ShouldBe("Approved");
+    }
+
+    [Fact]
+    public async Task A_failure_assigning_a_receipt_number_rolls_back_the_sale_and_stock()
+    {
+        using var client = await OwnerClientAsync();
+        var setup = await ArrangeAsync();
+        await using var scope = CreateScope();
+        var context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        await context.DocumentSequences.Where(sequence => sequence.BranchId == setup.BranchId
+            && sequence.DocType == DocumentType.CustomerPayment).ExecuteDeleteAsync(Token);
+
+        using var response = await PostAsync(client, AnonCash(setup, 100m), "rollback");
+        response.StatusCode.ShouldBe(HttpStatusCode.InternalServerError);
+
+        (await context.SaleInvoices.IgnoreQueryFilters().AnyAsync(Token)).ShouldBeFalse();
+        (await context.StockMovements.IgnoreQueryFilters().AnyAsync(Token)).ShouldBeFalse();
+        (await context.CustomerPayments.IgnoreQueryFilters().AnyAsync(Token)).ShouldBeFalse();
+        (await context.StockLevels.IgnoreQueryFilters().SingleAsync(Token)).Quantity.ShouldBe(2);
+        var next = await context.DocumentSequences.SingleAsync(sequence => sequence.BranchId == setup.BranchId
+            && sequence.DocType == DocumentType.SaleInvoice, Token);
+        next.LastNumber.ShouldBe(0L);
+    }
+
+    [Fact]
+    public async Task Two_open_shifts_cannot_sell_the_last_piece_twice()
+    {
+        using var owner = await OwnerClientAsync();
+        var setup = await ArrangeAsync(quantity: 1);
+        var staff = await AddStaffAsync(UserType.DesktopStaff, isCashier: true);
+        await using var scope = CreateScope();
+        var context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var cashier = await context.Users.SingleAsync(user => user.Id == staff.Id, Token);
+        cashier.BranchId = setup.BranchId;
+        var other = await AddShiftAsync(context, setup.BranchId, cashier.Id, "other-terminal");
+        using var otherClient = ClientOf(cashier);
+
+        var first = PostAsync(owner, AnonCash(setup, 100m), "last-owner");
+        var second = PostAsync(otherClient, AnonCash(setup with { MachineKey = "other-terminal", ShiftId = other.Id }, 100m), "last-cashier");
+        await Task.WhenAll(first, second);
+        using var one = await first;
+        using var two = await second;
+
+        new[] { one.StatusCode, two.StatusCode }.ShouldBe(
+            new[] { HttpStatusCode.Created, HttpStatusCode.Conflict }, ignoreOrder: true);
+        (await context.SaleInvoices.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(1);
+        (await context.CustomerPayments.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(1);
+        (await context.StockLevels.IgnoreQueryFilters().AsNoTracking().SingleAsync(Token)).Quantity.ShouldBe(0);
+    }
+
+    private async Task<Checkout> ArrangeAsync(decimal price = 100m, int quantity = 2, int reserved = 0, bool serialTracked = false)
+    {
+        await using var scope = CreateScope();
+        var context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        int branch = await context.Branches.Where(item => item.IsMain).Select(item => item.Id).SingleAsync(Token);
+        int owner = await context.Users.Where(item => item.UserType == UserType.Owner).Select(item => item.Id).SingleAsync(Token);
+        var shift = await AddShiftAsync(context, branch, owner, "checkout-terminal");
+        var customer = new Customer
+        {
+            FullName = "Buyer", SearchName = "buyer", Phone = "01012345678", NormalizedPhone = "+201012345678",
+        };
+        var variant = new ProductVariant
+        {
+            Product = new Product { Name = "Item", IsSerialTracked = serialTracked, WarrantyDays = 30 },
+            DisplayName = "Item", SalePrice = price, MinSalePrice = 50m, IsDefault = true,
+        };
+        context.AddRange(customer, variant);
+        await context.SaveChangesAsync(Token);
+        context.StockLevels.Add(new StockLevel
+        {
+            BranchId = branch, VariantId = variant.Id, Quantity = serialTracked ? 1 : quantity, ReservedQuantity = reserved,
+        });
+        context.VariantBranchCosts.Add(new VariantBranchCost
+        {
+            BranchId = branch, VariantId = variant.Id, AverageCost = 60.1234m, UpdatedAtUtc = Factory.Clock.UtcNow,
+        });
+        ProductUnit? unit = null;
+        if (serialTracked)
+        {
+            unit = new ProductUnit
+            {
+                BranchId = branch, VariantId = variant.Id, Serial1 = "SALE-SERIAL-1", UnitCost = 74.2345m,
+                Condition = ProductUnitCondition.New, Status = ProductUnitStatus.InStock, Location = StockLocation.Goods,
+            };
+            context.ProductUnits.Add(unit);
+        }
+
+        await context.SaveChangesAsync(Token);
+        int cash = await context.PaymentMethods.Where(item => item.Kind == PaymentMethodKind.Cash)
+            .Select(item => item.Id).SingleAsync(Token);
+        int wallet = await context.PaymentMethods.Where(item => item.Kind == PaymentMethodKind.Wallet)
+            .OrderBy(item => item.Id).Select(item => item.Id).FirstAsync(Token);
+        return new Checkout(branch, shift.Id, "checkout-terminal", variant.Id, customer.Id, cash, wallet, unit?.Id);
+    }
+
+    private async Task<Shift> AddShiftAsync(AppDbContext context, int branch, int cashier, string machineKey)
+    {
+        var terminal = new Terminal { BranchId = branch, Name = machineKey, MachineKey = machineKey };
+        context.Terminals.Add(terminal);
+        await context.SaveChangesAsync(Token);
+        var shift = Shift.Open(branch, terminal.Id, cashier, Factory.Clock.UtcNow, 0m);
+        context.Shifts.Add(shift);
+        await context.SaveChangesAsync(Token);
+        return shift;
+    }
+
+    private static PostSaleLineRequest Line(Checkout setup, decimal price, int quantity = 1) => new()
+    {
+        VariantId = setup.VariantId, Quantity = quantity, ExpectedCatalogUnitPrice = price, ChargedUnitPrice = price,
+    };
+
+    private static PostSaleRequest AnonCash(Checkout setup, decimal price, int quantity = 1, string? reason = null) => new()
+    {
+        MachineKey = setup.MachineKey,
+        ExpectedTotal = quantity * price,
+        Lines = [Line(setup, price, quantity)],
+        NegativeStockReason = reason,
+        Payments = [new PostSalePaymentRequest { PaymentMethodId = setup.Cash, Amount = quantity * price }],
+    };
+
+    private static async Task<HttpResponseMessage> PostAsync(HttpClient client, PostSaleRequest body, string key)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Post, Sales) { Content = JsonContent.Create(body) };
+        request.Headers.Add("Idempotency-Key", key);
+
+        return await client.SendAsync(request, Token);
+    }
+
+    private sealed record Checkout(int BranchId, long ShiftId, string MachineKey, int VariantId, int CustomerId, int Cash, int Wallet, long? UnitId);
+}

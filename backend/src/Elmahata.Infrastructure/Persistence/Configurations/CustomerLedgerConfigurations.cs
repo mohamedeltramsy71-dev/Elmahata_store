@@ -88,6 +88,8 @@ internal sealed class CustomerLedgerConfigurations :
     {
         builder.ToTable(table =>
         {
+            table.HasCheckConstraint("CK_CustomerPayments_MethodSnapshot",
+                "[PaymentMethodKindSnapshot] BETWEEN 1 AND 3 AND LEN([PaymentMethodNameSnapshot]) > 0");
             table.HasCheckConstraint("CK_CustomerPayments_Amounts", "[Direction] IN (1, 2) AND [Amount] > 0");
             table.HasCheckConstraint("CK_CustomerPayments_Source", """
                 ([Purpose] = 6 AND [ReversalOfPaymentId] IS NOT NULL AND [ReversalOfPaymentId] <> [Id]
@@ -107,6 +109,7 @@ internal sealed class CustomerLedgerConfigurations :
 
         builder.Property(payment => payment.Number).HasMaxLength(20);
         builder.Property(payment => payment.WalletReference).HasMaxLength(100);
+        builder.Property(payment => payment.PaymentMethodNameSnapshot).HasMaxLength(60);
         builder.Property(payment => payment.Reason).HasMaxLength(300);
 
         builder.HasIndex(payment => new { payment.BranchId, payment.Number }).IsUnique();
