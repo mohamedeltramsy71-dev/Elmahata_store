@@ -57,7 +57,7 @@ public sealed class StockCountService
             return Fail(StockCountErrors.NotSignedIn);
         }
 
-        if (!Enum.IsDefined(request.Location))
+        if (request.Location is not (StockLocation.Goods or StockLocation.Storage))
         {
             return Fail(StockErrors.InvalidLocation);
         }

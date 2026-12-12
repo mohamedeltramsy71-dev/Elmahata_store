@@ -45,6 +45,9 @@ public sealed class StockRowLock : IStockRowLock
             StockRowKind.BranchCost => _context.Database.ExecuteSqlAsync(
                 $"SELECT 1 FROM [VariantBranchCosts] WITH (UPDLOCK, HOLDLOCK) WHERE [VariantId] = {target.VariantId} AND [BranchId] = {target.BranchId}",
                 cancellationToken),
+            StockRowKind.Damaged => _context.Database.ExecuteSqlAsync(
+                $"SELECT 1 FROM [DamagedStockLevels] WITH (UPDLOCK, HOLDLOCK) WHERE [VariantId] = {target.VariantId} AND [BranchId] = {target.BranchId}",
+                cancellationToken),
             _ => _context.Database.ExecuteSqlAsync(
                 $"SELECT 1 FROM [VariantCosts] WITH (UPDLOCK, HOLDLOCK) WHERE [VariantId] = {target.VariantId}",
                 cancellationToken),

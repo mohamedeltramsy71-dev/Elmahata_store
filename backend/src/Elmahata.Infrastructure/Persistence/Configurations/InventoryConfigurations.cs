@@ -101,7 +101,7 @@ internal sealed class InventoryConfigurations :
     {
         builder.ToTable(table =>
         {
-            table.HasCheckConstraint("CK_StockMovements_Location", LocationCheck);
+            table.HasCheckConstraint("CK_StockMovements_Location", "[Location] IN (1, 2) OR ([Location] = 3 AND [Type] = 4 AND [QuantityChange] > 0)");
             table.HasCheckConstraint("CK_StockMovements_Type", "[Type] BETWEEN 1 AND 11");
             table.HasCheckConstraint("CK_StockMovements_QuantityChange", "[QuantityChange] <> 0");
             table.HasCheckConstraint("CK_StockMovements_UnitCost", "[UnitCost] >= 0");
@@ -149,7 +149,7 @@ internal sealed class InventoryConfigurations :
     {
         builder.ToTable(table =>
         {
-            table.HasCheckConstraint("CK_ProductUnits_Location", LocationCheck);
+            table.HasCheckConstraint("CK_ProductUnits_Location", "[Location] IN (1, 2) OR ([Location] = 3 AND [Status] = 4)");
             table.HasCheckConstraint("CK_ProductUnits_Condition", "[Condition] BETWEEN 1 AND 2");
             table.HasCheckConstraint("CK_ProductUnits_Status", "[Status] BETWEEN 1 AND 5");
             table.HasCheckConstraint("CK_ProductUnits_UnitCost", "[UnitCost] >= 0");

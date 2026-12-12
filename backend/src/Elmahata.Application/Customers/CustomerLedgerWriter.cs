@@ -43,6 +43,16 @@ public sealed class CustomerLedgerWriter
         Append(balance, CustomerEntryKind.Sale, signed, invoice.PostedAtUtc, invoice.PostedById, invoice.Id, null, null);
     }
 
+    internal void AppendReturn(CustomerBranchBalance balance, SaleReturn ret)
+    {
+        decimal signed = CustomerLedgerRules.SignedAmount(CustomerEntryKind.Return, ret.TotalCredit);
+        Append(balance, CustomerEntryKind.Return, signed, ret.PostedAtUtc, ret.PostedById, null, null, null, returnId: ret.Id);
+    }
+
+    internal void AppendCancellation(CustomerBranchBalance balance, SaleCancellation cancellation, CustomerEntry original) =>
+        Append(balance, CustomerEntryKind.Reversal, CustomerLedgerRules.Reverse(original.SignedAmount),
+            cancellation.CancelledAtUtc, cancellation.CancelledById, null, null, original.Id, cancellationId: cancellation.Id);
+
     internal void AppendPayment(CustomerBranchBalance balance, CustomerPayment payment, CustomerEntry? original = null)
     {
         var kind = original is not null
@@ -63,7 +73,9 @@ public sealed class CustomerLedgerWriter
         int postedById,
         long? invoiceId,
         CustomerPayment? payment,
-        long? originalEntryId)
+        long? originalEntryId,
+        long? returnId = null,
+        long? cancellationId = null)
     {
         balance.Balance = CustomerLedgerRules.NextBalance(balance.Balance, signed);
         balance.UpdatedAtUtc = postedAtUtc;
@@ -79,6 +91,8 @@ public sealed class CustomerLedgerWriter
             OccurredAtUtc = postedAtUtc,
             CreatedById = postedById,
             SaleInvoiceId = invoiceId,
+            SaleReturnId = returnId,
+            CancellationId = cancellationId,
             Payment = payment,
             ReversalOfEntryId = originalEntryId,
         });

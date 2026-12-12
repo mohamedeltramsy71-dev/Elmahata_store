@@ -4,6 +4,7 @@ public enum StockLocation : byte
 {
     Goods = 1,
     Storage = 2,
+    Damaged = 3,
 }
 
 public enum StockMovementType : byte

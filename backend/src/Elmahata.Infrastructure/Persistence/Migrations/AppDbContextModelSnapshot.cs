@@ -1489,7 +1489,7 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                         {
                             t.HasCheckConstraint("CK_ProductUnits_Condition", "[Condition] BETWEEN 1 AND 2");
 
-                            t.HasCheckConstraint("CK_ProductUnits_Location", "[Location] BETWEEN 1 AND 2");
+                            t.HasCheckConstraint("CK_ProductUnits_Location", "[Location] IN (1, 2) OR ([Location] = 3 AND [Status] = 4)");
 
                             t.HasCheckConstraint("CK_ProductUnits_Status", "[Status] BETWEEN 1 AND 5");
 
@@ -1749,7 +1749,7 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
 
                     b.ToTable("StockMovements", t =>
                         {
-                            t.HasCheckConstraint("CK_StockMovements_Location", "[Location] BETWEEN 1 AND 2");
+                            t.HasCheckConstraint("CK_StockMovements_Location", "[Location] IN (1, 2) OR ([Location] = 3 AND [Type] = 4 AND [QuantityChange] > 0)");
 
                             t.HasCheckConstraint("CK_StockMovements_QuantityChange", "[QuantityChange] <> 0");
 

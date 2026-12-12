@@ -13,12 +13,15 @@ public sealed class SaleInvoicesController : ApiControllerBase
     private readonly CashierItemReader _items;
     private readonly SalePreviewService _previews;
     private readonly SalePostingService _posting;
+    private readonly SaleCancellationService _cancellations;
 
-    public SaleInvoicesController(CashierItemReader items, SalePreviewService previews, SalePostingService posting)
+    public SaleInvoicesController(
+        CashierItemReader items, SalePreviewService previews, SalePostingService posting, SaleCancellationService cancellations)
     {
         _items = items;
         _previews = previews;
         _posting = posting;
+        _cancellations = cancellations;
     }
 
     [HttpGet("items")]
@@ -77,5 +80,15 @@ public sealed class SaleInvoicesController : ApiControllerBase
 
         var invoice = result.Value.Sale!;
         return CreatedAtAction(nameof(Get), new { id = invoice.Id }, invoice);
+    }
+
+    [HttpPost("{id:long}/cancel")]
+    [HasPermission("Invoices.CancelApproved")]
+    [Idempotent]
+    public async Task<ActionResult<SaleCancellationDetails>> Cancel(
+        long id, CancelSaleRequest request, CancellationToken cancellationToken)
+    {
+        var result = await _cancellations.CancelAsync(id, request, cancellationToken);
+        return result.IsSuccess ? result.Value : result.Error.ToResponse();
     }
 }

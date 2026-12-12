@@ -66,7 +66,8 @@ public sealed class SalePostingPayments
         SaleInvoice invoice,
         IReadOnlyList<SaleReceiptDraft> paymentDrafts,
         CustomerBranchBalance? balance,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        long? exchangeId = null)
     {
         if (invoice.CustomerId is int id && invoice.Total > 0m)
         {
@@ -92,8 +93,9 @@ public sealed class SalePostingPayments
                 PostedAtUtc = invoice.PostedAtUtc,
                 CustomerId = invoice.CustomerId,
                 InvoiceId = invoice.Id,
+                ExchangeId = exchangeId,
                 Direction = CustomerPaymentDirection.Receipt,
-                Purpose = CustomerPaymentPurpose.InvoiceReceipt,
+                Purpose = exchangeId.HasValue ? CustomerPaymentPurpose.ExchangeDifference : CustomerPaymentPurpose.InvoiceReceipt,
                 PaymentMethodId = draft.Method.Id,
                 PaymentMethodKindSnapshot = draft.Method.Kind,
                 PaymentMethodNameSnapshot = draft.Method.Name,

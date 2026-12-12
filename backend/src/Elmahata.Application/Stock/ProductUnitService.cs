@@ -45,7 +45,7 @@ public sealed class ProductUnitService : IProductUnitService
             return Fail(StockErrors.InvalidType);
         }
 
-        if (!Enum.IsDefined(request.Location))
+        if (request.Location is not (StockLocation.Goods or StockLocation.Storage))
         {
             return Fail(StockErrors.InvalidLocation);
         }

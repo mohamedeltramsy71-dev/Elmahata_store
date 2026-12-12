@@ -68,17 +68,29 @@ public sealed class StockService : IStockService
             return Fail(StockErrors.InvalidLocation);
         }
 
-        var costed = kind == MoveKind.CostedIn;
+        bool saleReturn = request.Type == StockMovementType.SaleReturnIn;
+        if (request.Location == StockLocation.Damaged && !saleReturn)
+        {
+            return Fail(StockErrors.InvalidLocation);
+        }
 
-        if (CheckLines(request.Lines, costed) is { } invalid)
+        if (CheckLines(request.Lines, kind == MoveKind.CostedIn) is { } invalid)
         {
             return Fail(invalid);
         }
 
-        if (await BreaksSerialTrackingAsync(request.Lines, cancellationToken))
+        if (await BreaksSerialTrackingAsync(request.Lines, cancellationToken, saleReturn))
         {
             return Fail(StockErrors.SerialTracked);
         }
+
+        if (request.Location == StockLocation.Damaged)
+        {
+            return await ReceiveDamagedAsync(request, cancellationToken);
+        }
+
+        bool costed = kind == MoveKind.CostedIn || (saleReturn
+            && request.Lines.Any(line => line.UnitCost.HasValue && !line.CostUnknown));
 
         // A count posts its own difference, so it is the one thing that moves a frozen variant.
         var frozenLocations = request.Type is StockMovementType.StocktakeIn or StockMovementType.StocktakeOut
@@ -90,7 +102,8 @@ public sealed class StockService : IStockService
             costed ? BothLocations : new[] { request.Location },
             costed,
             frozenLocations,
-            cancellationToken);
+            cancellationToken,
+            includeRetiredVariants: saleReturn);
 
         if (prepared.IsFailure)
         {
@@ -109,7 +122,7 @@ public sealed class StockService : IStockService
             decimal unitCost;
             bool costUnknown;
 
-            if (kind == MoveKind.CostedIn)
+            if (kind == MoveKind.CostedIn || (saleReturn && line.UnitCost.HasValue && !line.CostUnknown))
             {
                 unitCost = Money.Round4(line.UnitCost!.Value);
                 costUnknown = false;
@@ -143,7 +156,12 @@ public sealed class StockService : IStockService
                     isOverride = true;
                 }
 
-                (unitCost, costUnknown) = CostOf(state, line.UnitCost);
+                (unitCost, costUnknown) = saleReturn && line.CostUnknown ? (0m, true) : CostOf(state, line.UnitCost);
+            }
+
+            if ((long)(request.Location == StockLocation.Goods ? state.Goods : state.Storage) + change > int.MaxValue)
+            {
+                return Fail(StockErrors.InvalidQuantity);
             }
 
             var after = state.Add(request.Location, change);
@@ -171,6 +189,66 @@ public sealed class StockService : IStockService
         return Result<IReadOnlyList<StockMovementResult>>.Success(ToResults(movements));
     }
 
+    private async Task<Result<IReadOnlyList<StockMovementResult>>> ReceiveDamagedAsync(
+        StockMoveRequest request, CancellationToken cancellationToken)
+    {
+        const decimal maxCarryingCost = 99_999_999_999_999.9999m;
+        int[] ids = [.. request.Lines.Select(line => line.VariantId).Distinct()];
+        if (!await _context.Branches.AnyAsync(branch => branch.Id == request.BranchId, cancellationToken))
+        {
+            return Fail(StockErrors.BranchNotFound);
+        }
+
+        if (await _context.ProductVariants.IgnoreQueryFilters().CountAsync(
+            variant => ids.Contains(variant.Id), cancellationToken) != ids.Length)
+        {
+            return Fail(StockErrors.VariantNotFound);
+        }
+
+        await _rowLock.LockAsync(ids.Select(id => StockLockTarget.Damaged(id, request.BranchId)), cancellationToken);
+
+        var levels = await _context.DamagedStockLevels.Where(level =>
+            level.BranchId == request.BranchId && ids.Contains(level.VariantId))
+            .ToDictionaryAsync(level => level.VariantId, cancellationToken);
+        var movements = new List<StockMovement>();
+        var totals = levels.ToDictionary(item => item.Key,
+            item => (Quantity: (long)item.Value.Quantity, Cost: item.Value.CarryingCost));
+        var now = _clock.UtcNow;
+
+        foreach (var line in request.Lines)
+        {
+            var previous = totals.GetValueOrDefault(line.VariantId);
+            bool unknown = line.CostUnknown || !line.UnitCost.HasValue;
+            decimal cost = unknown ? 0m : Money.Round4(line.UnitCost!.Value);
+            long quantity = previous.Quantity + line.Quantity;
+            decimal carryingCost = previous.Cost + (cost * line.Quantity);
+            if (quantity > int.MaxValue || carryingCost > maxCarryingCost)
+            {
+                return Fail(StockErrors.InvalidQuantity);
+            }
+
+            totals[line.VariantId] = (quantity, carryingCost);
+            movements.Add(NewMovement(request.BranchId, line.VariantId, StockLocation.Damaged,
+                StockMovementType.SaleReturnIn, line.Quantity, (int)quantity, cost, unknown,
+                isOverride: false, now, request.Reason, source: request, unit: line.Unit, sourceLineId: line.SourceLineId));
+        }
+
+        foreach (var (id, total) in totals)
+        {
+            if (!levels.TryGetValue(id, out var level))
+            {
+                level = new DamagedStockLevel { VariantId = id, BranchId = request.BranchId };
+                _context.DamagedStockLevels.Add(level);
+            }
+
+            level.Quantity = (int)total.Quantity;
+            level.CarryingCost = total.Cost;
+        }
+
+        await SaveMovementsAsync(movements, request.Reason, cancellationToken);
+        return Result<IReadOnlyList<StockMovementResult>>.Success(ToResults(movements));
+    }
+
     public async Task<Result<IReadOnlyList<StockMovementResult>>> TransferAsync(
         StockTransferRequest request,
         CancellationToken cancellationToken = default)
@@ -178,7 +256,8 @@ public sealed class StockService : IStockService
         ArgumentNullException.ThrowIfNull(request);
         EnsureTransaction();
 
-        if (!Enum.IsDefined(request.From) || !Enum.IsDefined(request.To))
+        if (request.From is not (StockLocation.Goods or StockLocation.Storage)
+            || request.To is not (StockLocation.Goods or StockLocation.Storage))
         {
             return Fail(StockErrors.InvalidLocation);
         }
@@ -384,12 +463,14 @@ public sealed class StockService : IStockService
     // A variant followed by serial numbers changes only with its pieces, never by a bare quantity.
     private async Task<bool> BreaksSerialTrackingAsync(
         IReadOnlyList<StockLine> lines,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool includeRetiredVariants = false)
     {
         var ids = lines.Where(line => line.Unit is null).Select(line => line.VariantId).Distinct().ToList();
 
+        var variants = includeRetiredVariants ? _context.ProductVariants.IgnoreQueryFilters() : _context.ProductVariants;
         return ids.Count > 0
-            && await _context.ProductVariants.AnyAsync(
+            && await variants.AnyAsync(
                 variant => ids.Contains(variant.Id) && variant.Product.IsSerialTracked,
                 cancellationToken);
     }
@@ -461,7 +542,8 @@ public sealed class StockService : IStockService
         StockLocation[] locations,
         bool costed,
         StockLocation[] frozenLocations,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool includeRetiredVariants = false)
     {
         if (!await _context.Branches.AnyAsync(branch => branch.Id == branchId, cancellationToken))
         {
@@ -469,8 +551,8 @@ public sealed class StockService : IStockService
         }
 
         var ids = lines.Select(line => line.VariantId).Distinct().ToList();
-        var variants = await _context.ProductVariants
-            .Where(variant => ids.Contains(variant.Id))
+        var variantsQuery = includeRetiredVariants ? _context.ProductVariants.IgnoreQueryFilters() : _context.ProductVariants;
+        var variants = await variantsQuery.Where(variant => ids.Contains(variant.Id))
             .ToListAsync(cancellationToken);
 
         if (variants.Count != ids.Count)
@@ -504,7 +586,7 @@ public sealed class StockService : IStockService
             .Where(cost => cost.BranchId == branchId && ids.Contains(cost.VariantId))
             .ToListAsync(cancellationToken);
         var company = costed
-            ? await _context.VariantCosts
+            ? await _context.VariantCosts.IgnoreQueryFilters()
                 .Where(cost => ids.Contains(cost.VariantId))
                 .ToListAsync(cancellationToken)
             : new List<VariantCost>();

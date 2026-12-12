@@ -76,4 +76,7 @@ public static class ActivityActions
     public const string SaleInvoicePosted = "SaleInvoice.Posted";
     public const string CustomerPaymentPosted = "CustomerPayment.Posted";
     public const string CustomerPaymentReversed = "CustomerPayment.Reversed";
+    public const string SaleReturnPosted = "SaleReturn.Posted";
+    public const string ExchangePosted = "Exchange.Posted";
+    public const string SaleInvoiceCancelled = "SaleInvoice.Cancelled";
 }

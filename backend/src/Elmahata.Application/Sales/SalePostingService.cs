@@ -36,6 +36,7 @@ public sealed class SalePostingService
     private readonly SaleStockReader _stockReader;
     private readonly IStockService _stock;
     private readonly SalePostingPayments _payments;
+    private readonly SaleRefundWriter _refunds;
     private readonly IDocumentNumberService _numbers;
 
     public SalePostingService(
@@ -49,6 +50,7 @@ public sealed class SalePostingService
         SaleStockReader stockReader,
         IStockService stock,
         SalePostingPayments payments,
+        SaleRefundWriter refunds,
         IDocumentNumberService numbers)
     {
         _context = context;
@@ -61,10 +63,19 @@ public sealed class SalePostingService
         _stockReader = stockReader;
         _stock = stock;
         _payments = payments;
+        _refunds = refunds;
         _numbers = numbers;
     }
 
-    public async Task<Result<SalePostingResult>> PostAsync(PostSaleRequest request, CancellationToken cancellationToken)
+    public Task<Result<SalePostingResult>> PostAsync(PostSaleRequest request, CancellationToken cancellationToken) =>
+        PostAsync(request, exchange: null, cancellationToken);
+
+    internal Task<Result<SalePostingResult>> PostReplacementAsync(
+        PostSaleRequest request, ExchangePosting exchange, CancellationToken cancellationToken) =>
+        PostAsync(request, exchange, cancellationToken);
+
+    private async Task<Result<SalePostingResult>> PostAsync(
+        PostSaleRequest request, ExchangePosting? exchange, CancellationToken cancellationToken)
     {
         var lines = request.Lines.OfType<PostSaleLineRequest>().ToArray();
         if (lines.Length is 0 or > MaxLines || lines.Length != request.Lines.Count
@@ -93,6 +104,11 @@ public sealed class SalePostingService
         }
 
         var shift = openShift.Value;
+        if (exchange is not null && exchange.Return.ShiftId != shift.Id)
+        {
+            return Fail(Error.Conflict("وردية الفاتورة البديلة تختلف عن وردية المرتجع."));
+        }
+
         var lockedStock = await _stockReader.LockAsync(shift.BranchId, lines, cancellationToken);
         if (lockedStock.IsFailure)
         {
@@ -160,22 +176,32 @@ public sealed class SalePostingService
         }
 
         var balance = await _payments.LockBalanceAsync(customer?.Id, shift.BranchId, cancellationToken);
+        decimal opening = balance?.Balance ?? 0m;
+        decimal offset = exchange is null ? 0m : SaleSettlement.CalculateExchange(exchange.Return.TotalCredit, pricing.Total).Offset;
         InvoiceSettlement settlement;
         try
         {
             settlement = SaleSettlement.CalculateInvoice(
                 pricing.Total, receipts.Value.Select(receipt => receipt.Request.Amount),
                 customer is not null, request.Delivery is not null,
-                accountCreditToUse: request.AccountCreditToUse, accountBalanceBeforeSale: balance?.Balance ?? 0m);
+                exchangeOffset: offset, accountCreditToUse: request.AccountCreditToUse,
+                accountBalanceBeforeSale: exchange?.BalanceBeforeReturn ?? opening);
             if (customer is not null)
             {
                 // Validate the intermediate sale entry too, before anything is saved.
-                _ = CustomerLedgerRules.NextBalance(balance?.Balance ?? 0m, pricing.Total);
+                _ = CustomerLedgerRules.NextBalance(opening, pricing.Total);
             }
         }
         catch (Exception exception) when (exception is ArgumentException or InvalidOperationException)
         {
             return Fail(SalePostingPayments.InvalidPayments);
+        }
+
+        if (exchange is not null && SaleRefundWriter.CheckRefund(exchange.Return.TotalCredit, offset,
+            customer is null ? null : opening + pricing.Total - settlement.Paid,
+            exchange.Refund?.Request.Amount ?? 0m) is { } refundError)
+        {
+            return Fail(refundError);
         }
 
         var invoice = BuildInvoice(request, cashier, shift, customer, pricing, settlement, priceReason);
@@ -210,7 +236,14 @@ public sealed class SalePostingService
 
         // Numbering is acquired last. Failure at any stage rolls back stock, documents and the key.
         invoice.Number = (await _numbers.NextAsync(shift.BranchId, DocumentType.SaleInvoice, cancellationToken)).Text;
-        var payments = await _payments.WriteAsync(invoice, receipts.Value, balance, cancellationToken);
+        var linked = exchange is null ? null : await LinkExchangeAsync(exchange, invoice, cancellationToken);
+        var payments = await _payments.WriteAsync(invoice, receipts.Value, balance, cancellationToken, linked?.Id);
+        CustomerPayment? refund = null;
+        if (linked is not null && exchange is { Refund: not null })
+        {
+            var refundBalance = await _payments.LockBalanceAsync(invoice.CustomerId, invoice.BranchId, cancellationToken);
+            refund = await _refunds.WriteAsync(exchange.Return, exchange.Refund, refundBalance, linked.Id, cancellationToken);
+        }
         _activity.Add(new ActivityEntry(
             ActivityActions.SaleInvoicePosted, ActivityEntityTypes.SaleInvoice, invoice.Id.ToString(CultureInfo.InvariantCulture))
         {
@@ -227,7 +260,37 @@ public sealed class SalePostingService
         });
         await _context.SaveChangesAsync(cancellationToken);
 
-        return Result<SalePostingResult>.Success(SalePostingResult.Created(ToPostedSale(invoice, payments)));
+        return Result<SalePostingResult>.Success(SalePostingResult.Created(ToPostedSale(invoice, payments),
+            linked is null ? null : SaleReturnService.ToExchange(linked, invoice, refund?.Amount ?? 0m)));
+    }
+
+    private async Task<Exchange> LinkExchangeAsync(
+        ExchangePosting posting, SaleInvoice replacement, CancellationToken cancellationToken)
+    {
+        var ret = posting.Return;
+        ret.Number = (await _numbers.NextAsync(ret.BranchId, DocumentType.SaleReturn, cancellationToken)).Text;
+        var exchange = new Exchange
+        {
+            Number = (await _numbers.NextAsync(ret.BranchId, DocumentType.Exchange, cancellationToken)).Text,
+            BranchId = ret.BranchId,
+            ShiftId = ret.ShiftId,
+            PostedAtUtc = replacement.PostedAtUtc,
+            PostedById = ret.PostedById,
+            ReturnId = ret.Id,
+            ReplacementInvoiceId = replacement.Id,
+            OffsetAmount = replacement.ExchangeOffsetAtPosting,
+            Reason = ret.Reason,
+        };
+        _context.Exchanges.Add(exchange);
+        await _context.SaveChangesAsync(cancellationToken);
+        _activity.Add(new ActivityEntry(
+            ActivityActions.ExchangePosted, ActivityEntityTypes.Exchange, exchange.Id.ToString(CultureInfo.InvariantCulture))
+        {
+            Actor = new ActivityActor(ret.PostedById, ret.BranchId),
+            Reason = ret.Reason,
+            NewValues = new { exchange.Number, exchange.ReturnId, exchange.ReplacementInvoiceId, exchange.OffsetAmount },
+        });
+        return exchange;
     }
 
     public async Task<Result<PostedSale>> GetAsync(long id, CancellationToken cancellationToken)
@@ -239,7 +302,7 @@ public sealed class SalePostingService
         }
 
         var receipts = await _context.CustomerPayments.AsNoTracking()
-            .Where(item => item.InvoiceId == id && item.Purpose == CustomerPaymentPurpose.InvoiceReceipt)
+            .Where(item => item.InvoiceId == id && item.Direction == CustomerPaymentDirection.Receipt)
             .OrderBy(item => item.Id).ToListAsync(cancellationToken);
         return Result<PostedSale>.Success(ToPostedSale(invoice, receipts));
     }
@@ -419,6 +482,7 @@ public sealed class SalePostingService
             DeliveryFee = pricing.DeliveryFee,
             Total = pricing.Total,
             PaidAtPosting = settlement.Paid,
+            ExchangeOffsetAtPosting = settlement.ExchangeOffset,
             UsedAccountCreditAtPosting = settlement.UsedAccountCredit,
             DueAtPosting = settlement.Due,
             DiscountSource = request.DiscountInput > 0m ? SaleDiscountSource.Manual : null,
