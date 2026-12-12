@@ -4,6 +4,7 @@ namespace Elmahata.Application.Activity;
 public static class ActivityEntityTypes
 {
     public const string MoneyTransaction = "MoneyTransaction";
+    public const string MoneyAccount = "MoneyAccount";
     public const string User = "User";
     public const string Role = "Role";
     public const string Branch = "Branch";

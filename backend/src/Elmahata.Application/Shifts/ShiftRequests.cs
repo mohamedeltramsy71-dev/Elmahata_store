@@ -14,6 +14,9 @@ public sealed class OpenShiftRequest
     [Required(ErrorMessage = ValidationMessages.Required)]
     [CashAmount(ErrorMessage = ValidationMessages.CashAmount)]
     public decimal? OpeningCash { get; init; }
+
+    [MaxLength(500, ErrorMessage = ValidationMessages.MaxLength)]
+    public string? Notes { get; init; }
 }
 
 public sealed class CloseShiftRequest

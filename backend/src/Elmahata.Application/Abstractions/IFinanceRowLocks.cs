@@ -7,6 +7,10 @@ public interface IFinanceRowLocks
 {
     Task ActivationAsync(int branchId, CancellationToken cancellationToken);
 
+    Task DrawerTerminalAsync(int terminalId, CancellationToken cancellationToken);
+
+    Task WalletMethodAsync(int paymentMethodId, CancellationToken cancellationToken);
+
     Task<Employee> EmployeeAsync(int employeeId, CancellationToken cancellationToken);
 
     Task<IReadOnlyDictionary<long, MoneyAccount>> AccountsAsync(

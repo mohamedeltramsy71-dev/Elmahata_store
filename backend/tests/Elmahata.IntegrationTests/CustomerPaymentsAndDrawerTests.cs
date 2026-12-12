@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
 using Elmahata.Application.Abstractions;
+using Elmahata.Application.Payments;
 using Elmahata.Application.Purchasing;
 using Elmahata.Application.Sales;
 using Elmahata.Application.Time;
@@ -33,6 +34,293 @@ public sealed class CustomerPaymentsAndDrawerTests : CatalogTestBase
     public CustomerPaymentsAndDrawerTests(ApiFactory factory)
         : base(factory)
     {
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Cashbox_reversal_returns_principal_and_recovers_the_fee_once(bool recoverTogether)
+    {
+        using var owner = await OwnerClientAsync();
+        var setup = await ArrangeAsync(openingCash: 0m);
+        var accounts = await EnableLedgerAsync(setup, wallets: true);
+        const string cashbox = "/api/v1/cashbox";
+        using var deposit = await SendAsync(owner, cashbox + "/deposits", "reversal-fund",
+            new { AccountId = accounts[0], setup.ShiftId, Amount = 100m, Reason = "Fund drawer" });
+        deposit.StatusCode.ShouldBe(HttpStatusCode.Created);
+        using var transfer = await SendAsync(owner, cashbox + "/transfers", "reversal-transfer", new
+        {
+            FromAccountId = accounts[0], FromShiftId = setup.ShiftId, ToAccountId = accounts[1],
+            Amount = 40m, FeeAmount = 2m, FeeAccountId = recoverTogether ? accounts[1] : accounts[0], Reason = "Transfer",
+        });
+        transfer.StatusCode.ShouldBe(HttpStatusCode.Created);
+        long id = (await BodyAsync(transfer)).GetProperty("id").GetInt64();
+        string route = cashbox + $"/transactions/{id}";
+        using var closed = await CloseAsync(owner, setup.ShiftId, recoverTogether ? 60m : 58m);
+        closed.StatusCode.ShouldBe(HttpStatusCode.OK);
+
+        await using var scope = CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var execution = Shift.Open(setup.BranchId, setup.TerminalId, setup.CashierId, Factory.Clock.UtcNow,
+            recoverTogether ? 60m : 58m);
+        db.Shifts.Add(execution);
+        await db.SaveChangesAsync(Token);
+        var request = new { FromShiftId = execution.Id, RecoverFee = recoverTogether, Reason = "Reverse transfer" };
+        using var reverse = await SendAsync(owner, route + "/reverse", "reverse-principal", request);
+        reverse.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var reversal = await BodyAsync(reverse);
+        reversal.GetProperty("originalTransactionId").GetInt64().ShouldBe(id);
+        using var replay = await SendAsync(owner, route + "/reverse", "reverse-principal", request);
+        replay.StatusCode.ShouldBe(HttpStatusCode.Created);
+        (await BodyAsync(replay)).GetProperty("id").GetInt64().ShouldBe(reversal.GetProperty("id").GetInt64());
+        using var duplicate = await SendAsync(owner, route + "/reverse", "reverse-duplicate", request);
+        duplicate.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+
+        var recovery = new { FromShiftId = execution.Id, Reason = "Provider refunded fee" };
+        if (!recoverTogether)
+        {
+            var mid = await db.MoneyAccounts.IgnoreQueryFilters().Where(a => a.Id == accounts[0])
+                .Select(a => a.Balance).SingleAsync(Token);
+            mid.ShouldBe(98m);
+            using var fee = await SendAsync(owner, route + "/fee-refund", "recover-fee", recovery);
+            fee.StatusCode.ShouldBe(HttpStatusCode.Created);
+        }
+
+        using var duplicateFee = await SendAsync(owner, route + "/fee-refund", "recover-fee-duplicate", recovery);
+        duplicateFee.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        var fees = await db.Expenses.IgnoreQueryFilters().Where(e => e.ExpenseKind == ExpenseKind.TransferFee)
+            .OrderBy(e => e.Id).ToListAsync(Token);
+        fees.Select(e => e.SignedAmount).ToArray().ShouldBe(new[] { 2m, -2m });
+        fees[1].ReversalOfExpenseId.ShouldBe(fees[0].Id);
+        (await db.MoneyTransactions.IgnoreQueryFilters().CountAsync(t => t.ReversalOfId == id, Token)).ShouldBe(1);
+        var balances = await db.MoneyAccounts.IgnoreQueryFilters().ToDictionaryAsync(a => a.Id, a => a.Balance, Token);
+        accounts.Select(accountId => balances[accountId]).ToArray().ShouldBe(new[] { 100m, 0m, 0m });
+        using var executionClose = await CloseAsync(owner, execution.Id, 100m);
+        executionClose.StatusCode.ShouldBe(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task Cashbox_transfer_replay_keeps_one_receipt_and_one_fee()
+    {
+        using var owner = await OwnerClientAsync();
+        var setup = await ArrangeAsync(openingCash: 0m);
+        var accounts = await EnableLedgerAsync(setup, wallets: true);
+        const string cashbox = "/api/v1/cashbox";
+        const string transfers = cashbox + "/transfers";
+        using var deposit = await SendAsync(owner, cashbox + "/deposits", "transfer-fund",
+            new { AccountId = accounts[0], setup.ShiftId, Amount = 100m, Reason = "Opening float" });
+        deposit.StatusCode.ShouldBe(HttpStatusCode.Created);
+
+        var order = new
+        {
+            FromAccountId = accounts[0], FromShiftId = setup.ShiftId, ToAccountId = accounts[1],
+            Amount = 40m, FeeAmount = 2m, FeeAccountId = accounts[1], Reason = "Fund first wallet",
+        };
+        using var wrongPayer = await SendAsync(owner, transfers, "transfer-third-payer",
+            order with { FeeAccountId = accounts[2] });
+        wrongPayer.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        using var first = await SendAsync(owner, transfers, "transfer-cash-wallet", order);
+        first.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var body = await BodyAsync(first);
+        body.GetProperty("number").GetString()!.ShouldStartWith("MT-");
+        body.GetProperty("entries").EnumerateArray().Select(e => e.GetProperty("signedAmount").GetDecimal())
+            .ToArray().ShouldBe(new[] { -40m, 40m, -2m });
+        using var replay = await SendAsync(owner, transfers, "transfer-cash-wallet", order);
+        replay.StatusCode.ShouldBe(HttpStatusCode.Created);
+        (await BodyAsync(replay)).GetProperty("id").GetInt64().ShouldBe(body.GetProperty("id").GetInt64());
+        using var changed = await SendAsync(owner, transfers, "transfer-cash-wallet", order with { Amount = 41m });
+        changed.StatusCode.ShouldBe(HttpStatusCode.UnprocessableEntity);
+
+        using var second = await SendAsync(owner, transfers, "transfer-wallet-wallet", new
+        {
+            FromAccountId = accounts[1], ToAccountId = accounts[2], Amount = 10m,
+            FeeAmount = 1m, FeeAccountId = accounts[1], Reason = "Fund second wallet",
+        });
+        second.StatusCode.ShouldBe(HttpStatusCode.Created);
+        using var third = await SendAsync(owner, transfers, "transfer-wallet-cash", new
+        {
+            FromAccountId = accounts[2], ToAccountId = accounts[0], ToShiftId = setup.ShiftId,
+            Amount = 5m, Reason = "Return cash",
+        });
+        third.StatusCode.ShouldBe(HttpStatusCode.Created);
+
+        using var closed = await CloseAsync(owner, setup.ShiftId, 65m);
+        closed.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await BodyAsync(closed)).GetProperty("expectedCash").GetDecimal().ShouldBe(65m);
+        using var refused = await SendAsync(owner, transfers, "transfer-after-close", order);
+        refused.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+
+        await using var scope = CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var balances = await db.MoneyAccounts.IgnoreQueryFilters().ToDictionaryAsync(a => a.Id, a => a.Balance, Token);
+        accounts.Select(id => balances[id]).ToArray().ShouldBe(new[] { 65m, 27m, 5m });
+        (await db.MoneyTransactions.IgnoreQueryFilters().CountAsync(t => t.Kind == MoneyTransactionKind.Transfer, Token))
+            .ShouldBe(3);
+        var fees = await db.Expenses.IgnoreQueryFilters().Where(e => e.ExpenseKind == ExpenseKind.TransferFee)
+            .OrderBy(e => e.Id).Select(e => e.SignedAmount).ToArrayAsync(Token);
+        fees.ShouldBe(new[] { 2m, 1m });
+    }
+
+    [Fact]
+    public async Task Wallet_lifecycle_preserves_identity_and_requires_a_zero_balance_to_stop()
+    {
+        using var owner = await OwnerClientAsync();
+        var setup = await ArrangeAsync(openingCash: 0m);
+        await EnableLedgerAsync(setup, wallets: false);
+        const string wallets = "/api/v1/wallets";
+        var request = new { PaymentMethodId = setup.Wallet, WalletKey = "  Counter-1  ", Name = "Wallet one" };
+        using var created = await SendAsync(owner, wallets, "wallet-create", request);
+        created.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var details = await BodyAsync(created);
+        long id = details.GetProperty("id").GetInt64();
+        string methodName = details.GetProperty("paymentMethodName").GetString()!;
+        details.GetProperty("walletKey").GetString().ShouldBe("Counter-1");
+        details.GetProperty("balance").GetDecimal().ShouldBe(0m);
+
+        using var replay = await SendAsync(owner, wallets, "wallet-create", request);
+        replay.StatusCode.ShouldBe(HttpStatusCode.Created);
+        (await BodyAsync(replay)).GetProperty("id").GetInt64().ShouldBe(id);
+        using var duplicate = await SendAsync(owner, wallets, "wallet-duplicate", request);
+        duplicate.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        using var wrongType = await SendAsync(owner, wallets, "wallet-cash-method",
+            new { PaymentMethodId = setup.Cash, WalletKey = "wrong", Name = "Cash" });
+        wrongType.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+
+        using var deposit = await SendAsync(owner, "/api/v1/cashbox/deposits", "wallet-fund",
+            new { AccountId = id, Amount = 10m, Reason = "Wallet float" });
+        deposit.StatusCode.ShouldBe(HttpStatusCode.Created);
+        using var fundedDisable = await owner.PutAsJsonAsync(wallets + $"/{id}",
+            new { Name = "Wallet renamed", IsActive = false }, Token);
+        fundedDisable.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+
+        async Task<bool> DisableMethodAsync()
+        {
+            await using var scope = CreateScope();
+            var service = scope.ServiceProvider.GetRequiredService<PaymentMethodService>();
+            var result = await service.UpdateAsync(setup.Wallet,
+                new() { Name = methodName, Kind = PaymentMethodKind.Wallet, IsActive = false }, Token);
+            if (result.IsFailure)
+            {
+                result.Error.Code.ShouldBe("finance_method_has_active_wallets");
+            }
+
+            return result.IsSuccess;
+        }
+
+        (await DisableMethodAsync()).ShouldBeFalse();
+        using var clear = await SendAsync(owner, "/api/v1/cashbox/withdrawals", "wallet-clear",
+            new { AccountId = id, Amount = 10m, Reason = "Clear float" });
+        clear.StatusCode.ShouldBe(HttpStatusCode.Created);
+        using var disabled = await owner.PutAsJsonAsync(wallets + $"/{id}",
+            new { Name = "Wallet renamed", IsActive = false }, Token);
+        disabled.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var updated = await BodyAsync(disabled);
+        updated.GetProperty("id").GetInt64().ShouldBe(id);
+        updated.GetProperty("walletKey").GetString().ShouldBe("Counter-1");
+        updated.GetProperty("paymentMethodId").GetInt32().ShouldBe(setup.Wallet);
+        (await DisableMethodAsync()).ShouldBeTrue();
+
+        using var refused = await owner.PutAsJsonAsync(wallets + $"/{id}",
+            new { Name = "Wallet renamed", IsActive = true }, Token);
+        refused.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        using var activeList = await owner.GetAsync(wallets, Token);
+        activeList.EnsureSuccessStatusCode();
+        (await BodyAsync(activeList)).GetArrayLength().ShouldBe(0);
+        using var archive = await owner.GetAsync(wallets + "?includeInactive=true", Token);
+        archive.EnsureSuccessStatusCode();
+        (await BodyAsync(archive))[0].GetProperty("name").GetString().ShouldBe("Wallet renamed");
+
+        using var statement = await owner.GetAsync($"/api/v1/cashbox/accounts/{id}/statement", Token);
+        statement.EnsureSuccessStatusCode();
+        var body = await BodyAsync(statement);
+        body.GetProperty("entries").GetProperty("totalCount").GetInt32().ShouldBe(2);
+        body.GetProperty("closingBalance").GetDecimal().ShouldBe(0m);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Cashbox_statement_and_manual_movements_preserve_the_signed_ledger(bool usePeriod)
+    {
+        using var owner = await OwnerClientAsync();
+        var setup = await ArrangeAsync(openingCash: 0m);
+        var id = (await EnableLedgerAsync(setup, wallets: false)).Single();
+        const string cashbox = "/api/v1/cashbox";
+        var depositRequest = new { AccountId = id, setup.ShiftId, Amount = 100m, Reason = "Float" };
+        using var deposit = await SendAsync(owner, cashbox + "/deposits", "cashbox-deposit", depositRequest);
+        deposit.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var receipt = await BodyAsync(deposit);
+        receipt.GetProperty("number").GetString()!.ShouldStartWith("MT-");
+        using var replay = await SendAsync(owner, cashbox + "/deposits", "cashbox-deposit", depositRequest);
+        replay.StatusCode.ShouldBe(HttpStatusCode.Created);
+        (await BodyAsync(replay)).GetProperty("id").GetInt64().ShouldBe(receipt.GetProperty("id").GetInt64());
+
+        var cutoff = Factory.Clock.UtcNow.AddMinutes(1);
+        Factory.Clock.Advance(TimeSpan.FromMinutes(2));
+        using var badShift = await SendAsync(owner, cashbox + "/withdrawals", "cashbox-missing-shift",
+            new { AccountId = id, Amount = 10m, Reason = "Missing shift" });
+        badShift.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        using var tooMuch = await SendAsync(owner, cashbox + "/withdrawals", "cashbox-insufficient",
+            new { AccountId = id, setup.ShiftId, Amount = 101m, Reason = "Above balance" });
+        tooMuch.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        (await BodyAsync(tooMuch)).GetProperty("code").GetString().ShouldBe("finance_insufficient_funds");
+        using var withdrawn = await SendAsync(owner, cashbox + "/withdrawals", "cashbox-withdraw",
+            new { AccountId = id, setup.ShiftId, Amount = 35m, Reason = "Return float" });
+        withdrawn.StatusCode.ShouldBe(HttpStatusCode.Created);
+
+        using var list = await owner.GetAsync(cashbox + "/drawers", Token);
+        list.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var drawer = (await BodyAsync(list))[0];
+        drawer.GetProperty("openShiftId").GetInt64().ShouldBe(setup.ShiftId);
+        drawer.GetProperty("balance").GetDecimal().ShouldBe(65m);
+
+        string start = Uri.EscapeDataString(cutoff.ToString("O", CultureInfo.InvariantCulture));
+        string filter = usePeriod ? $"&fromUtc={start}" : string.Empty;
+        using var statement = await owner.GetAsync(cashbox + $"/accounts/{id}/statement?pageSize=1" + filter, Token);
+        statement.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var body = await BodyAsync(statement);
+        body.GetProperty("openingBalance").GetDecimal().ShouldBe(usePeriod ? 100m : 0m);
+        body.GetProperty("inflow").GetDecimal().ShouldBe(usePeriod ? 0m : 100m);
+        body.GetProperty("outflow").GetDecimal().ShouldBe(35m);
+        body.GetProperty("closingBalance").GetDecimal().ShouldBe(65m);
+        var page = body.GetProperty("entries");
+        page.GetProperty("totalCount").GetInt32().ShouldBe(usePeriod ? 1 : 2);
+        page.GetProperty("items")[0].GetProperty("signedAmount").GetDecimal().ShouldBe(-35m);
+
+        using var closed = await CloseAsync(owner, setup.ShiftId, 65m);
+        closed.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await BodyAsync(closed)).GetProperty("expectedCash").GetDecimal().ShouldBe(65m);
+    }
+
+    [Theory]
+    [InlineData(5, 7)]
+    [InlineData(7, 5)]
+    public async Task Drawer_count_adjustments_set_the_balance_and_do_not_repeat_in_expected_cash(int first, int second)
+    {
+        using var owner = await OwnerClientAsync();
+        var setup = await ArrangeAsync(openingCash: 0m);
+        await EnableLedgerAsync(setup, wallets: false);
+        using var closed = await CloseAsync(owner, setup.ShiftId, first, "Verified closing count");
+        closed.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await BodyAsync(closed)).GetProperty("expectedCash").GetDecimal().ShouldBe(0m);
+
+        using var refused = await owner.PostAsJsonAsync("/api/v1/shifts/open",
+            new { setup.MachineKey, OpeningCash = second }, Token);
+        refused.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        using var opened = await owner.PostAsJsonAsync("/api/v1/shifts/open",
+            new { setup.MachineKey, OpeningCash = second, Notes = "Verified opening count" }, Token);
+        opened.StatusCode.ShouldBe(HttpStatusCode.Created);
+        long next = (await BodyAsync(opened)).GetProperty("id").GetInt64();
+        using var nextClosed = await CloseAsync(owner, next, second);
+        nextClosed.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await BodyAsync(nextClosed)).GetProperty("expectedCash").GetDecimal().ShouldBe(second);
+
+        await using var scope = CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var entries = await db.MoneyEntries.IgnoreQueryFilters().OrderBy(e => e.Id).ToListAsync(Token);
+        entries.Select(e => e.SignedAmount).ToArray().ShouldBe(new decimal[] { first, second - first });
+        entries.Select(e => e.ShiftId).ToArray().ShouldBe(new long?[] { setup.ShiftId, next });
+        (await db.MoneyAccounts.IgnoreQueryFilters().SingleAsync(Token)).Balance.ShouldBe(second);
     }
 
     [Theory]

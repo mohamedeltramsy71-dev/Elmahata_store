@@ -3,6 +3,7 @@ using Elmahata.Application.Abstractions;
 using Elmahata.Application.Activity;
 using Elmahata.Application.Authorization;
 using Elmahata.Application.Common;
+using Elmahata.Application.Finance;
 using Elmahata.Application.Terminals;
 using Elmahata.Domain.Common;
 using Elmahata.Domain.Identity;
@@ -19,33 +20,33 @@ public sealed class ShiftService
     private readonly IAppDbContext _context;
     private readonly IUserLock _userLock;
     private readonly IShiftRowLock _shiftRowLock;
-    private readonly IClock _clock;
     private readonly ICurrentUser _currentUser;
     private readonly IActivityLogger _activity;
     private readonly IShiftCashCalculator _calculator;
     private readonly PermissionService _permissions;
     private readonly ShiftReader _reader;
+    private readonly DrawerReconciliation _drawer;
 
     public ShiftService(
         IAppDbContext context,
         IUserLock userLock,
         IShiftRowLock shiftRowLock,
-        IClock clock,
         ICurrentUser currentUser,
         IActivityLogger activity,
         IShiftCashCalculator calculator,
         PermissionService permissions,
-        ShiftReader reader)
+        ShiftReader reader,
+        DrawerReconciliation drawer)
     {
         _context = context;
         _userLock = userLock;
         _shiftRowLock = shiftRowLock;
-        _clock = clock;
         _currentUser = currentUser;
         _activity = activity;
         _calculator = calculator;
         _permissions = permissions;
         _reader = reader;
+        _drawer = drawer;
     }
 
     private int UserId =>
@@ -79,7 +80,7 @@ public sealed class ShiftService
             }
 
             var key = request.MachineKey.Trim();
-            var terminal = await _context.Terminals
+            var terminal = await _context.Terminals.AsNoTracking()
                 .SingleOrDefaultAsync(item => item.MachineKey == key, cancellationToken);
 
             // The branch is read again, because the token may still name a former one.
@@ -111,6 +112,24 @@ public sealed class ShiftService
                 return Result<ShiftDetails>.Failure(ShiftErrors.AlreadyOpen);
             }
 
+            if (await _drawer.IsActiveAsync(terminal.BranchId, cancellationToken))
+            {
+                int terminalId = terminal.Id;
+                int branchId = terminal.BranchId;
+                await _drawer.LockTerminalAsync(terminalId, cancellationToken);
+                terminal = await _context.Terminals.AsNoTracking().SingleOrDefaultAsync(
+                    item => item.Id == terminalId && item.MachineKey == key && item.BranchId == branchId, cancellationToken);
+                if (terminal is null)
+                {
+                    return Result<ShiftDetails>.Failure(TerminalErrors.NotFound);
+                }
+
+                if (!terminal.IsActive)
+                {
+                    return Result<ShiftDetails>.Failure(ShiftErrors.TerminalInactive);
+                }
+            }
+
             if (await _context.Shifts.AnyAsync(
                 item => item.TerminalId == terminal.Id && item.Status == ShiftStatus.Open,
                 cancellationToken))
@@ -118,16 +137,24 @@ public sealed class ShiftService
                 return Result<ShiftDetails>.Failure(ShiftErrors.TerminalBusy);
             }
 
+            var drawer = await _drawer.PrepareAsync(terminal.BranchId, terminal.Id, userId, openingCash,
+                request.Notes?.Trim(), cancellationToken, newDrawerName: terminal.Name);
+            if (drawer.IsFailure)
+            {
+                return Result<ShiftDetails>.Failure(drawer.Error);
+            }
+
             var shift = Shift.Open(
                 terminal.BranchId,
                 terminal.Id,
                 userId,
-                _clock.UtcNow,
+                drawer.Value.AtUtc,
                 openingCash);
 
             // Two saves in one transaction, because the record needs the id of the new shift.
             _context.Shifts.Add(shift);
             await _context.SaveChangesAsync(cancellationToken);
+            await _drawer.PostAsync(drawer.Value, shift, userId, cancellationToken);
             Record(
                 ActivityActions.ShiftOpened,
                 shift,
@@ -186,7 +213,15 @@ public sealed class ShiftService
                 return Result<ShiftDetails>.Failure(ShiftErrors.CloseNoteRequired);
             }
 
-            shift.Close(userId, _clock.UtcNow, expected, actualCash, request.Notes);
+            var drawer = await _drawer.PrepareAsync(shift.BranchId, shift.TerminalId, userId, actualCash,
+                count.Notes, cancellationToken, expected);
+            if (drawer.IsFailure)
+            {
+                return Result<ShiftDetails>.Failure(drawer.Error);
+            }
+
+            shift.Close(userId, drawer.Value.AtUtc, expected, actualCash, request.Notes);
+            await _drawer.PostAsync(drawer.Value, shift, userId, cancellationToken);
             Record(ActivityActions.ShiftClosed, shift, count);
             await _context.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);

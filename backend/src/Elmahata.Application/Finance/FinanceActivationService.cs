@@ -141,7 +141,14 @@ public sealed class FinanceActivationService(IAppDbContext db, IFinanceRowLocks 
         }
 
         var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var methods = await db.PaymentMethods.Where(p => p.IsActive && p.Kind == PaymentMethodKind.Wallet)
+        var requestedMethods = opening.Wallets.Select(w => w.PaymentMethodId).Distinct().Order().ToArray();
+        foreach (int methodId in requestedMethods)
+        {
+            await locks.WalletMethodAsync(methodId, token);
+        }
+
+        var methods = await db.PaymentMethods.Where(p =>
+                requestedMethods.Contains(p.Id) && p.IsActive && p.Kind == PaymentMethodKind.Wallet)
             .Select(p => p.Id).ToListAsync(token);
         foreach (var wallet in opening.Wallets)
         {
