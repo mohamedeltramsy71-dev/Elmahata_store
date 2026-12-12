@@ -7,6 +7,8 @@ public class SaleReturnUnit
 
     public SaleReturnLine ReturnLine { get; init; } = null!;
 
+    public long OriginalSaleLineId { get; init; }
+
     public long SaleLineUnitId { get; init; }
 
     public SaleLineUnit SaleLineUnit { get; init; } = null!;

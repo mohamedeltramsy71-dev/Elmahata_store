@@ -323,7 +323,6 @@ public class SerialUnitsConcurrencyTests : DatabaseTest
                 if (moved.IsSuccess)
                 {
                     unit.Status = ProductUnitStatus.Sold;
-                    unit.SaleLineId = 5;
                     unit.SoldAtUtc = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
                     await context.SaveChangesAsync(Token);
                 }

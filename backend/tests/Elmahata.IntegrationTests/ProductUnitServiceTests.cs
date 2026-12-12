@@ -899,7 +899,6 @@ public class ProductUnitServiceTests : DatabaseTest
 
         if (status == ProductUnitStatus.Sold)
         {
-            unit.SaleLineId = 5;
             unit.SoldAtUtc = new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc);
         }
 

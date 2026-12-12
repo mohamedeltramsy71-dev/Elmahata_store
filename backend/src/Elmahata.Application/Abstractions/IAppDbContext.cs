@@ -10,6 +10,7 @@ using Elmahata.Domain.Numbering;
 using Elmahata.Domain.Payments;
 using Elmahata.Domain.Printing;
 using Elmahata.Domain.Purchasing;
+using Elmahata.Domain.Sales;
 using Elmahata.Domain.Settings;
 using Elmahata.Domain.Shifts;
 using Elmahata.Domain.Suppliers;
@@ -121,6 +122,32 @@ public interface IAppDbContext
     DbSet<PurchaseReturnUnit> PurchaseReturnUnits { get; }
 
     DbSet<SupplierPayment> SupplierPayments { get; }
+
+    DbSet<Customer> Customers { get; }
+
+    DbSet<CustomerBranchBalance> CustomerBranchBalances { get; }
+
+    DbSet<CustomerEntry> CustomerEntries { get; }
+
+    DbSet<CustomerPayment> CustomerPayments { get; }
+
+    DbSet<DamagedStockLevel> DamagedStockLevels { get; }
+
+    DbSet<SaleInvoice> SaleInvoices { get; }
+
+    DbSet<SaleInvoiceLine> SaleInvoiceLines { get; }
+
+    DbSet<SaleLineUnit> SaleLineUnits { get; }
+
+    DbSet<SaleReturn> SaleReturns { get; }
+
+    DbSet<SaleReturnLine> SaleReturnLines { get; }
+
+    DbSet<SaleReturnUnit> SaleReturnUnits { get; }
+
+    DbSet<Exchange> Exchanges { get; }
+
+    DbSet<SaleCancellation> SaleCancellations { get; }
 
     /// <summary>Gives access to transactions.</summary>
     DatabaseFacade Database { get; }

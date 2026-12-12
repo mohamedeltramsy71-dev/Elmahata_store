@@ -1,8 +1,8 @@
 /*
   Creates the runtime login of the API with the minimum permissions, and forbids it from
-  changing or deleting append-only ledgers (ActivityLogs, StockMovements, SupplierEntries).
+  changing or deleting append-only ledgers (ActivityLogs, StockMovements, SupplierEntries, CustomerEntries).
 
-  Run it AFTER the migrations (ActivityLogs, StockMovements and SupplierEntries must exist),
+  Run it AFTER the migrations (ActivityLogs, StockMovements, SupplierEntries and CustomerEntries must exist),
   with an account that can create logins.
   No secret lives in this file: the names and the password come from sqlcmd variables.
 
@@ -48,6 +48,10 @@ GO
 DENY UPDATE, DELETE ON OBJECT::[dbo].[SupplierEntries] TO [$(AppLogin)];
 GO
 
+-- The customer ledger is append only.
+DENY UPDATE, DELETE ON OBJECT::[dbo].[CustomerEntries] TO [$(AppLogin)];
+GO
+
 -- Check that the result is what we meant.
 EXECUTE AS USER = N'$(AppLogin)';
 SELECT
@@ -60,6 +64,9 @@ SELECT
     HAS_PERMS_BY_NAME(N'dbo.SupplierEntries', N'OBJECT', N'INSERT') AS CanInsertSupplierEntries,
     HAS_PERMS_BY_NAME(N'dbo.SupplierEntries', N'OBJECT', N'UPDATE') AS CanUpdateSupplierEntries,
     HAS_PERMS_BY_NAME(N'dbo.SupplierEntries', N'OBJECT', N'DELETE') AS CanDeleteSupplierEntries,
+    HAS_PERMS_BY_NAME(N'dbo.CustomerEntries', N'OBJECT', N'INSERT') AS CanInsertCustomerEntries,
+    HAS_PERMS_BY_NAME(N'dbo.CustomerEntries', N'OBJECT', N'UPDATE') AS CanUpdateCustomerEntries,
+    HAS_PERMS_BY_NAME(N'dbo.CustomerEntries', N'OBJECT', N'DELETE') AS CanDeleteCustomerEntries,
     HAS_PERMS_BY_NAME(N'dbo.Users', N'OBJECT', N'UPDATE') AS CanUpdateUsers,
     HAS_PERMS_BY_NAME(DB_NAME(), N'DATABASE', N'CREATE TABLE') AS CanCreateTables;
 REVERT;
