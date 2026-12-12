@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using ClosedXML.Excel;
 using Elmahata.Application.Sales;
+using Elmahata.Domain.Branches;
 using Elmahata.Domain.Catalog;
 using Elmahata.Domain.Customers;
 using Elmahata.Domain.Identity;
@@ -303,6 +304,91 @@ public sealed class SalePostingTests : CatalogTestBase
         shareBytes.AsSpan().StartsWith("%PDF-"u8).ShouldBeTrue();
         (await db.SaleInvoices.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(2);
         (await db.CustomerPayments.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task Invoice_actions_enforce_branch_scope_and_do_not_grant_export_or_cost_with_view()
+    {
+        using var owner = await OwnerClientAsync();
+        var setup = await ArrangeAsync();
+        using var posted = await PostAsync(owner, AnonCash(setup, 100m), "branch-sale");
+        posted.StatusCode.ShouldBe(HttpStatusCode.Created);
+        long id = (await BodyAsync(posted)).GetProperty("id").GetInt64();
+
+        await using var scope = CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var otherBranch = new Branch { Name = "Other sales branch" };
+        db.Branches.Add(otherBranch);
+        await db.SaveChangesAsync(Token);
+
+        var local = await StaffAsync(setup.BranchId);
+        await SetPermissionAsync(local.Id, "Invoices.View", PermissionEffect.Allow);
+        await SetPermissionAsync(local.Id, "Reports.View", PermissionEffect.Allow);
+        await SetPermissionAsync(local.Id, "Reports.ViewProfit", PermissionEffect.Allow);
+        using var localClient = ClientOf(local);
+        using var visible = await localClient.GetAsync($"{Sales}/{id}", Token);
+        visible.StatusCode.ShouldBe(HttpStatusCode.OK);
+        using var noExport = await localClient.GetAsync(Sales + "/export/xlsx", Token);
+        noExport.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        using var noCost = await localClient.GetAsync("/api/v1/sale-movement", Token);
+        noCost.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+
+        var outsider = await StaffAsync(otherBranch.Id);
+        foreach (string permission in new[] { "Invoices.View", "Invoices.Export", "Invoices.Print", "Warranties.View" })
+        {
+            await SetPermissionAsync(outsider.Id, permission, PermissionEffect.Allow);
+        }
+
+        using var outsideClient = ClientOf(outsider);
+        foreach (string suffix in new[] { "", "/receipt", "/receipt/pdf", "/warranty" })
+        {
+            using var hidden = await outsideClient.GetAsync($"{Sales}/{id}{suffix}", Token);
+            hidden.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        }
+
+        using var otherExport = await outsideClient.GetAsync($"{Sales}/export/xlsx?branchId={setup.BranchId}", Token);
+        otherExport.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+
+        async Task<User> StaffAsync(int branchId)
+        {
+            var staff = await AddStaffAsync(UserType.DesktopStaff);
+            var attached = await db.Users.SingleAsync(item => item.Id == staff.Id, Token);
+            attached.BranchId = branchId;
+            await db.SaveChangesAsync(Token);
+            return attached;
+        }
+    }
+
+    [Fact]
+    public async Task Invoice_list_and_excel_export_split_sales_at_cairo_midnight()
+    {
+        // At 22:00 UTC on this winter date, Cairo changes from January 14 to January 15.
+        var beforeMidnight = new DateTime(2027, 1, 14, 21, 58, 0, DateTimeKind.Utc);
+        Factory.Clock.Advance(beforeMidnight - Factory.Clock.UtcNow);
+        using var owner = await OwnerClientAsync();
+        var setup = await ArrangeAsync();
+        using var before = await PostAsync(owner, AnonCash(setup, 100m), "before-cairo-midnight");
+        before.StatusCode.ShouldBe(HttpStatusCode.Created);
+        string first = (await BodyAsync(before)).GetProperty("number").GetString()!;
+
+        Factory.Clock.Advance(TimeSpan.FromMinutes(4));
+        using var after = await PostAsync(owner, AnonCash(setup, 100m), "after-cairo-midnight");
+        after.StatusCode.ShouldBe(HttpStatusCode.Created);
+        string second = (await BodyAsync(after)).GetProperty("number").GetString()!;
+
+        using var today = await owner.GetAsync(Sales, Token);
+        today.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var page = (await BodyAsync(today)).GetProperty("invoices");
+        page.GetProperty("totalCount").GetInt32().ShouldBe(1);
+        page.GetProperty("items")[0].GetProperty("number").GetString().ShouldBe(second);
+
+        using var export = await owner.GetAsync(Sales + "/export/xlsx?from=2027-01-14&to=2027-01-14", Token);
+        export.StatusCode.ShouldBe(HttpStatusCode.OK);
+        using var stream = await export.Content.ReadAsStreamAsync(Token);
+        using var workbook = new XLWorkbook(stream);
+        var sheet = workbook.Worksheet(1);
+        sheet.LastRowUsed()!.RowNumber().ShouldBe(2);
+        sheet.Cell(2, 1).GetString().ShouldBe(first);
     }
 
     private async Task<Checkout> ArrangeAsync(decimal price = 100m, int quantity = 2, int reserved = 0, bool serialTracked = false)
