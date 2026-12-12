@@ -1,19 +1,19 @@
-# هيكل المشروع: المجموعات 1 (الأساس) و2 (المنتجات والمخزون) و3 (الموردون والمشتريات)
+# هيكل المشروع — المجموعات 1 إلى 4
 
-> مأخوذ من `git ls-files` بتاريخ 2026-12-11 (630 ملفاً متتبَّعاً، بدون `bin` و`obj`). لا تحتوي على أي أسرار.
+> جرد الملفات المتتبَّعة عند إقفال المجموعة 4. الإجمالي 730 ملفاً.
 
 ## 1. نظرة عامة
 
 | المجلد | الغرض | عدد الملفات |
 | --- | --- | --- |
-| `backend/src/Elmahata.Domain/` | الكيانات والقواعد البسيطة، بلا اعتماد على أي طبقة | 76 |
-| `backend/src/Elmahata.Application/` | منطق العمل والخدمات والواجهات (يعتمد على Domain وEF Core فقط) | 225 |
-| `backend/src/Elmahata.Infrastructure/` | قاعدة البيانات والـ Migrations والأمان والترقيم (يعتمد على Application) | 57 |
-| `backend/src/Elmahata.API/` | الـ Controllers وإعدادات الـ Middleware والأمان (نقطة التشغيل) | 93 |
-| `backend/tests/Elmahata.UnitTests/` | اختبارات الوحدات | 41 |
+| `backend/src/Elmahata.Domain/` | الكيانات والقواعد البسيطة، بلا اعتماد على أي طبقة | 103 |
+| `backend/src/Elmahata.Application/` | منطق العمل والخدمات والواجهات (يعتمد على Domain وEF Core فقط) | 260 |
+| `backend/src/Elmahata.Infrastructure/` | قاعدة البيانات والـ Migrations والأمان والترقيم (يعتمد على Application) | 74 |
+| `backend/src/Elmahata.API/` | الـ Controllers وإعدادات الـ Middleware والأمان (نقطة التشغيل) | 100 |
+| `backend/tests/Elmahata.UnitTests/` | اختبارات الوحدات | 45 |
 | `backend/tests/Elmahata.ArchitectureTests/` | الاختبارات المعمارية | 8 |
-| `backend/tests/Elmahata.IntegrationTests/` | اختبارات التكامل على SQL Server | 100 |
-| `docs/` | الوثائق وملفات النشر | 20 |
+| `backend/tests/Elmahata.IntegrationTests/` | اختبارات التكامل على SQL Server | 107 |
+| `docs/` | الوثائق وملفات النشر | 23 |
 | `.github/` | خط CI | 1 |
 
 اتجاه الاعتماد: `Domain` ← `Application` ← `Infrastructure` ← `API`. يفرضه الاختبار المعماري `LayerDependencyTests`.
@@ -49,6 +49,9 @@ Elmahata_store/
 │   │   │   │   ├── BrandsController.cs
 │   │   │   │   ├── CategoriesController.cs
 │   │   │   │   ├── CodesController.cs
+│   │   │   │   ├── CustomerPaymentsController.cs
+│   │   │   │   ├── CustomersController.cs
+│   │   │   │   ├── ExchangesController.cs
 │   │   │   │   ├── ImportsController.cs
 │   │   │   │   ├── PaymentMethodsController.cs
 │   │   │   │   ├── PermissionsController.cs
@@ -57,6 +60,9 @@ Elmahata_store/
 │   │   │   │   ├── PurchaseInvoicesController.cs
 │   │   │   │   ├── PurchaseReturnsController.cs
 │   │   │   │   ├── RolesController.cs
+│   │   │   │   ├── SaleInvoicesController.cs
+│   │   │   │   ├── SaleMovementController.cs
+│   │   │   │   ├── SaleReturnsController.cs
 │   │   │   │   ├── SerialUnitsController.cs
 │   │   │   │   ├── SettingsController.cs
 │   │   │   │   ├── ShiftsController.cs
@@ -107,6 +113,8 @@ Elmahata_store/
 │   │   │   │   └── launchSettings.json
 │   │   │   ├── Purchasing/
 │   │   │   │   └── PurchasingRegistration.cs
+│   │   │   ├── Sales/
+│   │   │   │   └── SalesRegistration.cs
 │   │   │   ├── Security/
 │   │   │   │   ├── AllowBeforePasswordChangeAttribute.cs
 │   │   │   │   ├── ClaimsPrincipalExtensions.cs
@@ -154,13 +162,16 @@ Elmahata_store/
 │   │   │   │   ├── IBusinessCalendarProvider.cs
 │   │   │   │   ├── IClock.cs
 │   │   │   │   ├── ICurrentUser.cs
+│   │   │   │   ├── ICustomerBalanceLock.cs
 │   │   │   │   ├── IDatabasePing.cs
 │   │   │   │   ├── IPasswordHasher.cs
 │   │   │   │   ├── IPiiProtector.cs
 │   │   │   │   ├── IRefreshTokenGenerator.cs
 │   │   │   │   ├── IRequestOrigin.cs
+│   │   │   │   ├── ISaleInvoiceLock.cs
 │   │   │   │   ├── ISaveConflictDetector.cs
 │   │   │   │   ├── ISerialLock.cs
+│   │   │   │   ├── IShiftRowLock.cs
 │   │   │   │   ├── IStockRowLock.cs
 │   │   │   │   ├── ISupplierBalanceLock.cs
 │   │   │   │   ├── ITemporaryPasswordGenerator.cs
@@ -248,6 +259,14 @@ Elmahata_store/
 │   │   │   │   ├── Result.cs
 │   │   │   │   ├── ResultOfT.cs
 │   │   │   │   └── ValidationMessages.cs
+│   │   │   ├── Customers/
+│   │   │   │   ├── CustomerDetails.cs
+│   │   │   │   ├── CustomerLedgerWriter.cs
+│   │   │   │   ├── CustomerPaymentModels.cs
+│   │   │   │   ├── CustomerPaymentService.cs
+│   │   │   │   ├── CustomerRequests.cs
+│   │   │   │   ├── CustomerService.cs
+│   │   │   │   └── CustomerStatementReader.cs
 │   │   │   ├── Idempotency/
 │   │   │   │   ├── IdempotencyDecision.cs
 │   │   │   │   ├── IdempotencyOutcome.cs
@@ -304,6 +323,7 @@ Elmahata_store/
 │   │   │   │   ├── SupplierPaymentModels.cs
 │   │   │   │   ├── SupplierPaymentReader.cs
 │   │   │   │   ├── SupplierPaymentService.cs
+│   │   │   │   ├── SupplierPaymentShiftLock.cs
 │   │   │   │   ├── SupplierReportModels.cs
 │   │   │   │   └── SupplierReportReader.cs
 │   │   │   ├── Roles/
@@ -313,6 +333,31 @@ Elmahata_store/
 │   │   │   │   ├── RoleResponses.cs
 │   │   │   │   ├── RoleService.cs
 │   │   │   │   └── RoleSnapshot.cs
+│   │   │   ├── Sales/
+│   │   │   │   ├── CashierDetails.cs
+│   │   │   │   ├── CashierItemReader.cs
+│   │   │   │   ├── CashierRequests.cs
+│   │   │   │   ├── CashierStockReader.cs
+│   │   │   │   ├── ISaleDocumentFiles.cs
+│   │   │   │   ├── PostedSale.cs
+│   │   │   │   ├── PostSaleRequest.cs
+│   │   │   │   ├── SaleCancellationService.cs
+│   │   │   │   ├── SaleCorrectionLocks.cs
+│   │   │   │   ├── SaleCorrectionModels.cs
+│   │   │   │   ├── SaleDocumentReader.cs
+│   │   │   │   ├── SaleInvoiceQueries.cs
+│   │   │   │   ├── SaleInvoiceReader.cs
+│   │   │   │   ├── SaleMovementReader.cs
+│   │   │   │   ├── SalePostingPayments.cs
+│   │   │   │   ├── SalePostingService.cs
+│   │   │   │   ├── SalePreviewService.cs
+│   │   │   │   ├── SaleRefundWriter.cs
+│   │   │   │   ├── SaleReportScope.cs
+│   │   │   │   ├── SaleReturnPreparation.cs
+│   │   │   │   ├── SaleReturnService.cs
+│   │   │   │   ├── SaleReturnStockWriter.cs
+│   │   │   │   ├── SaleShiftResolver.cs
+│   │   │   │   └── SaleStockReader.cs
 │   │   │   ├── Security/
 │   │   │   │   └── TokenClaims.cs
 │   │   │   ├── Settings/
@@ -326,7 +371,7 @@ Elmahata_store/
 │   │   │   │   └── SettingsService.cs
 │   │   │   ├── Shifts/
 │   │   │   │   ├── IShiftCashCalculator.cs
-│   │   │   │   ├── OpeningShiftCashCalculator.cs
+│   │   │   │   ├── ShiftCashCalculator.cs
 │   │   │   │   ├── ShiftCloseAttempt.cs
 │   │   │   │   ├── ShiftCount.cs
 │   │   │   │   ├── ShiftDetails.cs
@@ -418,8 +463,18 @@ Elmahata_store/
 │   │   │   │   ├── ISoftDelete.cs
 │   │   │   │   └── Money.cs
 │   │   │   ├── Customers/
+│   │   │   │   ├── Customer.cs
 │   │   │   │   ├── CustomerAccount.cs
-│   │   │   │   └── CustomerPasswordReset.cs
+│   │   │   │   ├── CustomerBranchBalance.cs
+│   │   │   │   ├── CustomerEntry.cs
+│   │   │   │   ├── CustomerEntryKind.cs
+│   │   │   │   ├── CustomerLedgerRules.cs
+│   │   │   │   ├── CustomerPasswordReset.cs
+│   │   │   │   ├── CustomerPayment.cs
+│   │   │   │   ├── CustomerPaymentDirection.cs
+│   │   │   │   ├── CustomerPaymentPurpose.cs
+│   │   │   │   ├── CustomerPaymentRules.cs
+│   │   │   │   └── EgyptianPhone.cs
 │   │   │   ├── Idempotency/
 │   │   │   │   └── IdempotencyKey.cs
 │   │   │   ├── Identity/
@@ -438,6 +493,7 @@ Elmahata_store/
 │   │   │   ├── Imports/
 │   │   │   │   └── ImportBatch.cs
 │   │   │   ├── Inventory/
+│   │   │   │   ├── DamagedStockLevel.cs
 │   │   │   │   ├── InventoryEnums.cs
 │   │   │   │   ├── ProductUnit.cs
 │   │   │   │   ├── SerialNumber.cs
@@ -471,6 +527,23 @@ Elmahata_store/
 │   │   │   │   ├── PurchaseReturnUnit.cs
 │   │   │   │   ├── PurchasingEnums.cs
 │   │   │   │   └── SupplierPayment.cs
+│   │   │   ├── Sales/
+│   │   │   │   ├── Exchange.cs
+│   │   │   │   ├── SaleCalculator.cs
+│   │   │   │   ├── SaleCancellation.cs
+│   │   │   │   ├── SaleDiscountMode.cs
+│   │   │   │   ├── SaleDiscountSource.cs
+│   │   │   │   ├── SaleInvoice.cs
+│   │   │   │   ├── SaleInvoiceLine.cs
+│   │   │   │   ├── SaleInvoiceStatus.cs
+│   │   │   │   ├── SaleLineUnit.cs
+│   │   │   │   ├── SaleReturn.cs
+│   │   │   │   ├── SaleReturnCalculator.cs
+│   │   │   │   ├── SaleReturnDisposition.cs
+│   │   │   │   ├── SaleReturnLine.cs
+│   │   │   │   ├── SaleReturnUnit.cs
+│   │   │   │   ├── SaleSettlement.cs
+│   │   │   │   └── SalesMoney.cs
 │   │   │   ├── Settings/
 │   │   │   │   └── AppSetting.cs
 │   │   │   ├── Shifts/
@@ -488,6 +561,12 @@ Elmahata_store/
 │   │   │   │   └── Terminal.cs
 │   │   │   └── Elmahata.Domain.csproj
 │   │   └── Elmahata.Infrastructure/
+│   │       ├── Exports/
+│   │       │   ├── Fonts/
+│   │       │   │   ├── DejaVuSans-Bold.ttf
+│   │       │   │   ├── DejaVuSans.ttf
+│   │       │   │   └── LICENSE-DejaVu.txt
+│   │       │   └── SaleDocumentFiles.cs
 │   │       ├── Imports/
 │   │       │   ├── ClosedXmlProductSheetReader.cs
 │   │       │   ├── ClosedXmlProductSheetTemplate.cs
@@ -499,6 +578,7 @@ Elmahata_store/
 │   │       │   │   ├── AuditConfigurations.cs
 │   │       │   │   ├── CatalogConfigurations.cs
 │   │       │   │   ├── CustomerConfigurations.cs
+│   │       │   │   ├── CustomerLedgerConfigurations.cs
 │   │       │   │   ├── IdentityConfigurations.cs
 │   │       │   │   ├── ImportConfigurations.cs
 │   │       │   │   ├── InventoryConfigurations.cs
@@ -506,6 +586,7 @@ Elmahata_store/
 │   │       │   │   ├── OrganizationConfigurations.cs
 │   │       │   │   ├── PrintingConfigurations.cs
 │   │       │   │   ├── PurchasingConfigurations.cs
+│   │       │   │   ├── SalesConfigurations.cs
 │   │       │   │   ├── SignInColumns.cs
 │   │       │   │   └── SuppliersConfigurations.cs
 │   │       │   ├── Interceptors/
@@ -527,15 +608,26 @@ Elmahata_store/
 │   │       │   │   ├── 20261205135730_AddCatalogAndInventory.Designer.cs
 │   │       │   │   ├── 20261211112241_AddSuppliersAndPurchasing.cs
 │   │       │   │   ├── 20261211112241_AddSuppliersAndPurchasing.Designer.cs
+│   │       │   │   ├── 20261211232948_AddCustomersAndSales.cs
+│   │       │   │   ├── 20261211232948_AddCustomersAndSales.Designer.cs
+│   │       │   │   ├── 20261212005809_SnapshotCustomerPaymentMethod.cs
+│   │       │   │   ├── 20261212005809_SnapshotCustomerPaymentMethod.Designer.cs
+│   │       │   │   ├── 20261212013430_SnapshotSupplierPaymentKind.cs
+│   │       │   │   ├── 20261212013430_SnapshotSupplierPaymentKind.Designer.cs
+│   │       │   │   ├── 20261212021127_EnableDamagedSaleReturns.cs
+│   │       │   │   ├── 20261212021127_EnableDamagedSaleReturns.Designer.cs
 │   │       │   │   └── AppDbContextModelSnapshot.cs
 │   │       │   ├── Seeding/
 │   │       │   │   └── DatabaseSeeder.cs
 │   │       │   ├── AppDbContext.cs
 │   │       │   ├── ConnectionStringPolicy.cs
+│   │       │   ├── CustomerBalanceLock.cs
 │   │       │   ├── DatabasePing.cs
 │   │       │   ├── DesignTimeDbContextFactory.cs
+│   │       │   ├── SaleInvoiceLock.cs
 │   │       │   ├── SaveConflictDetector.cs
 │   │       │   ├── SerialLock.cs
+│   │       │   ├── ShiftRowLock.cs
 │   │       │   ├── StockRowLock.cs
 │   │       │   ├── SupplierBalanceLock.cs
 │   │       │   └── UserRowLock.cs
@@ -594,10 +686,13 @@ Elmahata_store/
 │   │   │   ├── BrandTests.cs
 │   │   │   ├── BrowserSecurityTests.cs
 │   │   │   ├── BusinessCalendarProviderTests.cs
+│   │   │   ├── CashierDraftTests.cs
 │   │   │   ├── CatalogConstraintTests.cs
 │   │   │   ├── CatalogTestBase.cs
 │   │   │   ├── CategoryTests.cs
 │   │   │   ├── ClientVersionTests.cs
+│   │   │   ├── CustomerPaymentsAndDrawerTests.cs
+│   │   │   ├── CustomersAndSalesUpgradeTests.cs
 │   │   │   ├── DatabaseResetTests.cs
 │   │   │   ├── DatabaseSeederTests.cs
 │   │   │   ├── DateHandlingTests.cs
@@ -606,6 +701,7 @@ Elmahata_store/
 │   │   │   ├── ErrorHandlingTests.cs
 │   │   │   ├── Group2GateTests.cs
 │   │   │   ├── Group3GateTests.cs
+│   │   │   ├── Group4GateTests.cs
 │   │   │   ├── HealthTests.cs
 │   │   │   ├── HttpCurrentUserTests.cs
 │   │   │   ├── IdempotencyTests.cs
@@ -633,6 +729,9 @@ Elmahata_store/
 │   │   │   ├── PurchaseReturnTests.cs
 │   │   │   ├── RateLimitTests.cs
 │   │   │   ├── RoleManagementTests.cs
+│   │   │   ├── SaleCorrectionTests.cs
+│   │   │   ├── SalePostingTests.cs
+│   │   │   ├── SalesPersistenceTests.cs
 │   │   │   ├── SaveConflictDetectorTests.cs
 │   │   │   ├── SerialLockTests.cs
 │   │   │   ├── SerialStockGuardTests.cs
@@ -675,12 +774,16 @@ Elmahata_store/
 │   │       │   └── MillimetersAttributeTests.cs
 │   │       ├── Domain/
 │   │       │   ├── AttributesKeyTests.cs
+│   │       │   ├── CustomerLedgerRulesTests.cs
 │   │       │   ├── EgyptianNationalIdTests.cs
+│   │       │   ├── EgyptianPhoneTests.cs
 │   │       │   ├── LoginLockoutTests.cs
 │   │       │   ├── MoneyTests.cs
 │   │       │   ├── PasswordPolicyTests.cs
 │   │       │   ├── PurchasingRulesTests.cs
 │   │       │   ├── RefreshTokenTests.cs
+│   │       │   ├── SaleCalculatorTests.cs
+│   │       │   ├── SaleReturnCalculatorTests.cs
 │   │       │   ├── SearchNormalizerTests.cs
 │   │       │   ├── SerialNumberTests.cs
 │   │       │   ├── ShiftTests.cs
@@ -734,6 +837,7 @@ Elmahata_store/
 │   │   └── 0007-lock-order-and-numbering.md
 │   ├── deploy/
 │   │   ├── sql/
+│   │   │   ├── 00-group4-legacy-review.sql
 │   │   │   └── 01-app-login.sql
 │   │   ├── backup.ps1
 │   │   ├── build-bundle.ps1
@@ -743,9 +847,11 @@ Elmahata_store/
 │   ├── erd/
 │   │   ├── ERD-01-Foundation.md
 │   │   ├── ERD-02-Products-Inventory.md
-│   │   └── ERD-03-Suppliers-Purchasing.md
+│   │   ├── ERD-03-Suppliers-Purchasing.md
+│   │   └── ERD-04-Customers-Sales.md
 │   ├── plans/
-│   │   └── PLAN-01-Foundation.md
+│   │   ├── PLAN-01-Foundation.md
+│   │   └── PLAN-04-Customers-Sales.md
 │   ├── PROJECT-STATE.md
 │   ├── PROJECT-STRUCTURE.md
 │   └── v4.pdf
@@ -1872,7 +1978,7 @@ Elmahata_store/
 
 | الملف | الوصف |
 | --- | --- |
-| `01-app-login.sql` | حساب التشغيل بصلاحيات أدنى وDENY على ActivityLogs وStockMovements وSupplierEntries |
+| `01-app-login.sql` | حساب التشغيل بصلاحيات أدنى وDENY على ActivityLogs وStockMovements وSupplierEntries وCustomerEntries |
 
 ### `docs/erd/`
 
@@ -1887,6 +1993,19 @@ Elmahata_store/
 | الملف | الوصف |
 | --- | --- |
 | `PLAN-01-Foundation.md` | خطة المجموعة 1 |
+
+### ملفات المجموعة 4
+
+| المسار | المسؤولية |
+| --- | --- |
+| `backend/src/Elmahata.Domain/Customers/` و`Sales/` | العميل والدفتر والفواتير والمرتجعات والاستبدال وحساباتها. |
+| `backend/src/Elmahata.Application/Customers/` و`Sales/` | ملف العميل وكشف الحساب والسندات، تجهيز البيع وترحيله وتصحيحه واستعلاماته. |
+| `backend/src/Elmahata.API/Controllers/` | `CustomersController` و`CustomerPaymentsController` و`SaleInvoicesController` و`SaleReturnsController` و`ExchangesController` و`SaleMovementController`. |
+| `backend/src/Elmahata.Infrastructure/Persistence/` | ترحيلات العملاء والمبيعات، إعدادات الجداول، الأقفال وعزل الفرع. |
+| `backend/src/Elmahata.Infrastructure/Exports/` | إنتاج Excel وPDF وخطوط التقرير. |
+| `backend/tests/Elmahata.IntegrationTests/` | `Group4GateTests`، واختبارات الترحيل والترحيل المالي والتصحيح وعزل الفروع. |
+| `docs/erd/ERD-04-Customers-Sales.md` و`docs/plans/PLAN-04-Customers-Sales.md` | النموذج المنفّذ وعقود الواجهة وأدلة الإقفال. |
+| `docs/deploy/sql/00-group4-legacy-review.sql` | فحص معرّفات حسابات الموقع وإحالات سطور البيع القديمة قبل الترحيل. |
 
 ## 4. أين أضع ملفاً جديداً؟
 
