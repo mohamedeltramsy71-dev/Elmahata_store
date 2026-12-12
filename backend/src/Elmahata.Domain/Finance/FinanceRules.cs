@@ -18,6 +18,9 @@ public sealed record PlannedEntry(long AccountId, long? ShiftId, EntryRole Role,
 
 public sealed class PostingPlan
 {
+    public static PostingPlan FromRecordedEntries(int branchId, IEnumerable<PlannedEntry> entries) =>
+        new(branchId, entries.ToList());
+
     internal PostingPlan(int branchId, List<PlannedEntry> entries)
     {
         BranchId = branchId;

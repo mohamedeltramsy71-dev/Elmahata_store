@@ -6,6 +6,24 @@ namespace Elmahata.Infrastructure.Persistence;
 
 public sealed class FinanceRowLocks(AppDbContext context) : IFinanceRowLocks
 {
+    public async Task WalletMethodAsync(int paymentMethodId, CancellationToken cancellationToken)
+    {
+        RequireTransaction();
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(paymentMethodId);
+        await context.Database.ExecuteSqlAsync(
+            $"SELECT 1 FROM [dbo].[PaymentMethods] WITH (UPDLOCK, HOLDLOCK) WHERE [Id] = {paymentMethodId}",
+            cancellationToken);
+    }
+
+    public async Task DrawerTerminalAsync(int terminalId, CancellationToken cancellationToken)
+    {
+        RequireTransaction();
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(terminalId);
+        await context.Database.ExecuteSqlAsync(
+            $"SELECT 1 FROM [dbo].[Terminals] WITH (UPDLOCK, HOLDLOCK) WHERE [Id] = {terminalId}",
+            cancellationToken);
+    }
+
     public async Task ActivationAsync(int branchId, CancellationToken cancellationToken)
     {
         RequireTransaction();

@@ -2,6 +2,7 @@
 using Elmahata.Application.Abstractions;
 using Elmahata.Application.Activity;
 using Elmahata.Application.Common;
+using Elmahata.Domain.Finance;
 using Elmahata.Domain.Payments;
 using Microsoft.EntityFrameworkCore;
 
@@ -12,11 +13,13 @@ public sealed class PaymentMethodService
 {
     private readonly IAppDbContext _context;
     private readonly IActivityLogger _activity;
+    private readonly IFinanceRowLocks _locks;
 
-    public PaymentMethodService(IAppDbContext context, IActivityLogger activity)
+    public PaymentMethodService(IAppDbContext context, IActivityLogger activity, IFinanceRowLocks locks)
     {
         _context = context;
         _activity = activity;
+        _locks = locks;
     }
 
     public async Task<Result<PaymentMethodDetails>> CreateAsync(
@@ -63,6 +66,13 @@ public sealed class PaymentMethodService
     {
         ArgumentNullException.ThrowIfNull(request);
 
+        if (id <= 0)
+        {
+            return Result<PaymentMethodDetails>.Failure(PaymentMethodErrors.NotFound);
+        }
+
+        await using var transaction = await _context.Database.BeginTransactionAsync(cancellationToken);
+        await _locks.WalletMethodAsync(id, cancellationToken);
         var method = await _context.PaymentMethods
             .SingleOrDefaultAsync(item => item.Id == id, cancellationToken);
 
@@ -87,6 +97,14 @@ public sealed class PaymentMethodService
             return Result<PaymentMethodDetails>.Failure(PaymentMethodErrors.NameTaken);
         }
 
+        if ((!isActive || request.Kind != PaymentMethodKind.Wallet)
+            && await _context.MoneyAccounts.IgnoreQueryFilters().AnyAsync(
+                a => a.Kind == AccountKind.Wallet && a.PaymentMethodId == id && a.IsActive, cancellationToken))
+        {
+            return Result<PaymentMethodDetails>.Failure(
+                Error.Conflict("أوقف المحافظ المرتبطة قبل تعطيل وسيلة الدفع أو تغيير نوعها.", "finance_method_has_active_wallets"));
+        }
+
         var before = PaymentMethodSnapshot.Of(method);
 
         method.Name = name;
@@ -102,6 +120,7 @@ public sealed class PaymentMethodService
             await _context.SaveChangesAsync(cancellationToken);
         }
 
+        await transaction.CommitAsync(cancellationToken);
         return Result<PaymentMethodDetails>.Success(PaymentMethodDetails.Of(method));
     }
 
