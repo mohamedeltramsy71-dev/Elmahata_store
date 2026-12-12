@@ -7,6 +7,7 @@ using Elmahata.Application.Abstractions;
 using Elmahata.Application.Activity;
 using Elmahata.Application.Common;
 using Elmahata.Domain.Activity;
+using Elmahata.Domain.Finance;
 using Elmahata.Domain.Identity;
 using Elmahata.Domain.Numbering;
 using Elmahata.Domain.Printing;
@@ -371,6 +372,13 @@ public class BranchTests : AccessTest
     {
         await using (var scope = CreateScope())
         {
+            var kinds = await scope.ServiceProvider.GetRequiredService<AppDbContext>()
+                .ExpenseCategories.IgnoreQueryFilters()
+                .Where(c => c.BranchId == branchId && c.IsActive)
+                .Select(c => c.SystemKind)
+                .ToListAsync(Token);
+            kinds.ShouldBe(new ExpenseKind?[] { ExpenseKind.TransferFee, ExpenseKind.Salary }, ignoreOrder: true);
+
             var profiles = await scope.ServiceProvider.GetRequiredService<AppDbContext>()
                 .PrintProfiles.IgnoreQueryFilters()
                 .Where(profile => profile.BranchId == branchId)

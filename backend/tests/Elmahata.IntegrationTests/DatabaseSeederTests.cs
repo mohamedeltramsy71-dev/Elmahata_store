@@ -3,6 +3,7 @@ using Elmahata.Application.Authorization;
 using Elmahata.Application.Numbering;
 using Elmahata.Domain.Branches;
 using Elmahata.Domain.Catalog;
+using Elmahata.Domain.Finance;
 using Elmahata.Domain.Numbering;
 using Elmahata.Domain.Payments;
 using Elmahata.Domain.Printing;
@@ -29,6 +30,43 @@ public class DatabaseSeederTests : DatabaseTest
         : base(factory)
     {
     }
+
+    [Fact]
+    public async Task Finance_seed_repairs_missing_defaults_without_resetting_or_activating_branches()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await SeedAsync(token);
+        await using var scope = CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var main = await db.Branches.SingleAsync(token);
+        db.Branches.Add(new Branch { Name = "Second" });
+        var sequence = await db.DocumentSequences.SingleAsync(s => s.DocType == DocumentType.MoneyTransaction, token);
+        sequence.LastNumber = 71;
+        await db.SaveChangesAsync(token);
+        await db.DocumentSequences.Where(s => s.DocType == DocumentType.PayrollRun).ExecuteDeleteAsync(token);
+        await db.ExpenseCategories.IgnoreQueryFilters().Where(c => c.SystemKind == ExpenseKind.Salary).ExecuteDeleteAsync(token);
+
+        await SeedAsync(token);
+        await SeedAsync(token);
+        db.ChangeTracker.Clear();
+        var categories = await db.ExpenseCategories.IgnoreQueryFilters().ToListAsync(token);
+        categories.Count.ShouldBe(4);
+        foreach (int id in await db.Branches.Select(b => b.Id).ToListAsync(token))
+        {
+            categories.Where(c => c.BranchId == id && c.IsActive).Select(c => c.SystemKind).ToArray()
+                .ShouldBe(new ExpenseKind?[] { ExpenseKind.TransferFee, ExpenseKind.Salary }, ignoreOrder: true);
+            var numbers = await db.DocumentSequences.Where(s => s.BranchId == id && s.Year == 0).ToListAsync(token);
+            numbers.Single(s => s.DocType == DocumentType.MoneyTransaction).LastNumber.ShouldBe(id == main.Id ? 71L : 0L);
+            numbers.Single(s => s.DocType == DocumentType.PayrollRun).Prefix.ShouldBe("PAY");
+        }
+
+        (await db.FinanceActivations.IgnoreQueryFilters().AnyAsync(token)).ShouldBeFalse();
+        (await db.MoneyAccounts.IgnoreQueryFilters().AnyAsync(token)).ShouldBeFalse();
+        (await CashierHasAsync("Payroll.Pay", token)).ShouldBeFalse();
+        (await db.RolePermissions.AnyAsync(link => link.Role.Name == SystemRoles.Owner
+            && link.Permission.Code == "Payroll.Pay", token)).ShouldBeTrue();
+    }
+
 
     [Fact]
     public async Task Seeding_creates_the_foundation_data()

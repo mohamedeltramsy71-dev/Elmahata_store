@@ -2,6 +2,7 @@
 using Elmahata.Domain.Branches;
 using Elmahata.Domain.Catalog;
 using Elmahata.Domain.Customers;
+using Elmahata.Domain.Finance;
 using Elmahata.Domain.Idempotency;
 using Elmahata.Domain.Identity;
 using Elmahata.Domain.Imports;
@@ -24,6 +25,30 @@ namespace Elmahata.Application.Abstractions;
 /// <summary>The database as seen by application services.</summary>
 public interface IAppDbContext
 {
+    DbSet<FinanceActivation> FinanceActivations { get; }
+
+    DbSet<MoneyAccount> MoneyAccounts { get; }
+
+    DbSet<MoneyTransaction> MoneyTransactions { get; }
+
+    DbSet<MoneyEntry> MoneyEntries { get; }
+
+    DbSet<ExpenseCategory> ExpenseCategories { get; }
+
+    DbSet<Expense> Expenses { get; }
+
+    DbSet<Employee> Employees { get; }
+
+    DbSet<SalaryTerm> SalaryTerms { get; }
+
+    DbSet<EmployeeAdvance> EmployeeAdvances { get; }
+
+    DbSet<PayrollRun> PayrollRuns { get; }
+
+    DbSet<AdvanceDeduction> AdvanceDeductions { get; }
+
+    DbSet<PayrollPayment> PayrollPayments { get; }
+
     DbSet<Branch> Branches { get; }
 
     DbSet<User> Users { get; }

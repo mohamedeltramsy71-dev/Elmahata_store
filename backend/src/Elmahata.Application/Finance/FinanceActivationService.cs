@@ -1,0 +1,181 @@
+using System.Globalization;
+using Elmahata.Application.Abstractions;
+using Elmahata.Application.Activity;
+using Elmahata.Application.Authorization;
+using Elmahata.Application.Numbering;
+using Elmahata.Domain.Common;
+using Elmahata.Domain.Finance;
+using Elmahata.Domain.Numbering;
+using Elmahata.Domain.Payments;
+using Elmahata.Domain.Shifts;
+using Microsoft.EntityFrameworkCore;
+
+namespace Elmahata.Application.Finance;
+
+public sealed record DrawerCount(int TerminalId, decimal Balance);
+public sealed record WalletCount(int PaymentMethodId, string Key, string Name, decimal Balance);
+public sealed record FinanceOpening(int BranchId, string Reason, IReadOnlyList<DrawerCount> Drawers,
+    IReadOnlyList<WalletCount> Wallets);
+
+/// <summary>Initializes counted funds during a branch cutover with legacy posting paused.</summary>
+public sealed class FinanceActivationService(IAppDbContext db, IFinanceRowLocks locks, ICurrentUser actor,
+    PermissionService permissions, IDocumentNumberService numbers, IClock clock, IActivityLogger activity)
+{
+    public async Task<FinanceActivation> ActivateAsync(FinanceOpening opening, CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(opening);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(opening.BranchId);
+        var reason = RequiredText(opening.Reason, 300);
+        int branchId = opening.BranchId;
+
+        if (!actor.IsAuthenticated || actor.UserId is not > 0 ||
+            (!actor.HasAllBranchAccess && actor.BranchId != branchId))
+        {
+            throw new UnauthorizedAccessException();
+        }
+
+        int userId = actor.UserId.Value;
+        var access = await permissions.GetAccessAsync(userId, token);
+        if (access is not { IsActive: true, MustChangePassword: false } || !access.Has("Cashbox.Activate"))
+        {
+            throw new UnauthorizedAccessException();
+        }
+
+        // Keep the empty open-shift range stable until the opening figures commit.
+        await using var transaction = await db.BeginConsistentReadAsync(token);
+        await locks.ActivationAsync(branchId, token);
+        if (await db.FinanceActivations.AnyAsync(a => a.BranchId == branchId, token))
+        {
+            throw new InvalidOperationException("Finance is already active for this branch.");
+        }
+
+        if (!await db.Branches.AnyAsync(b => b.Id == branchId && b.IsActive, token))
+        {
+            throw new InvalidOperationException("Branch unavailable.");
+        }
+
+        if (await db.Shifts.AnyAsync(s => s.BranchId == branchId && s.Status == ShiftStatus.Open, token))
+        {
+            throw new InvalidOperationException("Close every shift before activation.");
+        }
+
+        if (await db.MoneyAccounts.AnyAsync(a => a.BranchId == branchId, token)
+            || await db.MoneyTransactions.AnyAsync(a => a.BranchId == branchId, token))
+        {
+            throw new InvalidOperationException("Existing finance records require review before activation.");
+        }
+
+        var accounts = await PrepareAccountsAsync(opening, token);
+        var startedAt = clock.UtcNow;
+        var activation = new FinanceActivation
+        {
+            BranchId = branchId, StartedAtUtc = startedAt, ActivatedById = userId, Reason = reason,
+        };
+        db.FinanceActivations.Add(activation);
+        db.MoneyAccounts.AddRange(accounts);
+        await db.SaveChangesAsync(token);
+
+        var funded = accounts.Where(a => a.Balance > 0).OrderBy(a => a.Id).ToArray();
+        if (funded.Length > 0)
+        {
+            var number = await numbers.NextAsync(branchId, DocumentType.MoneyTransaction, token);
+            var header = new MoneyTransaction
+            {
+                BranchId = branchId, ActorId = userId, Kind = MoneyTransactionKind.Opening,
+                OccurredAtUtc = startedAt, Number = number.Text, Reason = reason,
+            };
+            db.MoneyTransactions.Add(header);
+            await db.SaveChangesAsync(token);
+
+            for (int index = 0; index < funded.Length; index++)
+            {
+                var account = funded[index];
+                db.MoneyEntries.Add(new MoneyEntry
+                {
+                    BranchId = branchId, TransactionId = header.Id, AccountId = account.Id, LineNo = index + 1,
+                    Role = EntryRole.Receipt, SignedAmount = account.Balance, BalanceAfter = account.Balance,
+                    CreatedAtUtc = startedAt,
+                });
+            }
+        }
+
+        activity.Add(new ActivityEntry(ActivityActions.FinanceActivated, ActivityEntityTypes.Branch,
+            branchId.ToString(CultureInfo.InvariantCulture))
+        {
+            Actor = new ActivityActor(userId, branchId),
+            Reason = reason,
+            NewValues = new { StartedAtUtc = startedAt, Accounts = accounts.Count, Funded = funded.Length },
+        });
+        await db.SaveChangesAsync(token);
+        await transaction.CommitAsync(token);
+        return activation;
+    }
+
+    private async Task<List<MoneyAccount>> PrepareAccountsAsync(FinanceOpening opening, CancellationToken token)
+    {
+        int branchId = opening.BranchId;
+        var terminals = await db.Terminals.AsNoTracking().Where(t => t.BranchId == branchId)
+            .ToDictionaryAsync(t => t.Id, token);
+        var counts = opening.Drawers.Select(d => d.TerminalId).ToHashSet();
+        if (counts.Count != opening.Drawers.Count || counts.Any(id => !terminals.ContainsKey(id))
+            || terminals.Values.Any(t => t.IsActive && !counts.Contains(t.Id)))
+        {
+            throw new ArgumentException("Count each active drawer exactly once and use terminals in this branch.");
+        }
+
+        var accounts = new List<MoneyAccount>();
+        foreach (var drawer in opening.Drawers.OrderBy(d => d.TerminalId))
+        {
+            var terminal = terminals[drawer.TerminalId];
+            var balance = CountedAmount(drawer.Balance);
+            if (!terminal.IsActive && balance > 0)
+            {
+                throw new ArgumentException("Resolve funds in inactive drawers before cutover.");
+            }
+
+            accounts.Add(new MoneyAccount
+            {
+                BranchId = branchId, Name = RequiredText(terminal.Name, 160), Kind = AccountKind.Drawer,
+                TerminalId = terminal.Id, Balance = balance, IsActive = terminal.IsActive,
+            });
+        }
+
+        var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var methods = await db.PaymentMethods.Where(p => p.IsActive && p.Kind == PaymentMethodKind.Wallet)
+            .Select(p => p.Id).ToListAsync(token);
+        foreach (var wallet in opening.Wallets)
+        {
+            var key = RequiredText(wallet.Key, 100);
+            if (!keys.Add(key) || !methods.Contains(wallet.PaymentMethodId))
+            {
+                throw new ArgumentException("Wallet keys must be unique and use an active wallet method.");
+            }
+
+            accounts.Add(new MoneyAccount
+            {
+                BranchId = branchId, Kind = AccountKind.Wallet, Name = RequiredText(wallet.Name, 160),
+                WalletKey = key, PaymentMethodId = wallet.PaymentMethodId, Balance = CountedAmount(wallet.Balance),
+            });
+        }
+
+        return accounts;
+    }
+
+    private static decimal CountedAmount(decimal value)
+    {
+        if (value < 0 || value > 9_999_999_999_999_999.99m || Money.Round2(value) != value)
+        {
+            throw new ArgumentOutOfRangeException(nameof(value));
+        }
+
+        return value;
+    }
+
+    private static string RequiredText(string value, int length)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(value);
+        string text = value.Trim();
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(text.Length, length);
+        return text;
+    }
+}

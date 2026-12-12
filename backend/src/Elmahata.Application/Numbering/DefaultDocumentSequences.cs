@@ -27,6 +27,8 @@ public static class DefaultDocumentSequences
             [DocumentType.StockCount] = "SC",
             [DocumentType.SupplierPayment] = "SP",
             [DocumentType.CustomerPayment] = "CP",
+            [DocumentType.MoneyTransaction] = "MT",
+            [DocumentType.PayrollRun] = "PAY",
         };
 
     public static IReadOnlyList<DocumentSequence> Create(int branchId) =>
