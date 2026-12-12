@@ -234,15 +234,28 @@ public sealed class SalePostingService
             RecordUnits(line, invoice.PostedAtUtc);
         }
 
+        var moneyLines = receipts.Value.Select(d => SalePostingPayments.MoneyLine(d, CustomerPaymentDirection.Receipt)).ToList();
+        if (exchange?.Refund is { } refundDraft)
+        {
+            moneyLines.Add(SalePostingPayments.MoneyLine(refundDraft, CustomerPaymentDirection.Refund));
+        }
+
+        var postings = await _payments.Money.PrepareBatchAsync(shift, moneyLines, cancellationToken);
+        if (postings.IsFailure)
+        {
+            return Fail(postings.Error);
+        }
+
         // Numbering is acquired last. Failure at any stage rolls back stock, documents and the key.
         invoice.Number = (await _numbers.NextAsync(shift.BranchId, DocumentType.SaleInvoice, cancellationToken)).Text;
         var linked = exchange is null ? null : await LinkExchangeAsync(exchange, invoice, cancellationToken);
-        var payments = await _payments.WriteAsync(invoice, receipts.Value, balance, cancellationToken, linked?.Id);
+        var payments = await _payments.WriteAsync(invoice, receipts.Value, balance, postings.Value, cancellationToken, linked?.Id);
         CustomerPayment? refund = null;
         if (linked is not null && exchange is { Refund: not null })
         {
             var refundBalance = await _payments.LockBalanceAsync(invoice.CustomerId, invoice.BranchId, cancellationToken);
-            refund = await _refunds.WriteAsync(exchange.Return, exchange.Refund, refundBalance, linked.Id, cancellationToken);
+            refund = await _refunds.WriteAsync(exchange.Return, exchange.Refund, refundBalance, linked.Id,
+                postings.Value[^1], cancellationToken);
         }
         _activity.Add(new ActivityEntry(
             ActivityActions.SaleInvoicePosted, ActivityEntityTypes.SaleInvoice, invoice.Id.ToString(CultureInfo.InvariantCulture))

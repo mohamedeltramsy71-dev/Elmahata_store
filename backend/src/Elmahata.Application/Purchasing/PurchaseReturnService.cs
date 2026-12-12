@@ -2,10 +2,12 @@ using System.Globalization;
 using Elmahata.Application.Abstractions;
 using Elmahata.Application.Activity;
 using Elmahata.Application.Common;
+using Elmahata.Application.Finance;
 using Elmahata.Application.Numbering;
 using Elmahata.Application.Stock;
 using Elmahata.Application.Suppliers;
 using Elmahata.Domain.Common;
+using Elmahata.Domain.Finance;
 using Elmahata.Domain.Inventory;
 using Elmahata.Domain.Numbering;
 using Elmahata.Domain.Payments;
@@ -310,6 +312,20 @@ public sealed class PurchaseReturnService
                 cancellationToken: cancellationToken);
 
             // Lock order 3 (ADR-0007): Document Numbering (last so failures leave no gaps).
+            PaymentMoneyPosting.Preparation? posting = null;
+            if (refundAmount > 0m)
+            {
+                var preparedMoney = await _paymentShifts.PrepareMoneyAsync(invoice.BranchId, request.ShiftId, paymentMethodKind,
+                    request.PaymentMethodId!.Value, request.WalletAccountId, SupplierPaymentDirection.FromSupplier, refundAmount,
+                    voidPaymentId: null, requestedAtUtc: null, cancellationToken);
+                if (preparedMoney.IsFailure)
+                {
+                    return Result<PurchaseReturnDetails>.Failure(preparedMoney.Error);
+                }
+
+                posting = preparedMoney.Value;
+            }
+
             var returnNumber = await _numbers.NextAsync(invoice.BranchId, DocumentType.PurchaseReturn, cancellationToken);
             purchaseReturn.Number = returnNumber.Text;
 
@@ -326,7 +342,7 @@ public sealed class PurchaseReturnService
                     PaymentMethodId = request.PaymentMethodId!.Value,
                     PaymentMethodKindSnapshot = paymentMethodKind,
                     Amount = refundAmount,
-                    PaidAtUtc = now,
+                    PaidAtUtc = posting?.AtUtc ?? now,
                     ShiftId = request.ShiftId,
                     PurchaseReturnId = purchaseReturn.Id,
                     Reference = NormalizeOptional(request.RefundReference),
@@ -336,6 +352,10 @@ public sealed class PurchaseReturnService
 
                 _context.SupplierPayments.Add(refundPayment);
                 await _context.SaveChangesAsync(cancellationToken);
+                if (posting is not null)
+                {
+                    await _paymentShifts.PostMoneyAsync(posting, refundPayment, SupplierMoneyEvent.Posted, cancellationToken);
+                }
 
                 purchaseReturn.RefundPaymentId = refundPayment.Id;
 

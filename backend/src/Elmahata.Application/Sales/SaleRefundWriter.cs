@@ -1,6 +1,7 @@
 using Elmahata.Application.Abstractions;
 using Elmahata.Application.Common;
 using Elmahata.Application.Customers;
+using Elmahata.Application.Finance;
 using Elmahata.Application.Numbering;
 using Elmahata.Domain.Customers;
 using Elmahata.Domain.Numbering;
@@ -14,6 +15,7 @@ public sealed class SaleRefundWriter
     private readonly SalePostingPayments _payments;
     private readonly CustomerLedgerWriter _ledger;
     private readonly IDocumentNumberService _numbers;
+    internal PaymentMoneyPosting Money => _payments.Money;
 
     public SaleRefundWriter(
         IAppDbContext context, SalePostingPayments payments, CustomerLedgerWriter ledger, IDocumentNumberService numbers)
@@ -42,7 +44,8 @@ public sealed class SaleRefundWriter
     }
 
     internal async Task<CustomerPayment?> WriteAsync(
-        SaleReturn ret, SaleReceiptDraft? draft, CustomerBranchBalance? balance, long? exchangeId, CancellationToken cancellationToken)
+        SaleReturn ret, SaleReceiptDraft? draft, CustomerBranchBalance? balance, long? exchangeId,
+        PaymentMoneyPosting.Preparation? posting, CancellationToken cancellationToken)
     {
         if (draft is null)
         {
@@ -56,7 +59,7 @@ public sealed class SaleRefundWriter
             BranchId = ret.BranchId,
             ShiftId = ret.ShiftId,
             PostedById = ret.PostedById,
-            PostedAtUtc = ret.PostedAtUtc,
+            PostedAtUtc = posting?.Account is null ? ret.PostedAtUtc : posting.AtUtc,
             CustomerId = ret.CustomerId,
             ReturnId = ret.Id,
             ExchangeId = exchangeId,
@@ -69,13 +72,14 @@ public sealed class SaleRefundWriter
             WalletReference = string.IsNullOrWhiteSpace(draft.Request.WalletReference) ? null : draft.Request.WalletReference.Trim(),
             Reason = ret.Reason,
         };
-        await SaveAsync(payment, balance, original: null, cancellationToken);
+        await SaveAsync(payment, balance, original: null, posting!, cancellationToken);
         return payment;
     }
 
     internal async Task ReverseAsync(
         SaleCancellation cancellation, CustomerPayment original, CustomerBranchBalance? balance,
-        CustomerEntry? originalEntry, string? walletReference, CancellationToken cancellationToken)
+        CustomerEntry? originalEntry, string? walletReference, PaymentMoneyPosting.Preparation posting,
+        CancellationToken cancellationToken)
     {
         var number = await _numbers.NextAsync(cancellation.BranchId, DocumentType.CustomerPayment, cancellationToken);
         var payment = new CustomerPayment
@@ -84,7 +88,7 @@ public sealed class SaleRefundWriter
             BranchId = cancellation.BranchId,
             ShiftId = cancellation.ShiftId,
             PostedById = cancellation.CancelledById,
-            PostedAtUtc = cancellation.CancelledAtUtc,
+            PostedAtUtc = posting.Account is null ? cancellation.CancelledAtUtc : posting.AtUtc,
             CustomerId = original.CustomerId,
             CancellationId = cancellation.Id,
             ReversalOfPaymentId = original.Id,
@@ -97,11 +101,12 @@ public sealed class SaleRefundWriter
             WalletReference = walletReference,
             Reason = cancellation.Reason,
         };
-        await SaveAsync(payment, balance, originalEntry, cancellationToken);
+        await SaveAsync(payment, balance, originalEntry, posting, cancellationToken);
     }
 
     private async Task SaveAsync(
-        CustomerPayment payment, CustomerBranchBalance? balance, CustomerEntry? original, CancellationToken cancellationToken)
+        CustomerPayment payment, CustomerBranchBalance? balance, CustomerEntry? original,
+        PaymentMoneyPosting.Preparation posting, CancellationToken cancellationToken)
     {
         CustomerPaymentRules.Validate(payment);
         _context.CustomerPayments.Add(payment);
@@ -111,5 +116,10 @@ public sealed class SaleRefundWriter
         }
 
         await _context.SaveChangesAsync(cancellationToken);
+        await Money.PostAsync(posting, payment, cancellationToken);
+        if (posting.Account is not null)
+        {
+            await _context.SaveChangesAsync(cancellationToken);
+        }
     }
 }

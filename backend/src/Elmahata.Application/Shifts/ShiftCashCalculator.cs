@@ -1,6 +1,7 @@
 using Elmahata.Application.Abstractions;
 using Elmahata.Domain.Common;
 using Elmahata.Domain.Customers;
+using Elmahata.Domain.Finance;
 using Elmahata.Domain.Payments;
 using Elmahata.Domain.Purchasing;
 using Elmahata.Domain.Shifts;
@@ -24,6 +25,19 @@ public sealed class ShiftCashCalculator : IShiftCashCalculator
         if (shift.Status == ShiftStatus.Closed)
         {
             return shift.ExpectedCash ?? shift.OpeningCash;
+        }
+
+        if (await _context.FinanceActivations.AnyAsync(a => a.BranchId == shift.BranchId, cancellationToken))
+        {
+            var operationalEntries = from entry in _context.MoneyEntries.AsNoTracking()
+                                     join account in _context.MoneyAccounts.AsNoTracking() on entry.AccountId equals account.Id
+                                     join transaction in _context.MoneyTransactions.AsNoTracking() on entry.TransactionId equals transaction.Id
+                                     where entry.BranchId == shift.BranchId && entry.ShiftId == shift.Id
+                                        && account.Kind == AccountKind.Drawer && account.TerminalId == shift.TerminalId
+                                        && transaction.Kind != MoneyTransactionKind.Opening
+                                        && transaction.Kind != MoneyTransactionKind.CountAdjustment
+                                     select entry.SignedAmount;
+            return Money.Round2(shift.OpeningCash + await operationalEntries.SumAsync(cancellationToken));
         }
 
         decimal customerCash = await _context.CustomerPayments.AsNoTracking().Where(payment =>

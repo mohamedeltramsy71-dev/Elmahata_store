@@ -2,6 +2,7 @@ using System.Globalization;
 using Elmahata.Application.Abstractions;
 using Elmahata.Application.Activity;
 using Elmahata.Application.Common;
+using Elmahata.Application.Finance;
 using Elmahata.Application.Numbering;
 using Elmahata.Application.Sales;
 using Elmahata.Domain.Customers;
@@ -23,19 +24,19 @@ public sealed class CustomerPaymentService
     private readonly CustomerLedgerWriter _ledger;
     private readonly IDocumentNumberService _numbers;
     private readonly ICurrentUser _user;
-    private readonly IClock _clock;
+    private readonly PaymentMoneyPosting _money;
     private readonly IActivityLogger _activity;
 
     public CustomerPaymentService(
         IAppDbContext context, SaleShiftResolver shifts, CustomerLedgerWriter ledger,
-        IDocumentNumberService numbers, ICurrentUser user, IClock clock, IActivityLogger activity)
+        IDocumentNumberService numbers, ICurrentUser user, PaymentMoneyPosting money, IActivityLogger activity)
     {
         _context = context;
         _shifts = shifts;
         _ledger = ledger;
         _numbers = numbers;
         _user = user;
-        _clock = clock;
+        _money = money;
         _activity = activity;
     }
 
@@ -92,10 +93,18 @@ public sealed class CustomerPaymentService
                 : Error.Conflict("المبلغ أكبر من مديونية العميل.", "customer_payment_exceeds_debt"));
         }
 
-        var payment = await NewPaymentAsync(shift.Value, balance.CustomerId, purpose,
-            refund ? CustomerPaymentDirection.Refund : CustomerPaymentDirection.Receipt,
-            method.Id, method.Name, method.Kind, request.Amount, reference, reason, original: null, cancellationToken);
-        return await SaveAsync(balance, payment, original: null, cancellationToken);
+        var direction = refund ? CustomerPaymentDirection.Refund : CustomerPaymentDirection.Receipt;
+        var posting = await _money.PrepareAsync(shift.Value, method.Kind, method.Id, request.WalletAccountId,
+            direction, request.Amount, originalPaymentId: null, cancellationToken);
+        if (posting.IsFailure)
+        {
+            return Fail(posting.Error);
+        }
+
+        var payment = await NewPaymentAsync(shift.Value, balance.CustomerId, purpose, direction,
+            method.Id, method.Name, method.Kind, request.Amount, reference, reason, original: null,
+            posting.Value.AtUtc, cancellationToken);
+        return await SaveAsync(balance, payment, original: null, posting.Value, cancellationToken);
     }
 
     public async Task<Result<CustomerPaymentDetails>> VoidAsync(
@@ -158,10 +167,17 @@ public sealed class CustomerPaymentService
         var direction = source.Direction == CustomerPaymentDirection.Receipt
             ? CustomerPaymentDirection.Refund
             : CustomerPaymentDirection.Receipt;
+        var posting = await _money.PrepareAsync(shift.Value, source.PaymentMethodKindSnapshot, source.PaymentMethodId,
+            request.WalletAccountId, direction, source.Amount, source.Id, cancellationToken);
+        if (posting.IsFailure)
+        {
+            return Fail(posting.Error);
+        }
+
         var payment = await NewPaymentAsync(shift.Value, customerId, CustomerPaymentPurpose.Reversal,
             direction, source.PaymentMethodId, source.PaymentMethodNameSnapshot, source.PaymentMethodKindSnapshot,
-            source.Amount, reference, reason, source.Id, cancellationToken);
-        return await SaveAsync(balance, payment, originalEntry, cancellationToken);
+            source.Amount, reference, reason, source.Id, posting.Value.AtUtc, cancellationToken);
+        return await SaveAsync(balance, payment, originalEntry, posting.Value, cancellationToken);
     }
 
     public async Task<Result<CustomerPaymentDetails>> GetAsync(long id, CancellationToken cancellationToken)
@@ -183,7 +199,7 @@ public sealed class CustomerPaymentService
     private async Task<CustomerPayment> NewPaymentAsync(
         Shift shift, int customerId, CustomerPaymentPurpose purpose, CustomerPaymentDirection direction,
         int methodId, string methodName, PaymentMethodKind methodKind, decimal amount,
-        string? reference, string? reason, long? original, CancellationToken cancellationToken)
+        string? reference, string? reason, long? original, DateTime postedAtUtc, CancellationToken cancellationToken)
     {
         var number = await _numbers.NextAsync(shift.BranchId, DocumentType.CustomerPayment, cancellationToken);
         return new CustomerPayment
@@ -201,18 +217,20 @@ public sealed class CustomerPaymentService
             WalletReference = reference,
             Reason = reason,
             ReversalOfPaymentId = original,
-            PostedAtUtc = _clock.UtcNow,
+            PostedAtUtc = postedAtUtc,
             PostedById = Cashier,
         };
     }
 
     private async Task<Result<CustomerPaymentDetails>> SaveAsync(
-        CustomerBranchBalance balance, CustomerPayment payment, CustomerEntry? original, CancellationToken cancellationToken)
+        CustomerBranchBalance balance, CustomerPayment payment, CustomerEntry? original,
+        PaymentMoneyPosting.Preparation posting, CancellationToken cancellationToken)
     {
         CustomerPaymentRules.Validate(payment);
         _context.CustomerPayments.Add(payment);
         _ledger.AppendPayment(balance, payment, original);
         await _context.SaveChangesAsync(cancellationToken);
+        await _money.PostAsync(posting, payment, cancellationToken);
         _activity.Add(new ActivityEntry(
             original is null ? ActivityActions.CustomerPaymentPosted : ActivityActions.CustomerPaymentReversed,
             ActivityEntityTypes.CustomerPayment, payment.Id.ToString(CultureInfo.InvariantCulture))

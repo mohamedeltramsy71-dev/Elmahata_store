@@ -6,6 +6,7 @@ using Elmahata.Application.Numbering;
 using Elmahata.Application.Stock;
 using Elmahata.Application.Suppliers;
 using Elmahata.Domain.Common;
+using Elmahata.Domain.Finance;
 using Elmahata.Domain.Numbering;
 using Elmahata.Domain.Purchasing;
 using Elmahata.Domain.Suppliers;
@@ -26,7 +27,6 @@ public sealed class SupplierPaymentService
     private readonly ISupplierBalanceLock _balanceLock;
     private readonly IDocumentNumberService _numbers;
     private readonly IActivityLogger _activity;
-    private readonly IClock _clock;
     private readonly ICurrentUser _currentUser;
 
     public SupplierPaymentService(
@@ -37,7 +37,6 @@ public sealed class SupplierPaymentService
         ISupplierBalanceLock balanceLock,
         IDocumentNumberService numbers,
         IActivityLogger activity,
-        IClock clock,
         ICurrentUser currentUser)
     {
         _context = context;
@@ -47,7 +46,6 @@ public sealed class SupplierPaymentService
         _balanceLock = balanceLock;
         _numbers = numbers;
         _activity = activity;
-        _clock = clock;
         _currentUser = currentUser;
     }
 
@@ -109,9 +107,6 @@ public sealed class SupplierPaymentService
             .Select(branch => branch.Name)
             .SingleAsync(cancellationToken);
 
-        var now = _clock.UtcNow;
-        var paidAtUtc = request.PaidAtUtc ?? now;
-
         var ownsTransaction = _context.Database.CurrentTransaction is null;
         var transaction = ownsTransaction
             ? await _context.Database.BeginTransactionAsync(cancellationToken)
@@ -124,6 +119,14 @@ public sealed class SupplierPaymentService
                 return Result<SupplierPaymentDetails>.Failure(shiftError);
             }
 
+            await _balanceLock.AcquireAsync(supplier.Id, branchId, cancellationToken);
+            var posting = await _paymentShifts.PrepareMoneyAsync(branchId, request.ShiftId, method.Kind, method.Id,
+                request.WalletAccountId, request.Direction, amount, voidPaymentId: null, request.PaidAtUtc, cancellationToken);
+            if (posting.IsFailure)
+            {
+                return Result<SupplierPaymentDetails>.Failure(posting.Error);
+            }
+
             var payment = new SupplierPayment
             {
                 Number = $"TMP-{Guid.NewGuid():N}"[..20],
@@ -133,7 +136,7 @@ public sealed class SupplierPaymentService
                 PaymentMethodId = method.Id,
                 PaymentMethodKindSnapshot = method.Kind,
                 Amount = amount,
-                PaidAtUtc = paidAtUtc,
+                PaidAtUtc = posting.Value.AtUtc,
                 ShiftId = request.ShiftId,
                 Reference = NormalizeOptional(request.Reference),
                 Notes = NormalizeOptional(request.Notes),
@@ -161,6 +164,7 @@ public sealed class SupplierPaymentService
             // Lock order 3 (ADR-0007): Document Numbering (last so failures leave no gaps).
             var number = await _numbers.NextAsync(branchId, DocumentType.SupplierPayment, cancellationToken);
             payment.Number = number.Text;
+            await _paymentShifts.PostMoneyAsync(posting.Value, payment, SupplierMoneyEvent.Posted, cancellationToken);
 
             _activity.Add(new ActivityEntry(
                 ActivityActions.SupplierPaymentCreated,
@@ -243,7 +247,19 @@ public sealed class SupplierPaymentService
 
         try
         {
-            await _paymentShifts.LockForReversalAsync(source.ShiftId, cancellationToken);
+            bool financeActive = await _paymentShifts.IsFinanceActiveAsync(source.BranchId, cancellationToken);
+            if (financeActive)
+            {
+                if (await _paymentShifts.CheckOpenAsync(source.BranchId, request.ShiftId, cancellationToken) is { } shiftError)
+                {
+                    return Result<SupplierPaymentDetails>.Failure(shiftError);
+                }
+            }
+            else
+            {
+                await _paymentShifts.LockForReversalAsync(source.ShiftId, cancellationToken);
+            }
+
             await _balanceLock.AcquireAsync(source.SupplierId, source.BranchId, cancellationToken);
 
             var payment = await _context.SupplierPayments
@@ -260,6 +276,14 @@ public sealed class SupplierPaymentService
             if (payment.Status == SupplierPaymentStatus.Voided)
             {
                 return Result<SupplierPaymentDetails>.Failure(SupplierPaymentErrors.AlreadyVoided);
+            }
+
+            var posting = await _paymentShifts.PrepareMoneyAsync(payment.BranchId, financeActive ? request.ShiftId : null,
+                payment.PaymentMethodKindSnapshot, payment.PaymentMethodId, request.WalletAccountId, payment.Direction,
+                payment.Amount, payment.Id, requestedAtUtc: null, cancellationToken);
+            if (posting.IsFailure)
+            {
+                return Result<SupplierPaymentDetails>.Failure(posting.Error);
             }
 
             var originalType = payment.Direction == SupplierPaymentDirection.ToSupplier
@@ -304,9 +328,10 @@ public sealed class SupplierPaymentService
             }
 
             payment.Status = SupplierPaymentStatus.Voided;
-            payment.VoidedAtUtc = _clock.UtcNow;
+            payment.VoidedAtUtc = posting.Value.AtUtc;
             payment.VoidedById = _currentUser.UserId;
             payment.VoidReason = reason;
+            await _paymentShifts.PostMoneyAsync(posting.Value, payment, SupplierMoneyEvent.Voided, cancellationToken);
 
             _activity.Add(new ActivityEntry(
                 ActivityActions.SupplierPaymentVoided,

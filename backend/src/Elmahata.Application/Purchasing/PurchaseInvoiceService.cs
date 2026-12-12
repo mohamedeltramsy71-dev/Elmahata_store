@@ -2,10 +2,12 @@ using System.Globalization;
 using Elmahata.Application.Abstractions;
 using Elmahata.Application.Activity;
 using Elmahata.Application.Common;
+using Elmahata.Application.Finance;
 using Elmahata.Application.Numbering;
 using Elmahata.Application.Stock;
 using Elmahata.Application.Suppliers;
 using Elmahata.Domain.Common;
+using Elmahata.Domain.Finance;
 using Elmahata.Domain.Inventory;
 using Elmahata.Domain.Numbering;
 using Elmahata.Domain.Payments;
@@ -27,6 +29,7 @@ public sealed class PurchaseInvoiceService
     private readonly IProductUnitService _units;
     private readonly ISerialLock _serialLock;
     private readonly SupplierLedgerWriter _ledger;
+    private readonly ISupplierBalanceLock _balanceLock;
     private readonly SupplierPaymentShiftLock _paymentShifts;
     private readonly IDocumentNumberService _numbers;
     private readonly IActivityLogger _activity;
@@ -40,6 +43,7 @@ public sealed class PurchaseInvoiceService
         IProductUnitService units,
         ISerialLock serialLock,
         SupplierLedgerWriter ledger,
+        ISupplierBalanceLock balanceLock,
         SupplierPaymentShiftLock paymentShifts,
         IDocumentNumberService numbers,
         IActivityLogger activity,
@@ -52,6 +56,7 @@ public sealed class PurchaseInvoiceService
         _units = units;
         _serialLock = serialLock;
         _ledger = ledger;
+        _balanceLock = balanceLock;
         _paymentShifts = paymentShifts;
         _numbers = numbers;
         _activity = activity;
@@ -327,6 +332,20 @@ public sealed class PurchaseInvoiceService
                 cancellationToken: cancellationToken);
 
             // Lock order 3 (ADR-0007): Document Numbering (last so failures never leave gaps).
+            PaymentMoneyPosting.Preparation? posting = null;
+            if (paidAtCreation > 0m)
+            {
+                var preparedMoney = await _paymentShifts.PrepareMoneyAsync(branchId, request.ShiftId, paymentMethodKind,
+                    request.PaymentMethodId!.Value, request.WalletAccountId, SupplierPaymentDirection.ToSupplier, paidAtCreation,
+                    voidPaymentId: null, requestedAtUtc: null, cancellationToken);
+                if (preparedMoney.IsFailure)
+                {
+                    return Result<PurchaseInvoiceDetails>.Failure(preparedMoney.Error);
+                }
+
+                posting = preparedMoney.Value;
+            }
+
             var invoiceNumber = await _numbers.NextAsync(branchId, DocumentType.PurchaseInvoice, cancellationToken);
             invoice.Number = invoiceNumber.Text;
 
@@ -343,7 +362,7 @@ public sealed class PurchaseInvoiceService
                     PaymentMethodId = request.PaymentMethodId!.Value,
                     PaymentMethodKindSnapshot = paymentMethodKind,
                     Amount = paidAtCreation,
-                    PaidAtUtc = now,
+                    PaidAtUtc = posting?.AtUtc ?? now,
                     ShiftId = request.ShiftId,
                     PurchaseInvoiceId = invoice.Id,
                     Reference = NormalizeOptional(request.PaymentReference),
@@ -352,6 +371,10 @@ public sealed class PurchaseInvoiceService
                 };
                 _context.SupplierPayments.Add(payment);
                 await _context.SaveChangesAsync(cancellationToken);
+                if (posting is not null)
+                {
+                    await _paymentShifts.PostMoneyAsync(posting, payment, SupplierMoneyEvent.Posted, cancellationToken);
+                }
 
                 invoice.SupplierPaymentId = payment.Id;
 
@@ -508,12 +531,23 @@ public sealed class PurchaseInvoiceService
 
         try
         {
+            bool financeActive = await _paymentShifts.IsFinanceActiveAsync(invoice.BranchId, cancellationToken);
             if (invoice.SupplierPaymentId is long originalPaymentId)
             {
                 var paymentShift = await _context.SupplierPayments.IgnoreQueryFilters().AsNoTracking()
                     .Where(payment => payment.Id == originalPaymentId)
                     .Select(payment => payment.ShiftId).SingleOrDefaultAsync(cancellationToken);
-                await _paymentShifts.LockForReversalAsync(paymentShift, cancellationToken);
+                if (financeActive)
+                {
+                    if (await _paymentShifts.CheckOpenAsync(invoice.BranchId, request.ShiftId, cancellationToken) is { } shiftError)
+                    {
+                        return Result<PurchaseInvoiceDetails>.Failure(shiftError);
+                    }
+                }
+                else
+                {
+                    await _paymentShifts.LockForReversalAsync(paymentShift, cancellationToken);
+                }
                 if (paymentShift.HasValue && await _context.PurchaseInvoices.AsNoTracking()
                     .AnyAsync(item => item.Id == id && item.Status == PurchaseInvoiceStatus.Cancelled, cancellationToken))
                 {
@@ -573,6 +607,13 @@ public sealed class PurchaseInvoiceService
             }
 
             // Lock order 2 (ADR-0007): Supplier Balance reversal.
+            await _balanceLock.AcquireAsync(invoice.SupplierId, invoice.BranchId, cancellationToken);
+            if (await _context.PurchaseInvoices.AsNoTracking().AnyAsync(
+                item => item.Id == id && item.Status == PurchaseInvoiceStatus.Cancelled, cancellationToken))
+            {
+                return Result<PurchaseInvoiceDetails>.Failure(PurchaseInvoiceErrors.AlreadyCancelled);
+            }
+
             var originalInvoiceEntryId = await _context.SupplierEntries
                 .IgnoreQueryFilters()
                 .Where(entry => entry.SourceType == DocumentType.PurchaseInvoice
@@ -602,6 +643,14 @@ public sealed class PurchaseInvoiceService
 
                 if (payment is not null && payment.Status == SupplierPaymentStatus.Posted)
                 {
+                    var posting = await _paymentShifts.PrepareMoneyAsync(invoice.BranchId, financeActive ? request.ShiftId : null,
+                        payment.PaymentMethodKindSnapshot, payment.PaymentMethodId, request.WalletAccountId, payment.Direction,
+                        payment.Amount, payment.Id, requestedAtUtc: null, cancellationToken);
+                    if (posting.IsFailure)
+                    {
+                        return Result<PurchaseInvoiceDetails>.Failure(posting.Error);
+                    }
+
                     var originalPaymentEntryId = await _context.SupplierEntries
                         .IgnoreQueryFilters()
                         .Where(entry => entry.SourceType == DocumentType.SupplierPayment
@@ -611,9 +660,10 @@ public sealed class PurchaseInvoiceService
                         .FirstOrDefaultAsync(cancellationToken);
 
                     payment.Status = SupplierPaymentStatus.Voided;
-                    payment.VoidedAtUtc = now;
+                    payment.VoidedAtUtc = posting.Value.AtUtc;
                     payment.VoidedById = _currentUser.UserId;
                     payment.VoidReason = reason;
+                    await _paymentShifts.PostMoneyAsync(posting.Value, payment, SupplierMoneyEvent.Voided, cancellationToken);
 
                     await _ledger.PostAsync(
                         invoice.SupplierId,

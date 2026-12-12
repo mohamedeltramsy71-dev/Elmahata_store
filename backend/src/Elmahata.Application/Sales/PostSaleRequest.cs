@@ -67,6 +67,9 @@ public sealed class PostSaleLineRequest
 
 public sealed class PostSalePaymentRequest
 {
+    [Range(typeof(long), "1", "9223372036854775807", ErrorMessage = ValidationMessages.Range)]
+    public long? WalletAccountId { get; init; }
+
     [Range(1, int.MaxValue, ErrorMessage = ValidationMessages.Range)]
     public int PaymentMethodId { get; init; }
 

@@ -3,6 +3,7 @@ using Elmahata.Application.Abstractions;
 using Elmahata.Application.Activity;
 using Elmahata.Application.Common;
 using Elmahata.Application.Customers;
+using Elmahata.Application.Finance;
 using Elmahata.Domain.Customers;
 using Elmahata.Domain.Numbering;
 using Elmahata.Domain.Payments;
@@ -95,11 +96,11 @@ public sealed class SaleCancellationService
 
         var walletIds = receipts.Where(receipt => receipt.PaymentMethodKindSnapshot == PaymentMethodKind.Wallet)
             .Select(receipt => receipt.Id).ToHashSet();
-        var wallet = new Dictionary<long, string>();
+        var wallet = new Dictionary<long, CancelPaymentReference>();
         foreach (var reference in request.WalletRefunds ?? [])
         {
             if (reference is null || string.IsNullOrWhiteSpace(reference.WalletReference)
-                || !wallet.TryAdd(reference.PaymentId, reference.WalletReference.Trim()))
+                || !wallet.TryAdd(reference.PaymentId, reference))
             {
                 return Fail(Error.Validation("راجع مراجع رد عمليات المحفظة."));
             }
@@ -166,6 +167,15 @@ public sealed class SaleCancellationService
             return Fail(moved.Error);
         }
 
+        var moneyLines = receipts.Select(r => new PaymentMoneyPosting.Line(r.PaymentMethodKindSnapshot,
+            r.PaymentMethodId, wallet.GetValueOrDefault(r.Id)?.WalletAccountId, CustomerPaymentDirection.Refund,
+            r.Amount, r.Id)).ToArray();
+        var postings = await _refunds.Money.PrepareBatchAsync(shift.Value, moneyLines, cancellationToken);
+        if (postings.IsFailure)
+        {
+            return Fail(postings.Error);
+        }
+
         invoice.Status = SaleInvoiceStatus.Cancelled;
         if (balance is not null && saleEntry is not null)
         {
@@ -173,10 +183,11 @@ public sealed class SaleCancellationService
         }
 
         await _context.SaveChangesAsync(cancellationToken);
-        foreach (var receipt in receipts)
+        for (int index = 0; index < receipts.Count; index++)
         {
+            var receipt = receipts[index];
             await _refunds.ReverseAsync(cancellation, receipt, balance, paymentEntries.GetValueOrDefault(receipt.Id),
-                wallet.GetValueOrDefault(receipt.Id), cancellationToken);
+                wallet.GetValueOrDefault(receipt.Id)?.WalletReference.Trim(), postings.Value[index], cancellationToken);
         }
 
         _activity.Add(new ActivityEntry(ActivityActions.SaleInvoiceCancelled, ActivityEntityTypes.SaleInvoice,

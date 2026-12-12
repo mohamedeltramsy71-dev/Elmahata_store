@@ -13,6 +13,9 @@ public class CustomerMoneyRequest
 
     [MaxLength(100, ErrorMessage = ValidationMessages.MaxLength)]
     public string? WalletReference { get; init; }
+
+    [Range(typeof(long), "1", "9223372036854775807", ErrorMessage = ValidationMessages.Range)]
+    public long? WalletAccountId { get; init; }
 }
 
 public sealed class CreateCustomerPaymentRequest : CustomerMoneyRequest
