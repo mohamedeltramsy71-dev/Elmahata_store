@@ -8,7 +8,8 @@
 |---|---|
 | `ENV.md` | كل متغيرات البيئة |
 | `build-bundle.ps1` | يبني `efbundle.exe` لتطبيق الـ Migrations بدون SDK على السيرفر |
-| `sql/01-app-login.sql` | حساب التشغيل بصلاحيات أدنى و`DENY UPDATE, DELETE` على `ActivityLogs` و`StockMovements` |
+| `sql/00-group4-legacy-review.sql` | معاينة معرّفات حسابات الموقع وإحالات سطور البيع القديمة قبل ترحيل المجموعة 4 |
+| `sql/01-app-login.sql` | حساب التشغيل وحظر تعديل وحذف `ActivityLogs` و`StockMovements` و`SupplierEntries` و`CustomerEntries` |
 | `backup.ps1` | نسخة يومية أو أسبوعية، تحقق، رفع على Google Drive، وحذف القديم |
 | `restore-test.ps1` | يسترجع آخر نسخة على قاعدة `_Restore` ويقارن |
 
@@ -21,8 +22,7 @@
    $env:MIGRATION_CONNECTION = '<connection string لحساب الـ Migrations>'
    .\efbundle.exe --connection $env:MIGRATION_CONNECTION
    ```
-4. شغّل `sql/01-app-login.sql` بحساب مدير القاعدة (التعليمات داخل الملف). يُشغَّل **بعد** الـ Migrations لأن الـ `DENY` يحتاج الجدولين (`ActivityLogs` و`StockMovements`) موجودين.
-   في آخره يطبع نتيجة الفحص: يجب أن تكون `CanInsertLog` و`CanInsertMovements` بقيمة 1، و`CanUpdateLog` و`CanDeleteLog` و`CanUpdateMovements` و`CanDeleteMovements` و`CanCreateTables` بقيمة 0. أي قيمة غير ذلك تعني أن الحساب أوسع من اللازم، فأوقف النشر وراجع الملف.
+4. شغّل `sql/01-app-login.sql` بحساب مدير القاعدة بعد الـ Migrations. افحص أن أعمدة `CanInsert` تساوي 1 وأن أعمدة تعديل وحذف السجلات المحمية و`CanCreateTables` تساوي 0. يظل `CanUpdateUsers` بقيمة 1.
 5. اضبط متغيرات `ENV.md` (وفيها `Seed__Owner__*` لأول تشغيل فقط) وشغّل الـ API.
 6. تأكد: ‏`/health` يرد `200`، ويمكن الدخول بحساب الصاحب، ثم احذف `Seed__Owner__Password`.
 7. شغّل `backup.ps1` يدوياً مرة وتأكد من ظهور الملف على Google Drive.
@@ -30,8 +30,27 @@
 ## التحديث
 
 1. خذ نسخة احتياطية (`backup.ps1 -Kind Daily`) قبل أي Migration.
-2. شغّل `efbundle.exe` الجديد، ثم انشر الـ API.
-3. الـ `DENY` على `ActivityLogs` و`StockMovements` يبقى، ولا يحتاج إعادة تشغيل.
+2. راجع البيانات القديمة بالخطوات التالية قبل `AddCustomersAndSales`، ثم شغّل `efbundle.exe` الجديد.
+3. أعد تشغيل `sql/01-app-login.sql` بعد الترحيل لتطبيق حماية `CustomerEntries`، ثم انشر الـ API.
+
+### مراجعة البيانات قبل ترحيل المجموعة 4
+
+على قاعدة محدثة حتى `AddSuppliersAndPurchasing`، أوقف الكتابة أثناء الترحيل وشغّل `sql/00-group4-legacy-review.sql`. لو القائمتان فارغتان، شغّل الترحيل مباشرةً.
+
+لكل حساب موقع موجود، طابق `CustomerId` مع هوية عميل مؤكدة، بما فيها الحسابات المحذوفة منطقيًا. أنشئ الجدول المؤقت للتجهيز التالي بحساب الترحيل ثم املأه بالاسم الأصلي، والاسم المهيأ للبحث، ورقم التليفون الأصلي والموحّد بصيغة `+20…` من مصدر موثوق. يجب أن يكون لكل معرّف صف ولكل عميل رقم موحّد فريد.
+
+```sql
+CREATE TABLE [dbo].[Group4LegacyCustomerLinks] (
+    [CustomerId] int NOT NULL PRIMARY KEY,
+    [FullName] nvarchar(200) NOT NULL,
+    [SearchName] nvarchar(200) NOT NULL,
+    [Phone] nvarchar(30) NOT NULL,
+    [NormalizedPhone] nvarchar(20) NOT NULL UNIQUE,
+    [IsActive] bit NOT NULL DEFAULT (1)
+);
+```
+
+يحتفظ الترحيل بالمعرّفات ومعلومات تسجيل الدخول ويزيل جدول التجهيز بعد اكتمال الربط. الخطأ `51041` يعني وجود حساب بدون عميل مطابق. الخطأ `51042` يعني وجود إحالة بيع قديمة؛ راجع معرف القطعة والفرع وسجل البيع مع المسؤول عن البيانات قبل إعادة المحاولة. الجداول الجديدة تبدأ بسجل مبيعات فارغ، لذلك تحتاج الإحالات التاريخية الموجودة إلى خطة ترحيل بيانات معتمدة قبل فرض المفتاح الخارجي.
 
 ## النسخ الاحتياطي والاسترجاع
 

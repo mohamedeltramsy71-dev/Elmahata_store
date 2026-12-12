@@ -8,7 +8,7 @@ public class CustomerAccount : LoginAccount, ISoftDelete
 {
     public int Id { get; set; }
 
-    /// <summary>The customers table and its foreign key are added with the sales module.</summary>
+    /// <summary>The customer identity linked to this website account.</summary>
     public int CustomerId { get; set; }
 
     public string Email { get; set; } = string.Empty;

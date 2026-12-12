@@ -24,11 +24,11 @@ public class AppDbContextModelTests
     }
 
     [Fact]
-    public void Model_has_the_fifty_tables()
+    public void Model_contains_all_expected_tables()
     {
         using var context = CreateContext();
 
-        GetModel(context).GetEntityTypes().Count().ShouldBe(50);
+        GetModel(context).GetEntityTypes().Count().ShouldBe(63);
     }
 
     [Fact]
@@ -41,7 +41,7 @@ public class AppDbContextModelTests
             .Where(entity => typeof(IBranchOwned).IsAssignableFrom(entity.ClrType))
             .ToList();
 
-        branchOwned.Count.ShouldBe(15);
+        branchOwned.Count.ShouldBe(23);
         branchOwned.ShouldAllBe(entity => entity.GetQueryFilter() != null);
     }
 

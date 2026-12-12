@@ -16,6 +16,11 @@ internal sealed class CustomerConfigurations :
 
         builder.HasIndex(account => account.CustomerId).IsUnique();
         builder.HasIndex(account => account.Email).IsUnique();
+
+        builder.HasOne<Customer>()
+            .WithOne()
+            .HasForeignKey<CustomerAccount>(account => account.CustomerId)
+            .OnDelete(DeleteBehavior.Restrict);
     }
 
     public void Configure(EntityTypeBuilder<CustomerPasswordReset> builder)

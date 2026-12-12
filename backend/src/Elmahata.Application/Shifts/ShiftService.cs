@@ -18,6 +18,7 @@ public sealed class ShiftService
 
     private readonly IAppDbContext _context;
     private readonly IUserLock _userLock;
+    private readonly IShiftRowLock _shiftRowLock;
     private readonly IClock _clock;
     private readonly ICurrentUser _currentUser;
     private readonly IActivityLogger _activity;
@@ -28,6 +29,7 @@ public sealed class ShiftService
     public ShiftService(
         IAppDbContext context,
         IUserLock userLock,
+        IShiftRowLock shiftRowLock,
         IClock clock,
         ICurrentUser currentUser,
         IActivityLogger activity,
@@ -37,6 +39,7 @@ public sealed class ShiftService
     {
         _context = context;
         _userLock = userLock;
+        _shiftRowLock = shiftRowLock;
         _clock = clock;
         _currentUser = currentUser;
         _activity = activity;
@@ -152,36 +155,42 @@ public sealed class ShiftService
         var actualCash = request.ActualCash
             ?? throw new ArgumentException("The counted amount is missing.", nameof(request));
         var userId = UserId;
-        var shift = await _context.Shifts.SingleOrDefaultAsync(item => item.Id == id, cancellationToken);
-
-        // The shift of someone else is answered as if it did not exist.
-        if (shift is null
-            || (shift.CashierId != userId && !await CanCloseAnyAsync(userId, cancellationToken)))
+        await using (var transaction = await _context.Database.BeginTransactionAsync(cancellationToken))
         {
-            return Result<ShiftDetails>.Failure(ShiftErrors.NotFound);
-        }
+            await _shiftRowLock.AcquireAsync(id, cancellationToken);
 
-        if (shift.Status == ShiftStatus.Closed)
-        {
-            return Result<ShiftDetails>.Failure(ShiftErrors.AlreadyClosed);
-        }
+            var shift = await _context.Shifts.SingleOrDefaultAsync(item => item.Id == id, cancellationToken);
 
-        var expected = Money.Round2(
-            await _calculator.CalculateExpectedAsync(shift, cancellationToken));
-        var count = new ShiftCount(actualCash, expected, actualCash - expected, request.Notes);
+            // The shift of someone else is answered as if it did not exist.
+            if (shift is null
+                || (shift.CashierId != userId && !await CanCloseAnyAsync(userId, cancellationToken)))
+            {
+                return Result<ShiftDetails>.Failure(ShiftErrors.NotFound);
+            }
 
-        if (count.Difference != 0 && count.Notes is null)
-        {
-            Record(ActivityActions.ShiftCloseRejected, shift, count);
+            if (shift.Status == ShiftStatus.Closed)
+            {
+                return Result<ShiftDetails>.Failure(ShiftErrors.AlreadyClosed);
+            }
+
+            var expected = Money.Round2(
+                await _calculator.CalculateExpectedAsync(shift, cancellationToken));
+            var count = new ShiftCount(actualCash, expected, actualCash - expected, request.Notes);
+
+            if (count.Difference != 0 && count.Notes is null)
+            {
+                Record(ActivityActions.ShiftCloseRejected, shift, count);
+                await _context.SaveChangesAsync(cancellationToken);
+                await transaction.CommitAsync(cancellationToken);
+
+                return Result<ShiftDetails>.Failure(ShiftErrors.CloseNoteRequired);
+            }
+
+            shift.Close(userId, _clock.UtcNow, expected, actualCash, request.Notes);
+            Record(ActivityActions.ShiftClosed, shift, count);
             await _context.SaveChangesAsync(cancellationToken);
-
-            return Result<ShiftDetails>.Failure(ShiftErrors.CloseNoteRequired);
+            await transaction.CommitAsync(cancellationToken);
         }
-
-        // A second closing at the same moment fails on the row version.
-        shift.Close(userId, _clock.UtcNow, expected, actualCash, request.Notes);
-        Record(ActivityActions.ShiftClosed, shift, count);
-        await _context.SaveChangesAsync(cancellationToken);
 
         return await _reader.GetAsync(id, cancellationToken);
     }

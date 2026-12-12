@@ -19,11 +19,22 @@ public class SoftDeletePersistenceTests : DatabaseTest
     public async Task Removed_account_stays_in_the_database_and_is_hidden()
     {
         var cancellationToken = TestContext.Current.CancellationToken;
-        var account = new CustomerAccount { CustomerId = 1, Email = "a@example.com" };
+        var account = new CustomerAccount { Email = "a@example.com" };
 
         await using (var scope = CreateScope())
         {
             var context = scope.ServiceProvider.GetRequiredService<IAppDbContext>();
+            var customer = new Customer
+            {
+                FullName = "Test Customer",
+                SearchName = "test customer",
+                Phone = "01012345678",
+                NormalizedPhone = "+201012345678",
+            };
+            context.Customers.Add(customer);
+            await context.SaveChangesAsync(cancellationToken);
+
+            account.CustomerId = customer.Id;
             context.CustomerAccounts.Add(account);
             await context.SaveChangesAsync(cancellationToken);
         }

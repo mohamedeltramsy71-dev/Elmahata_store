@@ -30,10 +30,11 @@ public class DefaultDocumentSequencesTests
     }
 
     [Fact]
-    public void Product_codes_are_numbers_only_and_stock_counts_and_supplier_payments_have_expected_prefixes()
+    public void Product_codes_are_numbers_only_and_counts_and_payments_have_expected_prefixes()
     {
         DefaultDocumentSequences.Prefixes[DocumentType.ProductCode].ShouldBeNull();
         DefaultDocumentSequences.Prefixes[DocumentType.StockCount].ShouldBe("SC");
         DefaultDocumentSequences.Prefixes[DocumentType.SupplierPayment].ShouldBe("SP");
+        DefaultDocumentSequences.Prefixes[DocumentType.CustomerPayment].ShouldBe("CP");
     }
 }

@@ -43,6 +43,8 @@ public static class DependencyInjection
         services.AddScoped<IStockRowLock, StockRowLock>();
         services.AddScoped<ISerialLock, SerialLock>();
         services.AddScoped<ISupplierBalanceLock, SupplierBalanceLock>();
+        services.AddScoped<ICustomerBalanceLock, CustomerBalanceLock>();
+        services.AddScoped<IShiftRowLock, ShiftRowLock>();
         services.AddScoped<IDocumentNumberService, DocumentNumberService>();
         services.AddSingleton<ISaveConflictDetector, SaveConflictDetector>();
         services.AddScoped<IDatabasePing, DatabasePing>();

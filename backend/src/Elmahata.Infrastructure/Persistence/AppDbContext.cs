@@ -11,6 +11,7 @@ using Elmahata.Domain.Numbering;
 using Elmahata.Domain.Payments;
 using Elmahata.Domain.Printing;
 using Elmahata.Domain.Purchasing;
+using Elmahata.Domain.Sales;
 using Elmahata.Domain.Settings;
 using Elmahata.Domain.Shifts;
 using Elmahata.Domain.Suppliers;
@@ -129,6 +130,32 @@ public sealed class AppDbContext : DbContext, IAppDbContext
 
     public DbSet<SupplierPayment> SupplierPayments => Set<SupplierPayment>();
 
+    public DbSet<Customer> Customers => Set<Customer>();
+
+    public DbSet<CustomerBranchBalance> CustomerBranchBalances => Set<CustomerBranchBalance>();
+
+    public DbSet<CustomerEntry> CustomerEntries => Set<CustomerEntry>();
+
+    public DbSet<CustomerPayment> CustomerPayments => Set<CustomerPayment>();
+
+    public DbSet<DamagedStockLevel> DamagedStockLevels => Set<DamagedStockLevel>();
+
+    public DbSet<SaleInvoice> SaleInvoices => Set<SaleInvoice>();
+
+    public DbSet<SaleInvoiceLine> SaleInvoiceLines => Set<SaleInvoiceLine>();
+
+    public DbSet<SaleLineUnit> SaleLineUnits => Set<SaleLineUnit>();
+
+    public DbSet<SaleReturn> SaleReturns => Set<SaleReturn>();
+
+    public DbSet<SaleReturnLine> SaleReturnLines => Set<SaleReturnLine>();
+
+    public DbSet<SaleReturnUnit> SaleReturnUnits => Set<SaleReturnUnit>();
+
+    public DbSet<Exchange> Exchanges => Set<Exchange>();
+
+    public DbSet<SaleCancellation> SaleCancellations => Set<SaleCancellation>();
+
     // Read by the query filters on every query, so they always follow the current user.
     private bool HasAllBranchAccess => _currentUser.HasAllBranchAccess;
 
@@ -146,6 +173,7 @@ public sealed class AppDbContext : DbContext, IAppDbContext
         ApplyCatalogFilters(modelBuilder);
         ApplyInventoryFilters(modelBuilder);
         ApplyPurchasingFilters(modelBuilder);
+        ApplySalesFilters(modelBuilder);
     }
 
     // EF Core 8 allows one filter per entity, so every filter is defined in the methods
@@ -296,5 +324,56 @@ public sealed class AppDbContext : DbContext, IAppDbContext
         modelBuilder.Entity<SupplierPayment>().HasQueryFilter(
             payment => HasAllBranchAccess
                 || (CurrentBranchId != null && payment.BranchId == CurrentBranchId));
+    }
+
+    private void ApplySalesFilters(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<CustomerBranchBalance>().HasQueryFilter(
+            balance => HasAllBranchAccess
+                || (CurrentBranchId != null && balance.BranchId == CurrentBranchId));
+
+        modelBuilder.Entity<CustomerEntry>().HasQueryFilter(
+            entry => HasAllBranchAccess
+                || (CurrentBranchId != null && entry.BranchId == CurrentBranchId));
+
+        modelBuilder.Entity<CustomerPayment>().HasQueryFilter(
+            payment => HasAllBranchAccess
+                || (CurrentBranchId != null && payment.BranchId == CurrentBranchId));
+
+        modelBuilder.Entity<DamagedStockLevel>().HasQueryFilter(
+            level => HasAllBranchAccess
+                || (CurrentBranchId != null && level.BranchId == CurrentBranchId));
+
+        modelBuilder.Entity<SaleInvoice>().HasQueryFilter(
+            invoice => HasAllBranchAccess
+                || (CurrentBranchId != null && invoice.BranchId == CurrentBranchId));
+
+        modelBuilder.Entity<SaleInvoiceLine>().HasQueryFilter(
+            line => HasAllBranchAccess
+                || (CurrentBranchId != null && line.Invoice.BranchId == CurrentBranchId));
+
+        modelBuilder.Entity<SaleLineUnit>().HasQueryFilter(
+            unit => HasAllBranchAccess
+                || (CurrentBranchId != null && unit.SaleLine.Invoice.BranchId == CurrentBranchId));
+
+        modelBuilder.Entity<SaleReturn>().HasQueryFilter(
+            ret => HasAllBranchAccess
+                || (CurrentBranchId != null && ret.BranchId == CurrentBranchId));
+
+        modelBuilder.Entity<SaleReturnLine>().HasQueryFilter(
+            line => HasAllBranchAccess
+                || (CurrentBranchId != null && line.Return.BranchId == CurrentBranchId));
+
+        modelBuilder.Entity<SaleReturnUnit>().HasQueryFilter(
+            unit => HasAllBranchAccess
+                || (CurrentBranchId != null && unit.ReturnLine.Return.BranchId == CurrentBranchId));
+
+        modelBuilder.Entity<Exchange>().HasQueryFilter(
+            exchange => HasAllBranchAccess
+                || (CurrentBranchId != null && exchange.BranchId == CurrentBranchId));
+
+        modelBuilder.Entity<SaleCancellation>().HasQueryFilter(
+            cancellation => HasAllBranchAccess
+                || (CurrentBranchId != null && cancellation.BranchId == CurrentBranchId));
     }
 }

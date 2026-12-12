@@ -7,6 +7,8 @@ public class SaleReturnLine
 
     public long ReturnId { get; init; }
 
+    public long OriginalInvoiceId { get; init; }
+
     public SaleReturn Return { get; init; } = null!;
 
     public long OriginalSaleLineId { get; init; }

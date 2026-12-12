@@ -12,4 +12,5 @@ public enum DocumentType : byte
     ProductCode = 8,
     StockCount = 9,
     SupplierPayment = 10,
+    CustomerPayment = 11,
 }

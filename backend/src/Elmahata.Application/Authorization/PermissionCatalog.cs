@@ -68,6 +68,9 @@ public static class PermissionCatalog
 
         .. Screen(Desktop, "Customers", "Customers", "العملاء", [.. Crud, Print]),
         .. Screen(Desktop, "Customers", "CustomerPayments", "دفعات العملاء", View, Create),
+        Custom("Customers", "Customers", "ViewStatement", "عرض كشف حساب العميل"),
+        Custom("Customers", "CustomerPayments", "Refund", "رد رصيد العميل"),
+        Custom("Customers", "CustomerPayments", "Void", "إبطال سند تحصيل العميل"),
 
         .. Screen(Desktop, "Shipping", "ShippingCompanies", "شركات الشحن", Crud),
         .. Screen(Desktop, "Shipping", "ShippingRates", "أسعار الشحن", View, Update),

@@ -1,4 +1,5 @@
 ﻿using Elmahata.Application.Abstractions;
+using Elmahata.Application.Authorization;
 using Elmahata.Application.Numbering;
 using Elmahata.Domain.Branches;
 using Elmahata.Domain.Catalog;
@@ -36,7 +37,7 @@ public class DatabaseSeederTests : DatabaseTest
 
         await SeedAsync(cancellationToken);
 
-        (await CountAsync(cancellationToken)).ShouldBe(new Counts(1, 156, 3, 167, 2, 5, 1, 2));
+        (await CountAsync(cancellationToken)).ShouldBe(ExpectedFoundationCounts(users: 1, userRoles: 2));
         await using var scope = CreateScope();
         var context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var owner = await context.Users.SingleAsync(cancellationToken);
@@ -130,7 +131,7 @@ public class DatabaseSeederTests : DatabaseTest
 
         await seeder.SeedAsync(requireOwner: false, cancellationToken);
 
-        (await CountAsync(cancellationToken)).ShouldBe(new Counts(1, 156, 3, 167, 2, 5, 0, 0));
+        (await CountAsync(cancellationToken)).ShouldBe(ExpectedFoundationCounts(users: 0, userRoles: 0));
     }
 
     [Fact]
@@ -230,6 +231,16 @@ public class DatabaseSeederTests : DatabaseTest
             applyMigrations: false,
             requireOwner: true,
             cancellationToken);
+
+    private static Counts ExpectedFoundationCounts(int users, int userRoles) => new(
+        Branches: 1,
+        Permissions: PermissionCatalog.All.Count,
+        Roles: 3,
+        RolePermissions: PermissionCatalog.All.Count + SystemRoles.CashierPermissions.Count,
+        PrintProfiles: 2,
+        Settings: 5,
+        Users: users,
+        UserRoles: userRoles);
 
     private async Task<Counts> CountAsync(CancellationToken cancellationToken)
     {
