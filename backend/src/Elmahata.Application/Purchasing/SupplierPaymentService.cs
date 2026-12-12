@@ -22,6 +22,8 @@ public sealed class SupplierPaymentService
     private readonly IAppDbContext _context;
     private readonly StockBranchResolver _branches;
     private readonly SupplierLedgerWriter _ledger;
+    private readonly SupplierPaymentShiftLock _paymentShifts;
+    private readonly ISupplierBalanceLock _balanceLock;
     private readonly IDocumentNumberService _numbers;
     private readonly IActivityLogger _activity;
     private readonly IClock _clock;
@@ -31,6 +33,8 @@ public sealed class SupplierPaymentService
         IAppDbContext context,
         StockBranchResolver branches,
         SupplierLedgerWriter ledger,
+        SupplierPaymentShiftLock paymentShifts,
+        ISupplierBalanceLock balanceLock,
         IDocumentNumberService numbers,
         IActivityLogger activity,
         IClock clock,
@@ -39,6 +43,8 @@ public sealed class SupplierPaymentService
         _context = context;
         _branches = branches;
         _ledger = ledger;
+        _paymentShifts = paymentShifts;
+        _balanceLock = balanceLock;
         _numbers = numbers;
         _activity = activity;
         _clock = clock;
@@ -84,7 +90,7 @@ public sealed class SupplierPaymentService
         var method = await _context.PaymentMethods
             .AsNoTracking()
             .Where(item => item.Id == request.PaymentMethodId)
-            .Select(item => new { item.Id, item.Name, item.IsActive })
+            .Select(item => new { item.Id, item.Name, item.IsActive, item.Kind })
             .SingleOrDefaultAsync(cancellationToken);
 
         if (method is null)
@@ -95,26 +101,6 @@ public sealed class SupplierPaymentService
         if (!method.IsActive)
         {
             return Result<SupplierPaymentDetails>.Failure(PurchaseInvoiceErrors.PaymentMethodInactive);
-        }
-
-        if (request.ShiftId is { } shiftId)
-        {
-            var shift = await _context.Shifts
-                .IgnoreQueryFilters()
-                .AsNoTracking()
-                .Where(item => item.Id == shiftId && item.BranchId == branchId)
-                .Select(item => new { item.Id, item.ClosedAtUtc })
-                .SingleOrDefaultAsync(cancellationToken);
-
-            if (shift is null)
-            {
-                return Result<SupplierPaymentDetails>.Failure(PurchaseInvoiceErrors.ShiftNotFound);
-            }
-
-            if (shift.ClosedAtUtc is not null)
-            {
-                return Result<SupplierPaymentDetails>.Failure(PurchaseInvoiceErrors.ShiftClosed);
-            }
         }
 
         var branchName = await _context.Branches
@@ -133,6 +119,11 @@ public sealed class SupplierPaymentService
 
         try
         {
+            if (await _paymentShifts.CheckOpenAsync(branchId, request.ShiftId, cancellationToken) is { } shiftError)
+            {
+                return Result<SupplierPaymentDetails>.Failure(shiftError);
+            }
+
             var payment = new SupplierPayment
             {
                 Number = $"TMP-{Guid.NewGuid():N}"[..20],
@@ -140,6 +131,7 @@ public sealed class SupplierPaymentService
                 SupplierId = supplier.Id,
                 Direction = request.Direction,
                 PaymentMethodId = method.Id,
+                PaymentMethodKindSnapshot = method.Kind,
                 Amount = amount,
                 PaidAtUtc = paidAtUtc,
                 ShiftId = request.ShiftId,
@@ -237,20 +229,11 @@ public sealed class SupplierPaymentService
             return Result<SupplierPaymentDetails>.Failure(SupplierPaymentErrors.VoidReasonRequired);
         }
 
-        var payment = await _context.SupplierPayments
-            .Include(item => item.Branch)
-            .Include(item => item.Supplier)
-            .Include(item => item.PaymentMethod)
-            .SingleOrDefaultAsync(item => item.Id == id, cancellationToken);
-
-        if (payment is null)
+        var source = await _context.SupplierPayments.AsNoTracking().Where(item => item.Id == id)
+            .Select(item => new { item.ShiftId, item.SupplierId, item.BranchId }).SingleOrDefaultAsync(cancellationToken);
+        if (source is null)
         {
             return Result<SupplierPaymentDetails>.Failure(SupplierPaymentErrors.NotFound);
-        }
-
-        if (payment.Status == SupplierPaymentStatus.Voided)
-        {
-            return Result<SupplierPaymentDetails>.Failure(SupplierPaymentErrors.AlreadyVoided);
         }
 
         var ownsTransaction = _context.Database.CurrentTransaction is null;
@@ -260,6 +243,25 @@ public sealed class SupplierPaymentService
 
         try
         {
+            await _paymentShifts.LockForReversalAsync(source.ShiftId, cancellationToken);
+            await _balanceLock.AcquireAsync(source.SupplierId, source.BranchId, cancellationToken);
+
+            var payment = await _context.SupplierPayments
+                .Include(item => item.Branch)
+                .Include(item => item.Supplier)
+                .Include(item => item.PaymentMethod)
+                .SingleOrDefaultAsync(item => item.Id == id, cancellationToken);
+
+            if (payment is null)
+            {
+                return Result<SupplierPaymentDetails>.Failure(SupplierPaymentErrors.NotFound);
+            }
+
+            if (payment.Status == SupplierPaymentStatus.Voided)
+            {
+                return Result<SupplierPaymentDetails>.Failure(SupplierPaymentErrors.AlreadyVoided);
+            }
+
             var originalType = payment.Direction == SupplierPaymentDirection.ToSupplier
                 ? SupplierEntryType.Payment
                 : SupplierEntryType.Refund;

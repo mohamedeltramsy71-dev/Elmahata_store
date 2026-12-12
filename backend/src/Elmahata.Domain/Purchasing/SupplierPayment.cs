@@ -28,6 +28,8 @@ public class SupplierPayment : AuditableEntity, IBranchOwned
 
     public PaymentMethod PaymentMethod { get; init; } = null!;
 
+    public PaymentMethodKind PaymentMethodKindSnapshot { get; init; }
+
     public decimal Amount { get; init; }
 
     public DateTime PaidAtUtc { get; init; }

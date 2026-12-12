@@ -74,4 +74,6 @@ public static class ActivityActions
     public const string SupplierPaymentCreated = "SupplierPayment.Created";
     public const string SupplierPaymentVoided = "SupplierPayment.Voided";
     public const string SaleInvoicePosted = "SaleInvoice.Posted";
+    public const string CustomerPaymentPosted = "CustomerPayment.Posted";
+    public const string CustomerPaymentReversed = "CustomerPayment.Reversed";
 }

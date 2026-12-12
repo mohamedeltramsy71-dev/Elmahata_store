@@ -8,6 +8,7 @@ using Elmahata.Application.Suppliers;
 using Elmahata.Domain.Common;
 using Elmahata.Domain.Inventory;
 using Elmahata.Domain.Numbering;
+using Elmahata.Domain.Payments;
 using Elmahata.Domain.Purchasing;
 using Elmahata.Domain.Suppliers;
 using Microsoft.EntityFrameworkCore;
@@ -23,6 +24,7 @@ public sealed class PurchaseReturnService
     private readonly IAppDbContext _context;
     private readonly IStockService _stock;
     private readonly SupplierLedgerWriter _ledger;
+    private readonly SupplierPaymentShiftLock _paymentShifts;
     private readonly IDocumentNumberService _numbers;
     private readonly IActivityLogger _activity;
     private readonly IClock _clock;
@@ -31,6 +33,7 @@ public sealed class PurchaseReturnService
         IAppDbContext context,
         IStockService stock,
         SupplierLedgerWriter ledger,
+        SupplierPaymentShiftLock paymentShifts,
         IDocumentNumberService numbers,
         IActivityLogger activity,
         IClock clock)
@@ -38,6 +41,7 @@ public sealed class PurchaseReturnService
         _context = context;
         _stock = stock;
         _ledger = ledger;
+        _paymentShifts = paymentShifts;
         _numbers = numbers;
         _activity = activity;
         _clock = clock;
@@ -160,6 +164,7 @@ public sealed class PurchaseReturnService
             return Result<PurchaseReturnDetails>.Failure(PurchaseReturnErrors.RefundExceedsTotal);
         }
 
+        PaymentMethodKind paymentMethodKind = default;
         if (refundAmount > 0m)
         {
             if (request.PaymentMethodId is not { } methodId)
@@ -170,7 +175,7 @@ public sealed class PurchaseReturnService
             var method = await _context.PaymentMethods
                 .AsNoTracking()
                 .Where(item => item.Id == methodId)
-                .Select(item => new { item.Id, item.IsActive })
+                .Select(item => new { item.Id, item.IsActive, item.Kind })
                 .SingleOrDefaultAsync(cancellationToken);
 
             if (method is null)
@@ -183,25 +188,7 @@ public sealed class PurchaseReturnService
                 return Result<PurchaseReturnDetails>.Failure(PurchaseInvoiceErrors.PaymentMethodInactive);
             }
 
-            if (request.ShiftId is { } shiftId)
-            {
-                var shift = await _context.Shifts
-                    .IgnoreQueryFilters()
-                    .AsNoTracking()
-                    .Where(item => item.Id == shiftId && item.BranchId == invoice.BranchId)
-                    .Select(item => new { item.Id, item.ClosedAtUtc })
-                    .SingleOrDefaultAsync(cancellationToken);
-
-                if (shift is null)
-                {
-                    return Result<PurchaseReturnDetails>.Failure(PurchaseInvoiceErrors.ShiftNotFound);
-                }
-
-                if (shift.ClosedAtUtc is not null)
-                {
-                    return Result<PurchaseReturnDetails>.Failure(PurchaseInvoiceErrors.ShiftClosed);
-                }
-            }
+            paymentMethodKind = method.Kind;
         }
 
         var now = _clock.UtcNow;
@@ -214,6 +201,12 @@ public sealed class PurchaseReturnService
 
         try
         {
+            if (refundAmount > 0m
+                && await _paymentShifts.CheckOpenAsync(invoice.BranchId, request.ShiftId, cancellationToken) is { } shiftError)
+            {
+                return Result<PurchaseReturnDetails>.Failure(shiftError);
+            }
+
             var purchaseReturn = new PurchaseReturn
             {
                 Number = $"TMP-{Guid.NewGuid():N}"[..20],
@@ -331,6 +324,7 @@ public sealed class PurchaseReturnService
                     SupplierId = invoice.SupplierId,
                     Direction = SupplierPaymentDirection.FromSupplier,
                     PaymentMethodId = request.PaymentMethodId!.Value,
+                    PaymentMethodKindSnapshot = paymentMethodKind,
                     Amount = refundAmount,
                     PaidAtUtc = now,
                     ShiftId = request.ShiftId,

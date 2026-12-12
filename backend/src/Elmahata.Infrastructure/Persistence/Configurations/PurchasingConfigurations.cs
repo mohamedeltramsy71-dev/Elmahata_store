@@ -176,6 +176,7 @@ internal sealed class PurchasingConfigurations :
             table.HasCheckConstraint("CK_SupplierPayments_Direction", "[Direction] BETWEEN 1 AND 2");
             table.HasCheckConstraint("CK_SupplierPayments_Status", "[Status] BETWEEN 1 AND 2");
             table.HasCheckConstraint("CK_SupplierPayments_Amount", "[Amount] > 0");
+            table.HasCheckConstraint("CK_SupplierPayments_MethodKindSnapshot", "[PaymentMethodKindSnapshot] BETWEEN 1 AND 3");
         });
 
         builder.Property(payment => payment.Number).HasMaxLength(20);

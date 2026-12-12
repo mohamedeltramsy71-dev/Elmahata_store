@@ -2482,6 +2482,9 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                     b.Property<int>("PaymentMethodId")
                         .HasColumnType("int");
 
+                    b.Property<byte>("PaymentMethodKindSnapshot")
+                        .HasColumnType("tinyint");
+
                     b.Property<long?>("PurchaseInvoiceId")
                         .HasColumnType("bigint");
 
@@ -2539,6 +2542,8 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                             t.HasCheckConstraint("CK_SupplierPayments_Amount", "[Amount] > 0");
 
                             t.HasCheckConstraint("CK_SupplierPayments_Direction", "[Direction] BETWEEN 1 AND 2");
+
+                            t.HasCheckConstraint("CK_SupplierPayments_MethodKindSnapshot", "[PaymentMethodKindSnapshot] BETWEEN 1 AND 3");
 
                             t.HasCheckConstraint("CK_SupplierPayments_Status", "[Status] BETWEEN 1 AND 2");
                         });

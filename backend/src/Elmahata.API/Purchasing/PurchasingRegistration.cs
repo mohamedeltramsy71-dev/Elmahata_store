@@ -11,6 +11,7 @@ internal static class PurchasingRegistration
         services.AddScoped<PurchaseReturnReader>();
         services.AddScoped<PurchaseReturnService>();
         services.AddScoped<SupplierPaymentReader>();
+        services.AddScoped<SupplierPaymentShiftLock>();
         services.AddScoped<SupplierPaymentService>();
         services.AddScoped<SupplierReportReader>();
 

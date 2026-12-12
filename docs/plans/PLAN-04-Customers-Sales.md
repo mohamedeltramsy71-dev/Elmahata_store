@@ -76,11 +76,15 @@
 |---|---|
 | العملاء | `GET /customers?phone=…` أو `?search=…`، و`POST /customers`، و`GET /customers/{id}`، و`GET /customers/{id}/invoices`، و`GET /customers/{id}/statement` |
 | الكاشير والفواتير | `GET /sale-invoices/items?q=…` للبحث من الكتالوج، و`GET /sale-invoices/items/lookup?code=…` أو `?serial=…` للاختيار، و`POST /sale-invoices/preview`، و`POST /sale-invoices`، و`GET /sale-invoices` بالفلاتر، و`GET /sale-invoices/{id}`، و`POST /sale-invoices/{id}/cancel` |
-| التحصيل والرد | `POST /customer-payments`، و`GET /customer-payments/{id}`، و`POST /customer-payments/{id}/void`. تمثل دفعة البيع الفوري والتحصيل اللاحق سندين مختلفين عند حدوثهما فعليًا |
+| التحصيل والرد | `POST /customer-payments` لتحصيل الدين، و`POST /customer-payments/refund` لرد الرصيد الدائن، و`GET /customer-payments/{id}`، و`POST /customer-payments/{id}/void` لعكس سند حساب مستقل. يتطلب كل ترحيل `machineKey` و`Idempotency-Key` |
 | المرتجعات والاستبدال | `POST /sale-returns`، و`GET /sale-returns/{id}`، و`POST /exchanges`، و`GET /exchanges/{id}` |
 | الإيصال والضمان والتصدير | `GET /sale-invoices/{id}/receipt`، و`GET /sale-invoices/{id}/warranty`، وتصدير القائمة بنفس فلاتر الاستعلام. يستعمل الديسكتوب إعدادات الطابعة من المجموعة ١ |
 
 عند اعتماد البيع يرسل الكاشير `machineKey` و`Idempotency-Key` و`expectedTotal` و`expectedCatalogUnitPrice` لكل بند من المعاينة المقبولة. يرد الخادم `409 sale_price_changed` بالتسعير الحالي إذا تغيّر السعر أو الإجمالي، ويؤكد الكاشير التسعير الجديد قبل إعادة الاعتماد. يرسل بند الجهاز `productUnitIds` بعدد القطع المطلوبة. يُحفظ اسم وسيلة الدفع ونوعها وقت القبض لتحافظ التقارير على تصنيف النقد والمحفظة عند تغيير إعدادات الوسيلة لاحقًا.
+
+يقبل كشف حساب العميل `fromDate` و`toDate` كيومي عمل شاملين بتوقيت القاهرة، ويعرض رصيد الافتتاح وختام الفترة والرصيد الحالي. ويمكن تحديد `branchId`. يرى الموظف حساب فرعه، ويقدر الصاحب يطلب إجمالي الفروع.
+
+يحتسب إقفال الوردية قبض ورد العميل النقدي، وصافي سندات المورد النقدية المرتبطة بالوردية. يُسجل عكس سند العميل في الوردية المفتوحة الحالية. صافي سند المورد الملغى أثناء الوردية يساوي صفرًا. تظل لقطة إقفال الوردية هي المرجع عند إبطال سند مورد لاحقًا. يثبّت الترحيل نوع وسيلة سندات المورد القديمة من إعداد الوسيلة وقت الترحيل.
 
 ## ٧. اختبارات القبول قبل الإغلاق
 
