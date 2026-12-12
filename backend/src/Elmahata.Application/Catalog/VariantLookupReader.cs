@@ -29,11 +29,11 @@ public sealed class VariantLookupReader
             .Select(item => (int?)item.VariantId)
             .SingleOrDefaultAsync(cancellationToken);
 
-        if (variantId is null)
-        {
-            return null;
-        }
+        return variantId is int id ? await FindAsync(id, cancellationToken) : null;
+    }
 
+    internal async Task<VariantSearchItem?> FindAsync(int variantId, CancellationToken cancellationToken)
+    {
         var found = await Sellable()
             .Where(variant => variant.Id == variantId)
             .Select(variant => variant.Id)
@@ -74,7 +74,7 @@ public sealed class VariantLookupReader
             totalCount);
     }
 
-    private IQueryable<ProductVariant> Sellable() =>
+    internal IQueryable<ProductVariant> Sellable() =>
         _context.ProductVariants
             .AsNoTracking()
             .Where(variant => variant.IsActive
