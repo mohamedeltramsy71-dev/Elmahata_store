@@ -18,6 +18,9 @@ internal static class SalesRegistration
         services.AddScoped<SaleStockReader>();
         services.AddScoped<SalePostingPayments>();
         services.AddScoped<SalePostingService>();
+        services.AddScoped<SaleInvoiceReader>();
+        services.AddScoped<SaleDocumentReader>();
+        services.AddScoped<SaleMovementReader>();
         services.AddScoped<SaleCorrectionLocks>();
         services.AddScoped<SaleReturnPreparation>();
         services.AddScoped<SaleReturnStockWriter>();

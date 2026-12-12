@@ -1,9 +1,11 @@
-﻿using System.Globalization;
+using System.Globalization;
 using Elmahata.Application.Abstractions;
 using Elmahata.Application.Authentication;
 using Elmahata.Application.Imports;
 using Elmahata.Application.Numbering;
+using Elmahata.Application.Sales;
 using Elmahata.Application.Time;
+using Elmahata.Infrastructure.Exports;
 using Elmahata.Infrastructure.Imports;
 using Elmahata.Infrastructure.Numbering;
 using Elmahata.Infrastructure.Persistence;
@@ -50,6 +52,7 @@ public static class DependencyInjection
         services.AddSingleton<ISaveConflictDetector, SaveConflictDetector>();
         services.AddScoped<IDatabasePing, DatabasePing>();
         services.AddScoped<DatabaseSeeder>();
+        services.AddSingleton<ISaleDocumentFiles, SaleDocumentFiles>();
         services.AddSingleton<IProductSheetReader, ClosedXmlProductSheetReader>();
         services.AddSingleton<IProductSheetTemplate, ClosedXmlProductSheetTemplate>();
         services.AddSingleton<IFileHasher, Sha256FileHasher>();

@@ -54,6 +54,16 @@ public sealed class SaleCorrectionTests : CatalogTestBase
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         (await db.SaleReturnLines.IgnoreQueryFilters().SumAsync(item => item.NetRefund, Token)).ShouldBe(100m);
         (await db.SaleReturnLines.IgnoreQueryFilters().SumAsync(item => item.ReversedCost, Token)).ShouldBe(67.0002m);
+
+        var today = Factory.Clock.UtcNow;
+        using var movement = await owner.GetAsync(
+            $"/api/v1/sale-movement?from={today.AddDays(-1):yyyy-MM-dd}&to={today.AddDays(1):yyyy-MM-dd}", Token);
+        movement.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var row = (await BodyAsync(movement))[0];
+        row.GetProperty("sold").GetInt64().ShouldBe(3);
+        row.GetProperty("returned").GetInt64().ShouldBe(3);
+        row.GetProperty("netQuantity").GetInt64().ShouldBe(0);
+        row.GetProperty("knownNetCost").GetDecimal().ShouldBe(0m);
         (await db.StockLevels.IgnoreQueryFilters().SingleAsync(item => item.VariantId == setup.OriginalVariant, Token)).Quantity.ShouldBe(3);
     }
 
