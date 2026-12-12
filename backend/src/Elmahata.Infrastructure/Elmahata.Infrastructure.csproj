@@ -2,8 +2,14 @@
 
   <ItemGroup>
     <PackageReference Include="ClosedXML" />
+    <PackageReference Include="QuestPDF" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="Exports/Fonts/*.ttf" />
+    <EmbeddedResource Include="Exports/Fonts/LICENSE-DejaVu.txt" />
   </ItemGroup>
 
   <ItemGroup>

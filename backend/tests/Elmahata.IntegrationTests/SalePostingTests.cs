@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using ClosedXML.Excel;
 using Elmahata.Application.Sales;
 using Elmahata.Domain.Catalog;
 using Elmahata.Domain.Customers;
@@ -225,6 +226,83 @@ public sealed class SalePostingTests : CatalogTestBase
         (await context.SaleInvoices.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(1);
         (await context.CustomerPayments.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(1);
         (await context.StockLevels.IgnoreQueryFilters().AsNoTracking().SingleAsync(Token)).Quantity.ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task Invoice_reads_and_downloads_use_the_same_filters_and_original_sale_values()
+    {
+        using var client = await OwnerClientAsync();
+        var setup = await ArrangeAsync();
+        await using var scope = CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        const string barcode = "SALE-REPORT-01";
+        db.ProductCodes.Add(new ProductCode { VariantId = setup.VariantId, Code = barcode, CodeType = ProductCodeType.Barcode });
+        await db.SaveChangesAsync(Token);
+
+        var sale = AnonCash(setup, 100m);
+        using var posted = await PostAsync(client, new PostSaleRequest
+        {
+            MachineKey = sale.MachineKey, CustomerId = setup.CustomerId, ExpectedTotal = sale.ExpectedTotal,
+            Lines = sale.Lines, Payments = sale.Payments,
+        }, "sale-to-report");
+        posted.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var original = await BodyAsync(posted);
+        long id = original.GetProperty("id").GetInt64();
+        string number = original.GetProperty("number").GetString()!;
+        var utc = original.GetProperty("postedAtUtc").GetDateTime();
+
+        var variant = await db.ProductVariants.Include(item => item.Product).SingleAsync(item => item.Id == setup.VariantId, Token);
+        variant.Product.Name = "Renamed";
+        variant.Product.WarrantyDays = 5;
+        variant.SalePrice = 120m;
+        await db.SaveChangesAsync(Token);
+
+        using var another = await PostAsync(client, AnonCash(setup, 120m), "sale-not-in-report");
+        another.StatusCode.ShouldBe(HttpStatusCode.Created);
+        string filters = $"?from={utc.AddDays(-1):yyyy-MM-dd}&to={utc.AddDays(1):yyyy-MM-dd}"
+            + $"&barcode={barcode}&phone=01012345678&paymentKind=Cash";
+        using var list = await client.GetAsync(Sales + filters + "&page=2&pageSize=1", Token);
+        list.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var result = await BodyAsync(list);
+        var page = result.GetProperty("invoices");
+        page.GetProperty("totalCount").GetInt32().ShouldBe(1);
+        page.GetProperty("items").GetArrayLength().ShouldBe(0);
+        result.GetProperty("payments")[0].GetProperty("amount").GetDecimal().ShouldBe(100m);
+
+        using var excel = await client.GetAsync(Sales + "/export/xlsx" + filters, Token);
+        excel.StatusCode.ShouldBe(HttpStatusCode.OK);
+        using var stream = await excel.Content.ReadAsStreamAsync(Token);
+        using var workbook = new XLWorkbook(stream);
+        var sheet = workbook.Worksheet(1);
+        sheet.LastRowUsed()!.RowNumber().ShouldBe(2);
+        sheet.Cell(2, 1).GetString().ShouldBe(number);
+        sheet.Cell(2, 8).GetValue<decimal>().ShouldBe(100m);
+
+        using var pdf = await client.GetAsync(Sales + "/export/pdf" + filters, Token);
+        pdf.StatusCode.ShouldBe(HttpStatusCode.OK);
+        pdf.Content.Headers.ContentType?.MediaType.ShouldBe("application/pdf");
+        var pdfBytes = await pdf.Content.ReadAsByteArrayAsync(Token);
+        pdfBytes.AsSpan().StartsWith("%PDF-"u8).ShouldBeTrue();
+
+        using var receipt = await client.GetAsync($"{Sales}/{id}/receipt", Token);
+        receipt.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var receiptBody = await BodyAsync(receipt);
+        receiptBody.GetProperty("total").GetDecimal().ShouldBe(100m);
+        receiptBody.GetProperty("lines")[0].GetProperty("productName").GetString().ShouldBe("Item");
+        receiptBody.GetProperty("print").GetProperty("profile").GetProperty("isDefault").GetBoolean().ShouldBeTrue();
+
+        using var warranty = await client.GetAsync($"{Sales}/{id}/warranty", Token);
+        warranty.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var warrantyLine = (await BodyAsync(warranty)).GetProperty("lines")[0];
+        warrantyLine.GetProperty("warrantyDays").GetInt32().ShouldBe(30);
+        warrantyLine.GetProperty("warrantyEndsAtUtc").GetDateTime().ShouldBe(utc.AddDays(30));
+
+        using var share = await client.GetAsync($"{Sales}/{id}/receipt/pdf", Token);
+        share.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var shareBytes = await share.Content.ReadAsByteArrayAsync(Token);
+        shareBytes.AsSpan().StartsWith("%PDF-"u8).ShouldBeTrue();
+        (await db.SaleInvoices.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(2);
+        (await db.CustomerPayments.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(2);
     }
 
     private async Task<Checkout> ArrangeAsync(decimal price = 100m, int quantity = 2, int reserved = 0, bool serialTracked = false)
