@@ -30,6 +30,7 @@ public sealed class ProductImportApplyService
     private readonly IAppDbContext _context;
     private readonly IStockService _stock;
     private readonly IProductUnitService _units;
+    private readonly ISerialLock _serialLock;
     private readonly IDocumentNumberService _numbers;
     private readonly IActivityLogger _activity;
     private readonly IClock _clock;
@@ -40,6 +41,7 @@ public sealed class ProductImportApplyService
         IAppDbContext context,
         IStockService stock,
         IProductUnitService units,
+        ISerialLock serialLock,
         IDocumentNumberService numbers,
         IActivityLogger activity,
         IClock clock,
@@ -49,6 +51,7 @@ public sealed class ProductImportApplyService
         _context = context;
         _stock = stock;
         _units = units;
+        _serialLock = serialLock;
         _numbers = numbers;
         _activity = activity;
         _clock = clock;
@@ -134,6 +137,13 @@ public sealed class ProductImportApplyService
         {
             return Fail(ImportErrors.Changed($"ظهر {plan.Report.TotalErrors.ToString(CultureInfo.InvariantCulture)} خطأ."));
         }
+
+        // Do this before catalog writes or stock movements. A sale can hold the same serials.
+        await _serialLock.LockAsync(plan.Products.SelectMany(product => product.Variants)
+            .SelectMany(variant => variant.Units)
+            .SelectMany(unit => new[] { unit.Serial1, unit.Serial2 })
+            .Where(value => !string.IsNullOrWhiteSpace(value))
+            .Select(value => SerialNumber.Normalize(value!)), cancellationToken);
 
         var created = ImportMissing.None;
 

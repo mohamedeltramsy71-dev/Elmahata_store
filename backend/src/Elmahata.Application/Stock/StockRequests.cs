@@ -15,6 +15,9 @@ public sealed record StockLine(int VariantId, int Quantity, decimal? UnitCost = 
     /// with its pieces, one piece to a line.
     /// </summary>
     public ProductUnit? Unit { get; init; }
+
+    /// <summary>Overrides the document line for a movement within a batch.</summary>
+    public long? SourceLineId { get; init; }
 }
 
 /// <summary>Stock going in or out of one location of a branch.</summary>

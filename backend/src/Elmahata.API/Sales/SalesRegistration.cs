@@ -11,6 +11,10 @@ internal static class SalesRegistration
         services.AddScoped<CashierStockReader>();
         services.AddScoped<CashierItemReader>();
         services.AddScoped<SalePreviewService>();
+        services.AddScoped<SaleShiftResolver>();
+        services.AddScoped<SaleStockReader>();
+        services.AddScoped<SalePostingPayments>();
+        services.AddScoped<SalePostingService>();
 
         return services;
     }

@@ -1,0 +1,34 @@
+using Elmahata.Domain.Payments;
+using Elmahata.Domain.Sales;
+
+namespace Elmahata.Application.Sales;
+
+public sealed record PostedSale(
+    long Id,
+    string Number,
+    int BranchId,
+    long ShiftId,
+    int? CustomerId,
+    DateTime PostedAtUtc,
+    SaleInvoiceStatus Status,
+    decimal GoodsNet,
+    decimal DeliveryFee,
+    decimal Total,
+    decimal Paid,
+    decimal Due,
+    decimal UsedAccountCredit,
+    IReadOnlyList<PostedSalePayment> Payments);
+
+public sealed record PostedSalePayment(
+    long Id, string Number, int PaymentMethodId, string PaymentMethodName, PaymentMethodKind Kind, decimal Amount);
+
+public sealed record ChangedSalePricing(string Code, string Message, SalePricing Pricing, IReadOnlyList<SalePriceLine> Lines);
+
+public sealed record SalePostingResult(PostedSale? Sale, ChangedSalePricing? PriceChange)
+{
+    internal static SalePostingResult Created(PostedSale sale) => new(sale, null);
+
+    internal static SalePostingResult Reprice(SalePricing pricing, IReadOnlyList<SalePriceLine> lines) =>
+        new(null, new ChangedSalePricing(
+            "sale_price_changed", "اتغير تسعير الفاتورة. راجع الأسعار الجديدة وأكّدها.", pricing, lines));
+}
