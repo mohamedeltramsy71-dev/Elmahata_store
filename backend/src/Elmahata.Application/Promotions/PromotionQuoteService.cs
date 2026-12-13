@@ -110,7 +110,7 @@ public sealed class PromotionQuoteService(
         return Result<PromotionContext>.Success(new(channel, branch.Value, customerId, Utc(clock.UtcNow)));
     }
 
-    private async Task<ProductOffer[]> ProductOffersAsync(PromotionContext context, int[] ids, CancellationToken token)
+    internal async Task<ProductOffer[]> ProductOffersAsync(PromotionContext context, int[] ids, CancellationToken token)
     {
         if (ids.Length == 0) return [];
         var versions = ActiveVersions(context, PromotionKind.Product);

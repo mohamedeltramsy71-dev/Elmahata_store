@@ -22,13 +22,14 @@ public sealed record PostedSale(
 public sealed record PostedSalePayment(
     long Id, string Number, int PaymentMethodId, string PaymentMethodName, PaymentMethodKind Kind, decimal Amount);
 
-public sealed record ChangedSalePricing(string Code, string Message, SalePricing Pricing, IReadOnlyList<SalePriceLine> Lines);
+public sealed record ChangedSalePricing(string Code, string Message, SalePricing Pricing, IReadOnlyList<SalePriceLine> Lines,
+    string QuoteFingerprint, IReadOnlyList<SalePromotionLine> Promotions);
 
 public sealed record SalePostingResult(PostedSale? Sale, ChangedSalePricing? PriceChange, ExchangeDetails? Exchange = null)
 {
     internal static SalePostingResult Created(PostedSale sale, ExchangeDetails? exchange = null) => new(sale, null, exchange);
 
-    internal static SalePostingResult Reprice(SalePricing pricing, IReadOnlyList<SalePriceLine> lines) =>
+    internal static SalePostingResult Reprice(CashierQuote quote) =>
         new(null, new ChangedSalePricing(
-            "sale_price_changed", "اتغير تسعير الفاتورة. راجع الأسعار الجديدة وأكّدها.", pricing, lines));
+            "sale_price_changed", "اتغير تسعير الفاتورة. راجع الأسعار الجديدة وأكّدها.", quote.Pricing, quote.Prices, quote.Fingerprint, quote.Promotions));
 }

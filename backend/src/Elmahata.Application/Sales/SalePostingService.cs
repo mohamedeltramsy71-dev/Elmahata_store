@@ -38,6 +38,7 @@ public sealed class SalePostingService
     private readonly SalePostingPayments _payments;
     private readonly SaleRefundWriter _refunds;
     private readonly IDocumentNumberService _numbers;
+    private readonly CashierPromotionPricing _pricing;
 
     public SalePostingService(
         IAppDbContext context,
@@ -51,7 +52,7 @@ public sealed class SalePostingService
         IStockService stock,
         SalePostingPayments payments,
         SaleRefundWriter refunds,
-        IDocumentNumberService numbers)
+        IDocumentNumberService numbers, CashierPromotionPricing pricing)
     {
         _context = context;
         _user = user;
@@ -65,6 +66,7 @@ public sealed class SalePostingService
         _payments = payments;
         _refunds = refunds;
         _numbers = numbers;
+        _pricing = pricing;
     }
 
     public Task<Result<SalePostingResult>> PostAsync(PostSaleRequest request, CancellationToken cancellationToken) =>
@@ -123,16 +125,36 @@ public sealed class SalePostingService
             return Fail(StockErrors.VariantNotFound);
         }
 
-        var priced = await PriceAsync(request, lines, variants, cancellationToken);
+        var campaignIds = exchange?.LockedCampaignIds ??
+            await _pricing.LockAsync(shift.BranchId, ids, original: null, cancellationToken);
+        bool catalogChanged = lines.Any(line => variants[line.VariantId].SalePrice != line.ExpectedCatalogUnitPrice);
+        var priceInputs = lines.Select(line =>
+        {
+            var variant = variants[line.VariantId];
+            decimal? manual = line.ChargedUnitPrice == line.ExpectedCatalogUnitPrice ? null : line.ChargedUnitPrice;
+            if (line.ExpectedCatalogUnitPrice != variant.SalePrice && manual > variant.SalePrice)
+            {
+                manual = null;
+            }
+
+            return new CashierPriceInput(variant.Id, line.Quantity, variant.SalePrice, variant.MinSalePrice, manual);
+        }).ToArray();
+        var priced = await _pricing.QuoteAsync(shift.BranchId, request.CustomerId, priceInputs, request.DiscountInput,
+            request.DiscountMode, request.Delivery?.Fee ?? 0m, catalogChanged, campaignIds, cancellationToken);
         if (priced.IsFailure)
         {
             return Fail(priced.Error);
         }
 
-        var (pricing, prices, changed) = priced.Value;
-        if (changed)
+        var quote = priced.Value;
+        var pricing = quote.Pricing;
+        var prices = quote.Prices;
+        bool changedQuote = request.ExpectedQuoteFingerprint is { } expected
+            ? !string.Equals(expected, quote.Fingerprint, StringComparison.Ordinal)
+            : quote.Promotions.Length > 0;
+        if (catalogChanged || changedQuote || request.ExpectedTotal != pricing.Total)
         {
-            return Result<SalePostingResult>.Success(SalePostingResult.Reprice(pricing, prices));
+            return Result<SalePostingResult>.Success(SalePostingResult.Reprice(quote));
         }
 
         string? priceReason = Clean(request.PriceOverrideReason);
@@ -212,6 +234,8 @@ public sealed class SalePostingService
 
         _context.SaleInvoices.Add(invoice);
         await _context.SaveChangesAsync(cancellationToken);
+
+        await _pricing.SaveAsync(invoice, quote, cancellationToken);
 
         var moves = details.Value.SelectMany(ToStockLines).ToArray();
         var moved = await _stock.MoveAsync(new StockMoveRequest(
@@ -318,62 +342,6 @@ public sealed class SalePostingService
             .Where(item => item.InvoiceId == id && item.Direction == CustomerPaymentDirection.Receipt)
             .OrderBy(item => item.Id).ToListAsync(cancellationToken);
         return Result<PostedSale>.Success(ToPostedSale(invoice, receipts));
-    }
-
-    private async Task<Result<(SalePricing Pricing, SalePriceLine[] Prices, bool Changed)>> PriceAsync(
-        PostSaleRequest request,
-        PostSaleLineRequest[] lines,
-        IReadOnlyDictionary<int, ProductVariant> variants,
-        CancellationToken cancellationToken)
-    {
-        bool catalogChanged = lines.Any(line => variants[line.VariantId].SalePrice != line.ExpectedCatalogUnitPrice);
-        var priceLines = lines.Select((line, index) =>
-        {
-            var variant = variants[line.VariantId];
-            // A previously confirmed catalog price is not a cashier-entered discount.
-            decimal charged = line.ChargedUnitPrice == line.ExpectedCatalogUnitPrice
-                ? variant.SalePrice
-                : line.ChargedUnitPrice ?? variant.SalePrice;
-            if (variant.SalePrice != line.ExpectedCatalogUnitPrice && charged > variant.SalePrice)
-            {
-                charged = variant.SalePrice;
-            }
-
-            return new SalePriceLine(index + 1, line.Quantity, variant.SalePrice, charged, variant.MinSalePrice);
-        }).ToArray();
-
-        bool discounted = request.DiscountInput > 0m || priceLines.Any(line => line.ChargedUnitPrice < line.CatalogUnitPrice);
-        if (discounted && !await _access.HasAsync("Discounts.Apply", cancellationToken))
-        {
-            return Result<(SalePricing, SalePriceLine[], bool)>.Failure(Error.Forbidden("لا تملك صلاحية تطبيق الخصم."));
-        }
-
-        decimal deliveryFee = request.Delivery?.Fee ?? 0m;
-        SalePricing pricing;
-        try
-        {
-            pricing = SaleCalculator.Calculate(priceLines, request.DiscountInput, request.DiscountMode, deliveryFee);
-        }
-        catch (ArgumentException) when (catalogChanged)
-        {
-            // A fixed discount may no longer fit after a price change. Return a fresh quote for confirmation.
-            priceLines = priceLines.Select(line => line with { ChargedUnitPrice = line.CatalogUnitPrice }).ToArray();
-            try
-            {
-                pricing = SaleCalculator.Calculate(priceLines, deliveryFee: deliveryFee);
-            }
-            catch (ArgumentException)
-            {
-                return Result<(SalePricing, SalePriceLine[], bool)>.Failure(InvalidPricing);
-            }
-        }
-        catch (ArgumentException)
-        {
-            return Result<(SalePricing, SalePriceLine[], bool)>.Failure(InvalidPricing);
-        }
-
-        return Result<(SalePricing, SalePriceLine[], bool)>.Success(
-            (pricing, priceLines, catalogChanged || request.ExpectedTotal != pricing.Total));
     }
 
     private async Task<Result<IReadOnlyList<PreparedLine>>> BuildLinesAsync(

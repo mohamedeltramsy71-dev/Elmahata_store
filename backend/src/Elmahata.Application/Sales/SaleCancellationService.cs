@@ -27,11 +27,12 @@ public sealed class SaleCancellationService
     private readonly SaleReturnStockWriter _stock;
     private readonly CustomerLedgerWriter _ledger;
     private readonly SaleRefundWriter _refunds;
+    private readonly CashierPromotionPricing _pricing;
 
     public SaleCancellationService(
         IAppDbContext context, ICurrentUser user, IClock clock, IActivityLogger activity, SaleShiftResolver shifts,
         SaleCorrectionLocks locks, SaleReturnPreparation prepare, SaleReturnStockWriter stock,
-        CustomerLedgerWriter ledger, SaleRefundWriter refunds)
+        CustomerLedgerWriter ledger, SaleRefundWriter refunds, CashierPromotionPricing pricing)
     {
         _context = context;
         _user = user;
@@ -43,6 +44,7 @@ public sealed class SaleCancellationService
         _stock = stock;
         _ledger = ledger;
         _refunds = refunds;
+        _pricing = pricing;
     }
 
     public async Task<Result<SaleCancellationDetails>> CancelAsync(
@@ -111,6 +113,7 @@ public sealed class SaleCancellationService
             return Fail(Error.Validation("أكد رد كل المدفوعات وسجّل مرجع رد كل عملية محفظة.", "sale_cancel_refund_confirmation"));
         }
 
+        await _pricing.LockAsync(invoice.BranchId, [], invoice.Id, cancellationToken);
         var balance = await _ledger.LockBalanceAsync(invoice.CustomerId, invoice.BranchId, cancellationToken);
         long[] paymentIds = [.. receipts.Select(payment => payment.Id)];
         if (paymentIds.Length > 0 && await _context.CustomerPayments.AnyAsync(payment => payment.ReversalOfPaymentId != null
@@ -183,6 +186,7 @@ public sealed class SaleCancellationService
         }
 
         await _context.SaveChangesAsync(cancellationToken);
+        await _pricing.ReleaseAsync(invoice.Id, cashier, $"cancel-{cancellation.Id}", cancelled: true, cancellationToken);
         for (int index = 0; index < receipts.Count; index++)
         {
             var receipt = receipts[index];

@@ -12,7 +12,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Elmahata.Application.Sales;
 
-internal sealed record ExchangePosting(SaleReturn Return, decimal BalanceBeforeReturn, SaleReceiptDraft? Refund);
+internal sealed record ExchangePosting(SaleReturn Return, decimal BalanceBeforeReturn, SaleReceiptDraft? Refund, IReadOnlySet<long> LockedCampaignIds);
 
 public sealed class SaleReturnService
 {
@@ -28,11 +28,12 @@ public sealed class SaleReturnService
     private readonly SaleRefundWriter _refunds;
     private readonly SalePostingService _sales;
     private readonly IDocumentNumberService _numbers;
+    private readonly CashierPromotionPricing _pricing;
 
     public SaleReturnService(
         IAppDbContext context, ICurrentUser user, IClock clock, IActivityLogger activity,
         SaleShiftResolver shifts, SaleCorrectionLocks locks, SaleReturnPreparation prepare, SaleReturnStockWriter stock,
-        CustomerLedgerWriter ledger, SaleRefundWriter refunds, SalePostingService sales, IDocumentNumberService numbers)
+        CustomerLedgerWriter ledger, SaleRefundWriter refunds, SalePostingService sales, IDocumentNumberService numbers, CashierPromotionPricing pricing)
     {
         _context = context;
         _user = user;
@@ -46,6 +47,7 @@ public sealed class SaleReturnService
         _refunds = refunds;
         _sales = sales;
         _numbers = numbers;
+        _pricing = pricing;
     }
 
     private int Cashier => _user.UserId ?? throw new InvalidOperationException("A cashier must be signed in.");
@@ -104,7 +106,7 @@ public sealed class SaleReturnService
         }
 
         var posted = await _sales.PostReplacementAsync(
-            request.Replacement, new ExchangePosting(work.Return, work.OpeningBalance, work.Refund), cancellationToken);
+            request.Replacement, new ExchangePosting(work.Return, work.OpeningBalance, work.Refund, work.LockedCampaignIds), cancellationToken);
         if (posted.IsFailure)
         {
             return Result<ExchangeResult>.Failure(posted.Error);
@@ -210,6 +212,7 @@ public sealed class SaleReturnService
             return Result<ReturnWork>.Failure(Error.Conflict("اختر جهازًا بديلًا مختلفًا عن الجهاز المرتجع."));
         }
 
+        var campaignIds = await _pricing.LockAsync(shift.BranchId, replacements.Select(line => line.VariantId), invoice.Id, cancellationToken);
         var balance = await _ledger.LockBalanceAsync(invoice.CustomerId, invoice.BranchId, cancellationToken);
         decimal opening = balance?.Balance ?? 0m;
         try
@@ -244,7 +247,7 @@ public sealed class SaleReturnService
             ret.Lines.Add(line.Entity);
         }
 
-        return Result<ReturnWork>.Success(new(invoice, ret, prepared, balance, opening, receipts.Value.SingleOrDefault(), shift));
+        return Result<ReturnWork>.Success(new(invoice, ret, prepared, balance, opening, receipts.Value.SingleOrDefault(), shift, campaignIds));
     }
 
     private async Task<Result> RestoreAsync(ReturnWork work, CancellationToken cancellationToken)
@@ -259,6 +262,8 @@ public sealed class SaleReturnService
         {
             return result;
         }
+
+        await _pricing.ReleaseAsync(ret.OriginalInvoiceId, ret.PostedById, $"return-{ret.Id}", cancelled: false, cancellationToken);
 
         if (ret.CustomerId is int id && ret.TotalCredit > 0m)
         {
@@ -287,7 +292,7 @@ public sealed class SaleReturnService
 
     private sealed record ReturnWork(
         SaleInvoice Invoice, SaleReturn Return, PreparedReturn Prepared,
-        CustomerBranchBalance? OriginalBalance, decimal OpeningBalance, SaleReceiptDraft? Refund, Shift Shift)
+        CustomerBranchBalance? OriginalBalance, decimal OpeningBalance, SaleReceiptDraft? Refund, Shift Shift, IReadOnlySet<long> LockedCampaignIds)
     {
         internal CustomerBranchBalance? Balance { get; set; } = OriginalBalance;
     }

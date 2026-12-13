@@ -35,6 +35,10 @@ public sealed class PostSaleRequest
     [Required(ErrorMessage = ValidationMessages.Required)]
     public decimal? ExpectedTotal { get; init; }
 
+    /// <summary>The fingerprint returned by the last preview or repricing response.</summary>
+    [MaxLength(64, ErrorMessage = ValidationMessages.MaxLength)]
+    public string? ExpectedQuoteFingerprint { get; init; }
+
     [CashAmount(ErrorMessage = ValidationMessages.CashAmount)]
     public decimal AccountCreditToUse { get; init; }
 
@@ -56,6 +60,7 @@ public sealed class PostSaleLineRequest
     [CashAmount(ErrorMessage = ValidationMessages.CashAmount)]
     public decimal? ExpectedCatalogUnitPrice { get; init; }
 
+    /// <summary>The cashier's optional manual price. Leave empty to apply server pricing.</summary>
     [CashAmount(ErrorMessage = ValidationMessages.CashAmount)]
     public decimal? ChargedUnitPrice { get; init; }
 

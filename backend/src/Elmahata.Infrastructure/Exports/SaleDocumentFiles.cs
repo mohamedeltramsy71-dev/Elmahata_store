@@ -129,6 +129,10 @@ internal sealed class SaleDocumentFiles : ISaleDocumentFiles
                     table.Cell().Element(Cell).Text(line.Quantity.ToString(CultureInfo.InvariantCulture));
                     table.Cell().Element(Cell).Text(Money(line.UnitPrice));
                     table.Cell().Element(Cell).Text(Money(line.NetAmount));
+                    foreach (var discount in line.Discounts)
+                    {
+                        table.Cell().ColumnSpan(4).Element(Cell).Text($"{discount.Title} · -{Money(discount.Amount)}");
+                    }
                     foreach (var unit in line.Units)
                     {
                         table.Cell().ColumnSpan(4).Element(Cell)

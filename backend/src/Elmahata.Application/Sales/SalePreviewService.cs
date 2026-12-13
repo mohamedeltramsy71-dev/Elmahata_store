@@ -12,7 +12,6 @@ public sealed class SalePreviewService
 {
     private const int MaxLines = 100;
     private const int MaxSelectedUnits = 1_000;
-    private const string ApplyDiscountPermission = "Discounts.Apply";
     private const string MinimumOverridePermission = "Sales.SellBelowMinPrice";
 
     private static readonly Error InvalidItems = Error.Validation("راجع أصناف الفاتورة والكميات والأجهزة المختارة.");
@@ -23,19 +22,21 @@ public sealed class SalePreviewService
     private readonly VariantLookupReader _catalog;
     private readonly CatalogAccess _access;
     private readonly CashierStockReader _stock;
+    private readonly CashierPromotionPricing _pricing;
 
     public SalePreviewService(
         IAppDbContext context,
         StockBranchResolver branches,
         VariantLookupReader catalog,
         CatalogAccess access,
-        CashierStockReader stock)
+        CashierStockReader stock, CashierPromotionPricing pricing)
     {
         _context = context;
         _branches = branches;
         _catalog = catalog;
         _access = access;
         _stock = stock;
+        _pricing = pricing;
     }
 
     public async Task<Result<SalePreview>> PreviewAsync(SalePreviewRequest request, CancellationToken cancellationToken)
@@ -84,27 +85,21 @@ public sealed class SalePreviewService
             return Result<SalePreview>.Failure(InvalidItems);
         }
 
-        var priceLines = lines.Select((line, index) =>
+        var inputs = lines.Select(line =>
         {
             var variant = variants[line.VariantId];
-            return new SalePriceLine(index + 1, line.Quantity, variant.SalePrice,
-                line.ChargedUnitPrice ?? variant.SalePrice, variant.MinimumSalePrice);
+            return new CashierPriceInput(variant.Id, line.Quantity, variant.SalePrice, variant.MinimumSalePrice, line.ChargedUnitPrice);
         }).ToArray();
-        bool usesDiscount = request.DiscountInput > 0m || priceLines.Any(line => line.ChargedUnitPrice < line.CatalogUnitPrice);
-        if (usesDiscount && !await _access.HasAsync(ApplyDiscountPermission, cancellationToken))
+        var priced = await _pricing.QuoteAsync(branch.Value, request.CustomerId, inputs, request.DiscountInput,
+            request.DiscountMode, request.DeliveryFee, catalogChanged: false, lockedIds: null, cancellationToken);
+        if (priced.IsFailure)
         {
-            return Result<SalePreview>.Failure(Error.Forbidden("لا تملك صلاحية تطبيق الخصم."));
+            return Result<SalePreview>.Failure(priced.Error);
         }
 
-        SalePricing pricing;
-        try
-        {
-            pricing = SaleCalculator.Calculate(priceLines, request.DiscountInput, request.DiscountMode, request.DeliveryFee);
-        }
-        catch (ArgumentException)
-        {
-            return Result<SalePreview>.Failure(InvalidPricing);
-        }
+        var quote = priced.Value;
+        var pricing = quote.Pricing;
+        var promotions = quote.Promotions.ToDictionary(promotion => promotion.LineNo);
 
         var available = await _stock.AvailableAsync(branch.Value,
             variants.ToDictionary(variant => variant.Key, variant => variant.Value.SerialTracked), cancellationToken);
@@ -113,14 +108,14 @@ public sealed class SalePreviewService
         var resultLines = pricing.Lines.Select((priced, index) =>
         {
             var line = lines[index];
-            var price = priceLines[index];
+            var price = quote.Prices[index];
             var variant = variants[line.VariantId];
             int quantity = available[line.VariantId];
             return new SalePreviewLine(
                 priced.LineNo, variant.Id, variant.Name, line.Quantity, variant.SalePrice, price.ChargedUnitPrice,
                 variant.MinimumSalePrice, priced.GrossAmount, priced.LineDiscount, priced.AllocatedInvoiceDiscount,
                 priced.NetAmount, quantity, requested[variant.Id] > quantity,
-                variant.SerialTracked && line.ProductUnitIds is not { Count: > 0 }, priced.IsBelowMinimum);
+                variant.SerialTracked && line.ProductUnitIds is not { Count: > 0 }, priced.IsBelowMinimum, promotions.GetValueOrDefault(priced.LineNo));
         }).ToArray();
 
         bool canOverride = pricing.Lines.Any(line => line.IsBelowMinimum)
@@ -128,7 +123,7 @@ public sealed class SalePreviewService
 
         return Result<SalePreview>.Success(new(
             branch.Value, request.CustomerId, resultLines, pricing.GrossGoods, pricing.LineDiscountTotal,
-            pricing.InvoiceDiscountTotal, pricing.GoodsNet, pricing.DeliveryFee, pricing.Total, canOverride));
+            pricing.InvoiceDiscountTotal, pricing.GoodsNet, pricing.DeliveryFee, pricing.Total, canOverride, quote.Fingerprint));
     }
 
     private async Task<bool> SelectedUnitsMatchAsync(

@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using Elmahata.Domain.Promotions;
 using ClosedXML.Excel;
 using Elmahata.Application.Sales;
 using Elmahata.Application.Time;
@@ -203,6 +204,79 @@ public sealed class SalePostingTests : CatalogTestBase
         var result = await BodyAsync(confirmed);
         result.GetProperty("due").GetDecimal().ShouldBe(0m);
         (await context.CustomerEntries.IgnoreQueryFilters().AnyAsync(Token)).ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task A_changed_promotion_requires_confirmation_even_when_the_total_is_unchanged()
+    {
+        using var owner = await OwnerClientAsync();
+        var setup = await ArrangeAsync();
+        await using var scope = CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var actor = await db.Users.SingleAsync(user => user.UserType == UserType.Owner, Token);
+        var now = Factory.Clock.UtcNow;
+
+        async Task<Promotion> CampaignAsync(string name)
+        {
+            var promotion = new Promotion
+            {
+                Channel = PromotionChannel.Store, BranchId = setup.BranchId,
+                Kind = PromotionKind.Product, Status = CampaignStatus.Enabled,
+            };
+            var version = new PromotionVersion
+            {
+                Promotion = promotion, VersionNo = 1, Name = name, CreatedAtUtc = now, CreatedById = actor.Id,
+                StartsAtUtc = now, EndsAtUtc = now.AddMinutes(15), PublishedAtUtc = now, CustomerLimit = 1,
+                DisplayPeriod = PromotionDisplayPeriod.Custom,
+            };
+            db.PromotionTargets.Add(new PromotionTarget
+            {
+                Version = version, VariantId = setup.VariantId, Mode = OfferPriceMode.FixedPrice, Value = 80m,
+            });
+            await db.SaveChangesAsync(Token);
+            return promotion;
+        }
+
+        var original = await CampaignAsync("Original offer");
+        using var preview = await owner.PostAsJsonAsync($"{Sales}/preview",
+            new SalePreviewRequest { CustomerId = setup.CustomerId, Lines = [new SalePreviewLineRequest { VariantId = setup.VariantId, Quantity = 1 }] }, Token);
+        preview.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var quoted = await BodyAsync(preview);
+        quoted.GetProperty("total").GetDecimal().ShouldBe(80m);
+        string fingerprint = quoted.GetProperty("quoteFingerprint").GetString()!;
+
+        original.Status = CampaignStatus.Disabled;
+        await db.SaveChangesAsync(Token);
+        var replacement = await CampaignAsync("Replacement offer");
+        PostSaleRequest Sale(string hash) => new()
+        {
+            MachineKey = setup.MachineKey, CustomerId = setup.CustomerId, Lines = [Line(setup, 100m)],
+            ExpectedTotal = 80m, ExpectedQuoteFingerprint = hash,
+        };
+        using var stale = await PostAsync(owner, Sale(fingerprint), "promotion-quote");
+        stale.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        var refreshed = await BodyAsync(stale);
+        refreshed.GetProperty("pricing").GetProperty("total").GetDecimal().ShouldBe(80m);
+        (await db.BenefitUses.IgnoreQueryFilters().AnyAsync(Token)).ShouldBeFalse();
+
+        using var accepted = await PostAsync(owner, Sale(refreshed.GetProperty("quoteFingerprint").GetString()!), "promotion-quote");
+        accepted.StatusCode.ShouldBe(HttpStatusCode.Created, await accepted.Content.ReadAsStringAsync(Token));
+        long invoice = (await BodyAsync(accepted)).GetProperty("id").GetInt64();
+        (await db.BenefitUses.IgnoreQueryFilters().SingleAsync(Token)).PromotionId.ShouldBe((long?)replacement.Id);
+        using var receipt = await owner.GetAsync($"{Sales}/{invoice}/receipt", Token);
+        var discount = (await BodyAsync(receipt)).GetProperty("lines")[0].GetProperty("discounts")[0];
+        discount.GetProperty("title").GetString().ShouldBe("Replacement offer");
+        discount.GetProperty("amount").GetDecimal().ShouldBe(20m);
+
+        using var cancellation = new HttpRequestMessage(HttpMethod.Post, $"{Sales}/{invoice}/cancel")
+        {
+            Content = JsonContent.Create(new { setup.MachineKey, Reason = "Promotion return test" }),
+        };
+        cancellation.Headers.Add("Idempotency-Key", "promotion-cancellation");
+        using var cancelled = await owner.SendAsync(cancellation, Token);
+        cancelled.StatusCode.ShouldBe(HttpStatusCode.OK, await cancelled.Content.ReadAsStringAsync(Token));
+        db.ChangeTracker.Clear();
+        (await db.BenefitUses.IgnoreQueryFilters().SingleAsync(Token)).Status.ShouldBe(BenefitStatus.Released);
     }
 
     [Fact]

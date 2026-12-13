@@ -3,6 +3,7 @@ using Elmahata.Application.Common;
 using Elmahata.Application.Printing;
 using Elmahata.Application.Settings;
 using Elmahata.Domain.Printing;
+using Elmahata.Domain.Promotions;
 using Elmahata.Domain.Sales;
 using Microsoft.EntityFrameworkCore;
 
@@ -15,7 +16,12 @@ public sealed record SaleDocumentHeader(
 public sealed record SaleReceiptLine(
     int LineNo, string ProductName, string Variant, string? Code, int Quantity, decimal UnitPrice,
     decimal LineDiscount, decimal InvoiceDiscount, decimal NetAmount, bool ReturnAllowed,
-    int? ReturnDays, int? ExchangeDays, int? WarrantyDays, string? PolicyNotes, IReadOnlyList<SaleDocumentUnit> Units);
+    int? ReturnDays, int? ExchangeDays, int? WarrantyDays, string? PolicyNotes, IReadOnlyList<SaleDocumentUnit> Units)
+{
+    public IReadOnlyList<SaleReceiptDiscount> Discounts { get; init; } = [];
+}
+
+public sealed record SaleReceiptDiscount(PriceDiscountSource Source, string Title, decimal Amount);
 
 public sealed record SaleDocumentUnit(string Serial1, string? Serial2);
 
@@ -69,6 +75,13 @@ public sealed class SaleDocumentReader(
             line.Units.OrderBy(unit => unit.Id).Select(unit =>
                 new SaleDocumentUnit(unit.Serial1Snapshot, unit.Serial2Snapshot)).ToList()))
             .ToListAsync(cancellationToken);
+        var allocations = await context.DiscountAllocations.AsNoTracking()
+            .Where(row => row.Line.Document.SaleInvoiceId == id).OrderBy(row => row.Id)
+            .Select(row => new { row.Line.LineNo, Discount = new SaleReceiptDiscount(row.Source, row.TitleSnapshot, row.Amount) })
+            .ToListAsync(cancellationToken);
+        var byLine = allocations.ToLookup(row => row.LineNo, row => row.Discount);
+        var receiptLines = lines.Select(line => line with { Discounts = byLine[line.LineNo].ToArray() }).ToArray();
+
         var payments = await SaleInvoiceReader.OriginalReceipts(context)
             .Where(payment => payment.InvoiceId == id).OrderBy(payment => payment.Id)
             .Select(payment => new PostedSalePayment(payment.Id, payment.Number, payment.PaymentMethodId,
@@ -77,7 +90,7 @@ public sealed class SaleDocumentReader(
 
         return Result<SaleReceipt>.Success(new SaleReceipt(header, store.StoreName, store.StorePhone, store.Currency,
             invoice.GoodsNet, invoice.DeliveryFee, invoice.Total, invoice.PaidAtPosting, invoice.DueAtPosting,
-            invoice.UsedAccountCreditAtPosting, invoice.ExchangeOffsetAtPosting, lines, payments, options));
+            invoice.UsedAccountCreditAtPosting, invoice.ExchangeOffsetAtPosting, receiptLines, payments, options));
     }
 
     public async Task<Result<SaleWarranty>> WarrantyAsync(

@@ -43,14 +43,15 @@ public sealed class PromotionsUpgradeTests(ApiFactory factory) : DatabaseTest(fa
             long invoiceId = await SeedHistoryAsync(db, Factory.Clock.UtcNow, token);
             var reader = new SaleDocumentReader(db, new SettingsReader(db, currentUser),
                 new TerminalPrinterReader(db), new PrintProfileReader(db));
-            var before = (await reader.ReceiptAsync(invoiceId, null, includePrint: false, token)).Value;
+            var before = await db.SaleInvoices.AsNoTracking().Include(invoice => invoice.Lines)
+                .SingleAsync(invoice => invoice.Id == invoiceId, token);
 
             await db.Database.MigrateAsync(token);
             db.ChangeTracker.Clear();
             var after = (await reader.ReceiptAsync(invoiceId, null, includePrint: false, token)).Value;
-            after.Invoice.ShouldBe(before.Invoice);
+            after.Invoice.Number.ShouldBe(before.Number);
             after.Total.ShouldBe(before.Total);
-            after.Paid.ShouldBe(before.Paid);
+            after.Paid.ShouldBe(before.PaidAtPosting);
             after.Lines.Single().NetAmount.ShouldBe(before.Lines.Single().NetAmount);
             after.Total.ShouldBe(180m);
             (await db.SaleReturnLines.SingleAsync(token)).NetRefund.ShouldBe(90m);
