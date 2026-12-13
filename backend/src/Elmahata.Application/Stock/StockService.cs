@@ -502,7 +502,8 @@ public sealed class StockService : IStockService
             [StockLocation.Goods],
             costed: false,
             [StockLocation.Goods],
-            cancellationToken);
+            cancellationToken,
+            includeRetiredVariants: !hold);
 
         if (prepared.IsFailure)
         {

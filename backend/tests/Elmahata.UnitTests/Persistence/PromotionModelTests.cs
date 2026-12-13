@@ -15,8 +15,9 @@ public sealed class PromotionModelTests
         var types = db.Model.GetEntityTypes().Where(type => type.ClrType.Namespace == typeof(Promotion).Namespace).ToArray();
         types.Select(type => type.GetTableName()).Order(StringComparer.Ordinal).ToArray().ShouldBe(
             ["BasketTiers", "BenefitEvents", "BenefitUses", "CouponDistributions", "CouponRecipients", "CouponVersions",
-                "Coupons", "DiscountAllocations", "PriceDocuments", "PriceLines", "PromotionTargets", "PromotionVersions", "Promotions"]);
-        foreach (Type type in new[] { typeof(Promotion), typeof(Coupon), typeof(BenefitUse) })
+                "Coupons", "DiscountAllocations", "PriceDocuments", "PriceLines", "PromotionTargets", "PromotionVersions", "Promotions",
+                "WebBenefitReservations"]);
+        foreach (Type type in new[] { typeof(Promotion), typeof(Coupon), typeof(BenefitUse), typeof(WebBenefitReservation) })
         {
             db.Model.FindEntityType(type)!.FindProperty("RowVersion")!.IsConcurrencyToken.ShouldBeTrue();
         }

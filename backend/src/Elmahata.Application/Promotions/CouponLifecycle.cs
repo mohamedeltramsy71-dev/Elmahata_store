@@ -14,12 +14,16 @@ public sealed class CouponLifecycle(IAppDbContext db, IClock clock, IPromotionBe
     private static readonly Error Stale = Error.Conflict("تغيرت معاينة القسيمة. أعد التسعير.", "coupon_quote_changed");
     private static readonly Error HoldConflict = Error.Conflict("حجز القسيمة غير قابل لهذا الإجراء.", "coupon_hold_conflict");
 
-    public async Task<Result<CouponQuote>> QuoteAsync(string code, int accountId, IEnumerable<SalePriceLine> merchandise, CancellationToken token)
+    public Task<Result<CouponQuote>> QuoteAsync(string code, int accountId, IEnumerable<SalePriceLine> merchandise, CancellationToken token) =>
+        QuoteAsync(code, accountId, merchandise, clock.UtcNow, token);
+
+    internal async Task<Result<CouponQuote>> QuoteAsync(string code, int accountId, IEnumerable<SalePriceLine> merchandise,
+        DateTime pricedAtUtc, CancellationToken token)
     {
         string normalized = CouponRules.NormalizeCode(code);
         var coupon = await db.Coupons.AsNoTracking().SingleOrDefaultAsync(row => row.NormalizedCode == normalized, token);
         if (coupon is null) return Result<CouponQuote>.Failure(Unavailable);
-        var eligible = await EligibleAsync(coupon, accountId, clock.UtcNow, token);
+        var eligible = await EligibleAsync(coupon, accountId, pricedAtUtc, token);
         if (eligible is null) return Result<CouponQuote>.Failure(Unavailable);
         try
         {

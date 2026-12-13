@@ -110,11 +110,12 @@ public sealed class PromotionQuoteService(
         return Result<PromotionContext>.Success(new(channel, branch.Value, customerId, Utc(clock.UtcNow)));
     }
 
-    internal async Task<ProductOffer[]> ProductOffersAsync(PromotionContext context, int[] ids, CancellationToken token)
+    internal async Task<ProductOffer[]> ProductOffersAsync(PromotionContext context, int[] ids, CancellationToken token, bool trustedWebOrder = false)
     {
         if (ids.Length == 0) return [];
-        var versions = ActiveVersions(context, PromotionKind.Product);
-        var rows = await (from target in db.PromotionTargets.AsNoTracking()
+        var versions = ActiveVersions(context, PromotionKind.Product, trustedWebOrder);
+        var targets = trustedWebOrder ? db.PromotionTargets.IgnoreQueryFilters() : db.PromotionTargets;
+        var rows = await (from target in targets.AsNoTracking()
             join version in versions on target.VersionId equals version.Id
             where ids.Contains(target.VariantId) && target.Mode != null && target.Value != null
             select new { Target = target, Version = version, version.Promotion.BranchId })
@@ -125,19 +126,22 @@ public sealed class PromotionQuoteService(
             .ToArray();
     }
 
-    private async Task<BasketOffer[]> BasketOffersAsync(PromotionContext context, CampaignDetails? draft, CancellationToken token)
+    internal async Task<BasketOffer[]> BasketOffersAsync(PromotionContext context, CampaignDetails? draft, CancellationToken token,
+        bool trustedWebOrder = false)
     {
         var versions = draft is null
-            ? ActiveVersions(context, PromotionKind.BasketExtra)
+            ? ActiveVersions(context, PromotionKind.BasketExtra, trustedWebOrder)
             : db.PromotionVersions.AsNoTracking().Where(version => version.Id == draft.VersionId);
         var rows = await versions.OrderBy(version => version.PromotionId)
             .Select(version => new { Version = version, version.Promotion.BranchId })
             .ToListAsync(token);
         var ids = rows.Select(row => row.Version.Id).ToArray();
         if (ids.Length == 0) return [];
-        var tiers = (await db.BasketTiers.AsNoTracking().Where(tier => ids.Contains(tier.VersionId)).ToListAsync(token))
+        var tierRows = trustedWebOrder ? db.BasketTiers.IgnoreQueryFilters() : db.BasketTiers;
+        var targetRows = trustedWebOrder ? db.PromotionTargets.IgnoreQueryFilters() : db.PromotionTargets;
+        var tiers = (await tierRows.AsNoTracking().Where(tier => ids.Contains(tier.VersionId)).ToListAsync(token))
             .ToLookup(tier => tier.VersionId);
-        var targets = (await db.PromotionTargets.AsNoTracking().Where(target => ids.Contains(target.VersionId)).ToListAsync(token))
+        var targets = (await targetRows.AsNoTracking().Where(target => ids.Contains(target.VersionId)).ToListAsync(token))
             .ToLookup(target => target.VersionId);
         var users = await UsedSeatsAsync(draft is null ? rows.Select(row => row.Version) : [], context, token);
         return rows.Select(row =>
@@ -150,10 +154,11 @@ public sealed class PromotionQuoteService(
         }).ToArray();
     }
 
-    private IQueryable<PromotionVersion> ActiveVersions(PromotionContext context, PromotionKind kind)
+    private IQueryable<PromotionVersion> ActiveVersions(PromotionContext context, PromotionKind kind, bool trustedWebOrder)
     {
         var now = context.PricedAt.UtcDateTime;
-        return db.PromotionVersions.AsNoTracking().Where(version => version.Promotion.Channel == context.Channel &&
+        var versions = trustedWebOrder ? db.PromotionVersions.IgnoreQueryFilters() : db.PromotionVersions;
+        return versions.AsNoTracking().Where(version => version.Promotion.Channel == context.Channel &&
             version.Promotion.Kind == kind && version.Promotion.Status == CampaignStatus.Enabled &&
             (version.Promotion.BranchId == null || version.Promotion.BranchId == context.BranchId) &&
             version.PublishedAtUtc <= now && version.StartsAtUtc <= now && now < version.EndsAtUtc &&

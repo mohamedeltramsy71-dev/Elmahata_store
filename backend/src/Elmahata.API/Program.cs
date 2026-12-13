@@ -59,6 +59,8 @@ builder.Services.AddScoped<PromotionCampaignService>();
 builder.Services.AddScoped<PromotionQuoteService>();
 builder.Services.AddScoped<CouponAdministration>();
 builder.Services.AddScoped<CouponLifecycle>();
+builder.Services.AddScoped<WebCartPricing>();
+builder.Services.AddScoped<WebOrderBenefits>();
 builder.Services.AddShiftManagement();
 builder.Services.AddPrintProfiles();
 builder.Services.AddAppSettings();
