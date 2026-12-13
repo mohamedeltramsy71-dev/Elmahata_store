@@ -3,7 +3,6 @@ using ClosedXML.Excel;
 using Elmahata.Application.Sales;
 using Elmahata.Domain.Sales;
 using Microsoft.Extensions.Configuration;
-using QuestPDF.Drawing;
 using QuestPDF.Fluent;
 using QuestPDF.Helpers;
 using QuestPDF.Infrastructure;
@@ -18,15 +17,7 @@ internal sealed class SaleDocumentFiles : ISaleDocumentFiles
         "الإجمالي", "المدفوع", "المتبقي", "رصيد مستخدم", "تسوية الاستبدال",
     ];
 
-    public SaleDocumentFiles(IConfiguration configuration)
-    {
-        QuestPDF.Settings.License = configuration.GetValue("SalesPdf:License", LicenseType.Community);
-        QuestPDF.Settings.ThrowOnMissingTextGlyphs = false;
-        FontManager.RegisterFontFromEmbeddedResource(
-            typeof(SaleDocumentFiles).Assembly, "Elmahata.Infrastructure.Exports.Fonts.DejaVuSans.ttf");
-        FontManager.RegisterFontFromEmbeddedResource(
-            typeof(SaleDocumentFiles).Assembly, "Elmahata.Infrastructure.Exports.Fonts.DejaVuSans-Bold.ttf");
-    }
+    public SaleDocumentFiles(IConfiguration configuration) => ReportPdf.Configure(configuration);
 
     public byte[] InvoiceListExcel(IReadOnlyList<SaleInvoiceRow> invoices)
     {
@@ -67,7 +58,7 @@ internal sealed class SaleDocumentFiles : ISaleDocumentFiles
     }
 
     public byte[] InvoiceListPdf(IReadOnlyList<SaleInvoiceRow> invoices) =>
-        Render("الفواتير", landscape: true, content => content.Table(table =>
+        ReportPdf.Render("الفواتير", landscape: true, content => content.Table(table =>
         {
             table.ColumnsDefinition(columns =>
             {
@@ -105,7 +96,7 @@ internal sealed class SaleDocumentFiles : ISaleDocumentFiles
         }));
 
     public byte[] ReceiptPdf(SaleReceipt receipt) =>
-        Render($"فاتورة {receipt.Invoice.Number}", landscape: false, content => content.Column(column =>
+        ReportPdf.Render($"فاتورة {receipt.Invoice.Number}", landscape: false, content => content.Column(column =>
         {
             column.Spacing(6);
             column.Item().Text(receipt.StoreName).Bold();
@@ -167,17 +158,6 @@ internal sealed class SaleDocumentFiles : ISaleDocumentFiles
 
             column.Item().Text($"المتبقي {Money(receipt.Due)}");
         }));
-
-    private static byte[] Render(string title, bool landscape, Action<IContainer> content) =>
-        Document.Create(document => document.Page(page =>
-        {
-            page.Size(landscape ? PageSizes.A4.Landscape() : PageSizes.A4);
-            page.Margin(24);
-            page.DefaultTextStyle(style => style.FontSize(10).FontFamily("DejaVu Sans", "Lato"));
-            page.Header().ContentFromRightToLeft().PaddingBottom(10).Text(title).FontSize(15).Bold();
-            content(page.Content().ContentFromRightToLeft());
-            page.Footer().AlignCenter().Text(text => text.CurrentPageNumber());
-        })).GeneratePdf();
 
     private static IContainer Header(IContainer container) => Cell(container.Background(Colors.Grey.Lighten3));
 

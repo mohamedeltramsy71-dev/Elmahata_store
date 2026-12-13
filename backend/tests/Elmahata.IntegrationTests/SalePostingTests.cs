@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using ClosedXML.Excel;
 using Elmahata.Application.Sales;
+using Elmahata.Application.Time;
 using Elmahata.Domain.Branches;
 using Elmahata.Domain.Catalog;
 using Elmahata.Domain.Customers;
@@ -10,6 +11,7 @@ using Elmahata.Domain.Inventory;
 using Elmahata.Domain.Numbering;
 using Elmahata.Domain.Payments;
 using Elmahata.Domain.Shifts;
+using Elmahata.Domain.Suppliers;
 using Elmahata.Domain.Terminals;
 using Elmahata.Infrastructure.Persistence;
 using Elmahata.IntegrationTests.Support;
@@ -87,6 +89,97 @@ public sealed class SalePostingTests : CatalogTestBase
         readBack.EnsureSuccessStatusCode();
         (await BodyAsync(readBack)).GetProperty("payments")[1].GetProperty("paymentMethodName")
             .GetString().ShouldBe(originalName);
+
+        using var profit = await client.GetAsync("/api/v1/reports/finance/profit", Token);
+        profit.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var amounts = await BodyAsync(profit);
+        amounts.GetProperty("netGoodsSales").GetDecimal().ShouldBe(1_000m);
+        amounts.GetProperty("knownCostOfGoods").GetDecimal().ShouldBe(60.1234m);
+        amounts.GetProperty("grossProfit").GetDecimal().ShouldBe(939.88m);
+        amounts.GetProperty("netProfit").GetDecimal().ShouldBe(939.88m);
+    }
+
+    [Fact]
+    public async Task Finance_inventory_and_profit_report_missing_cost_without_valuing_it_at_zero()
+    {
+        using var owner = await OwnerClientAsync();
+        var setup = await ArrangeAsync(quantity: 3, reserved: 1);
+        await using var scope = CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var cost = await db.VariantBranchCosts.IgnoreQueryFilters().SingleAsync(Token);
+        db.VariantBranchCosts.Remove(cost);
+        await db.SaveChangesAsync(Token);
+
+        using var sale = await PostAsync(owner, AnonCash(setup, 100m), "unknown-cost-sale");
+        sale.StatusCode.ShouldBe(HttpStatusCode.Created);
+        using var profit = await owner.GetAsync("/api/v1/reports/finance/profit", Token);
+        profit.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var amounts = await BodyAsync(profit);
+        amounts.GetProperty("netGoodsSales").GetDecimal().ShouldBe(100m);
+        amounts.GetProperty("categoriesWithUnknownCost").GetInt32().ShouldBe(1);
+        amounts.GetProperty("grossProfit").ValueKind.ShouldBe(System.Text.Json.JsonValueKind.Null);
+        amounts.GetProperty("netProfit").ValueKind.ShouldBe(System.Text.Json.JsonValueKind.Null);
+        using var excel = await owner.GetAsync("/api/v1/reports/finance/profit/export/xlsx", Token);
+        excel.StatusCode.ShouldBe(HttpStatusCode.OK);
+        using var exported = new MemoryStream(await excel.Content.ReadAsByteArrayAsync(Token));
+        using var workbook = new XLWorkbook(exported);
+        var summary = workbook.Worksheet("الملخص");
+        summary.RowsUsed().Single(r => r.Cell(1).GetString() == "صافي مبيعات البضاعة").Cell(2).GetValue<decimal>().ShouldBe(100m);
+        summary.RowsUsed().Single(r => r.Cell(1).GetString() == "مجمل الربح").Cell(2).IsEmpty().ShouldBeTrue();
+        summary.RowsUsed().Single(r => r.Cell(1).GetString() == "صافي الربح").Cell(2).IsEmpty().ShouldBeTrue();
+
+        using var inventory = await owner.GetAsync("/api/v1/reports/finance/inventory", Token);
+        inventory.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var goods = (await BodyAsync(inventory)).GetProperty("goods");
+        goods.GetProperty("quantity").GetInt64().ShouldBe(2);
+        goods.GetProperty("reservedQuantity").GetInt64().ShouldBe(1);
+        goods.GetProperty("unknownCostQuantity").GetInt64().ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task Finance_balances_show_current_and_historical_credits_separately_from_debts()
+    {
+        using var owner = await OwnerClientAsync();
+        var setup = await ArrangeAsync();
+        await using var scope = CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var payable = new Supplier { Name = "Payable", Kind = SupplierKind.Company };
+        var credit = new Supplier { Name = "Credit", Kind = SupplierKind.Company };
+        db.Suppliers.AddRange(payable, credit);
+        await db.SaveChangesAsync(Token);
+        var now = Factory.Clock.UtcNow;
+        db.SupplierBranchBalances.AddRange(
+            new SupplierBranchBalance { BranchId = setup.BranchId, SupplierId = payable.Id, Balance = 70m, UpdatedAtUtc = now },
+            new SupplierBranchBalance { BranchId = setup.BranchId, SupplierId = credit.Id, Balance = -30m, UpdatedAtUtc = now });
+        db.SupplierEntries.AddRange(
+            new SupplierEntry { BranchId = setup.BranchId, SupplierId = payable.Id, Type = SupplierEntryType.Adjustment,
+                Amount = 100m, BalanceAfter = 100m, CreatedAtUtc = now.AddDays(-3) },
+            new SupplierEntry { BranchId = setup.BranchId, SupplierId = payable.Id, Type = SupplierEntryType.Adjustment,
+                Amount = -30m, BalanceAfter = 70m, CreatedAtUtc = now },
+            new SupplierEntry { BranchId = setup.BranchId, SupplierId = credit.Id, Type = SupplierEntryType.Adjustment,
+                Amount = -30m, BalanceAfter = -30m, CreatedAtUtc = now.AddDays(-3) });
+        await db.SaveChangesAsync(Token);
+        using var sale = await PostAsync(owner, new PostSaleRequest
+        {
+            MachineKey = setup.MachineKey, CustomerId = setup.CustomerId, ExpectedTotal = 100m, Lines = [Line(setup, 100m)], Payments = [],
+        }, "open-debt");
+        sale.StatusCode.ShouldBe(HttpStatusCode.Created);
+
+        const string url = "/api/v1/reports/finance/balances";
+        using var current = await owner.GetAsync(url, Token);
+        current.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var positions = await BodyAsync(current);
+        positions.GetProperty("customerReceivables").GetDecimal().ShouldBe(100m);
+        positions.GetProperty("supplierPayables").GetDecimal().ShouldBe(70m);
+        positions.GetProperty("supplierCredits").GetDecimal().ShouldBe(30m);
+
+        var yesterday = new BusinessCalendar(Factory.Clock, dayStartHour: 0).Today.AddDays(-1);
+        using var history = await owner.GetAsync($"{url}?asOf={yesterday:yyyy-MM-dd}", Token);
+        history.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var prior = await BodyAsync(history);
+        prior.GetProperty("customerReceivables").GetDecimal().ShouldBe(0m);
+        prior.GetProperty("supplierPayables").GetDecimal().ShouldBe(100m);
+        prior.GetProperty("supplierCredits").GetDecimal().ShouldBe(30m);
     }
 
     [Fact]
@@ -117,6 +210,11 @@ public sealed class SalePostingTests : CatalogTestBase
     {
         using var client = await OwnerClientAsync();
         var setup = await ArrangeAsync(serialTracked: true);
+        using var inventory = await client.GetAsync("/api/v1/reports/finance/inventory", Token);
+        inventory.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var goods = (await BodyAsync(inventory)).GetProperty("goods");
+        goods.GetProperty("quantity").GetInt64().ShouldBe(1);
+        goods.GetProperty("knownValue").GetDecimal().ShouldBe(74.2345m);
         long unitId = setup.UnitId ?? throw new InvalidOperationException("Expected serialized stock.");
         var request = new PostSaleRequest
         {
@@ -155,6 +253,11 @@ public sealed class SalePostingTests : CatalogTestBase
         unit.Status.ShouldBe(ProductUnitStatus.Sold);
         unit.SaleLineId.ShouldBe(line.Id);
         unit.WarrantyEndsAtUtc.ShouldBe(snapshot.WarrantyEndsAtUtc);
+        using var profit = await client.GetAsync("/api/v1/reports/finance/profit", Token);
+        profit.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var totals = await BodyAsync(profit);
+        totals.GetProperty("netGoodsSales").GetDecimal().ShouldBe(100m);
+        totals.GetProperty("netDeliveryFees").GetDecimal().ShouldBe(25m);
     }
 
     [Fact]

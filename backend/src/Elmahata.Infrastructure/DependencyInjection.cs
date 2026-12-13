@@ -62,6 +62,9 @@ public static class DependencyInjection
         services.AddScoped<PayrollService>();
         services.AddScoped<PayrollPaymentService>();
         services.AddScoped<EmployeeStatementService>();
+        services.AddScoped<FinanceReportReader>();
+        services.AddScoped<FinanceProfitReader>();
+        services.AddScoped<FinancePositionReader>();
         services.AddScoped<PaymentMoneyPosting>();
         services.AddScoped<ISaleInvoiceLock, SaleInvoiceLock>();
         services.AddScoped<IDocumentNumberService, DocumentNumberService>();
@@ -69,6 +72,7 @@ public static class DependencyInjection
         services.AddScoped<IDatabasePing, DatabasePing>();
         services.AddScoped<DatabaseSeeder>();
         services.AddSingleton<ISaleDocumentFiles, SaleDocumentFiles>();
+        services.AddSingleton<IFinanceReportFiles, FinanceReportFiles>();
         services.AddSingleton<IProductSheetReader, ClosedXmlProductSheetReader>();
         services.AddSingleton<IProductSheetTemplate, ClosedXmlProductSheetTemplate>();
         services.AddSingleton<IFileHasher, Sha256FileHasher>();
