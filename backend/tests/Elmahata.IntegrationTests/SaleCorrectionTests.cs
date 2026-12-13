@@ -64,6 +64,12 @@ public sealed class SaleCorrectionTests : CatalogTestBase
         row.GetProperty("returned").GetInt64().ShouldBe(3);
         row.GetProperty("netQuantity").GetInt64().ShouldBe(0);
         row.GetProperty("knownNetCost").GetDecimal().ShouldBe(0m);
+        using var profit = await owner.GetAsync(
+            $"/api/v1/reports/finance/profit?from={today.AddDays(-1):yyyy-MM-dd}&to={today.AddDays(1):yyyy-MM-dd}", Token);
+        profit.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var totals = await BodyAsync(profit);
+        totals.GetProperty("netGoodsSales").GetDecimal().ShouldBe(0m);
+        totals.GetProperty("knownCostOfGoods").GetDecimal().ShouldBe(0m);
         (await db.StockLevels.IgnoreQueryFilters().SingleAsync(item => item.VariantId == setup.OriginalVariant, Token)).Quantity.ShouldBe(3);
     }
 
@@ -128,6 +134,11 @@ public sealed class SaleCorrectionTests : CatalogTestBase
         var damaged = await db.DamagedStockLevels.IgnoreQueryFilters().SingleAsync(Token);
         damaged.Quantity.ShouldBe(1);
         damaged.CarryingCost.ShouldBe(52.3456m);
+        using var inventory = await owner.GetAsync("/api/v1/reports/finance/inventory", Token);
+        inventory.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var value = await BodyAsync(inventory);
+        value.GetProperty("damagedQuantity").GetInt64().ShouldBe(1);
+        value.GetProperty("damagedRecordedValue").GetDecimal().ShouldBe(52.3456m);
         (await db.StockLevels.IgnoreQueryFilters().SingleAsync(item => item.VariantId == setup.OriginalVariant, Token)).Quantity.ShouldBe(0);
         var movement = await db.StockMovements.IgnoreQueryFilters().SingleAsync(item => item.Type == StockMovementType.SaleReturnIn, Token);
         movement.Location.ShouldBe(StockLocation.Damaged);

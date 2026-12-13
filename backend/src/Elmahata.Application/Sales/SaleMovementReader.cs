@@ -38,7 +38,19 @@ public sealed class SaleMovementReader(
         }
 
         await using var transaction = await context.BeginConsistentReadAsync(cancellationToken);
-        var (branchId, range) = scope.Value;
+        var result = await ReadInScopeAsync(request, scope.Value, attributeCorrectionsToSeller: false, cancellationToken);
+        if (result.IsSuccess)
+        {
+            await transaction.CommitAsync(cancellationToken);
+        }
+
+        return result;
+    }
+
+    internal async Task<Result<IReadOnlyList<SaleMovementRow>>> ReadInScopeAsync(SaleMovementQuery request,
+        SaleReportScope scope, bool attributeCorrectionsToSeller, CancellationToken cancellationToken)
+    {
+        var (branchId, range) = scope;
         var lines = context.SaleInvoiceLines.AsNoTracking();
         if (request.CategoryId is int categoryId)
         {
@@ -70,7 +82,7 @@ public sealed class SaleMovementReader(
             join item in context.SaleReturnLines.AsNoTracking() on line.Id equals item.OriginalSaleLineId
             where item.Return.PostedAtUtc >= range.StartUtc && item.Return.PostedAtUtc < range.EndUtc
                 && (branchId == null || item.Return.BranchId == branchId)
-                && (cashierId == null || item.Return.PostedById == cashierId)
+                && (cashierId == null || (attributeCorrectionsToSeller ? line.Invoice.PostedById : item.Return.PostedById) == cashierId)
             select new Movement
             {
                 CategoryId = line.CategoryIdAtSale, Quantity = item.Quantity, Amount = item.NetRefund,
@@ -82,7 +94,7 @@ public sealed class SaleMovementReader(
             join item in context.SaleCancellations.AsNoTracking() on line.InvoiceId equals item.SaleInvoiceId
             where item.CancelledAtUtc >= range.StartUtc && item.CancelledAtUtc < range.EndUtc
                 && (branchId == null || item.BranchId == branchId)
-                && (cashierId == null || item.CancelledById == cashierId)
+                && (cashierId == null || (attributeCorrectionsToSeller ? line.Invoice.PostedById : item.CancelledById) == cashierId)
             select new Movement
             {
                 CategoryId = line.CategoryIdAtSale, Quantity = line.Quantity, Amount = line.NetAmount,
@@ -92,7 +104,6 @@ public sealed class SaleMovementReader(
         var sales = await AggregateAsync(sold, cancellationToken);
         var returns = await AggregateAsync(returned, cancellationToken);
         var cancellations = await AggregateAsync(cancelled, cancellationToken);
-        await transaction.CommitAsync(cancellationToken);
 
         var rows = sales.Keys.Union(returns.Keys).Union(cancellations.Keys).Order().Select(category =>
         {

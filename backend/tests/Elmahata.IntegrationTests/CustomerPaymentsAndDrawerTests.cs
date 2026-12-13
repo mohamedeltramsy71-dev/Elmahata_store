@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
+using ClosedXML.Excel;
 using Elmahata.Application.Abstractions;
 using Elmahata.Application.Payments;
 using Elmahata.Application.Purchasing;
@@ -34,6 +35,79 @@ public sealed class CustomerPaymentsAndDrawerTests : CatalogTestBase
     public CustomerPaymentsAndDrawerTests(ApiFactory factory)
         : base(factory)
     {
+    }
+
+    [Fact]
+    public async Task Finance_documents_preserve_filters_totals_and_read_permissions()
+    {
+        using var owner = await OwnerClientAsync();
+        var setup = await ArrangeAsync(openingCash: 0m);
+        var accounts = await EnableLedgerAsync(setup, wallets: true);
+        const string deposits = "/api/v1/cashbox/deposits";
+        using var first = await SendAsync(owner, deposits, "report-deposit-one",
+            new { AccountId = accounts[0], ShiftId = setup.ShiftId, Amount = 12.50m, Reason = "First deposit" });
+        first.StatusCode.ShouldBe(HttpStatusCode.Created);
+        using var second = await SendAsync(owner, deposits, "report-deposit-two",
+            new { AccountId = accounts[0], ShiftId = setup.ShiftId, Amount = 7.25m, Reason = "Second deposit" });
+        second.StatusCode.ShouldBe(HttpStatusCode.Created);
+        using var wallet = await SendAsync(owner, deposits, "report-other-account",
+            new { AccountId = accounts[1], Amount = 50m, Reason = "Excluded wallet" });
+        wallet.StatusCode.ShouldBe(HttpStatusCode.Created);
+
+        await using var scope = CreateScope();
+        var calendar = await scope.ServiceProvider.GetRequiredService<IBusinessCalendarProvider>().GetAsync(Token);
+        string periodDate = calendar.Today.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        string filter = $"?accountId={accounts[0]}&period=day&periodDate={periodDate}&pageSize=1";
+        const string url = "/api/v1/reports/finance/movements";
+        using var screen = await owner.GetAsync(url + filter, Token);
+        screen.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var report = await BodyAsync(screen);
+        report.GetProperty("fromUtc").GetDateTime().ShouldBe(calendar.GetDayRange(calendar.Today).StartUtc);
+        report.GetProperty("inflow").GetDecimal().ShouldBe(19.75m);
+        report.GetProperty("entries").GetProperty("items").GetArrayLength().ShouldBe(1);
+
+        using var excel = await owner.GetAsync(url + "/export/xlsx" + filter, Token);
+        excel.StatusCode.ShouldBe(HttpStatusCode.OK);
+        excel.Content.Headers.ContentDisposition?.DispositionType.ShouldBe("attachment");
+        using var stream = new MemoryStream(await excel.Content.ReadAsByteArrayAsync(Token));
+        using var workbook = new XLWorkbook(stream);
+        var details = workbook.Worksheet("الحركات");
+        details.LastRowUsed()!.RowNumber().ShouldBe(3);
+        details.Cell(2, 7).GetValue<decimal>().ShouldBe(7.25m);
+        details.Cell(3, 7).GetValue<decimal>().ShouldBe(12.50m);
+        workbook.Worksheet("الملخص").Cell(5, 2).GetValue<decimal>().ShouldBe(19.75m);
+
+        using var pdf = await owner.GetAsync(url + "/export/pdf" + filter, Token);
+        pdf.StatusCode.ShouldBe(HttpStatusCode.OK);
+        pdf.Content.Headers.ContentType?.MediaType.ShouldBe("application/pdf");
+        pdf.Content.Headers.ContentDisposition?.DispositionType.ShouldBe("attachment");
+        (await pdf.Content.ReadAsByteArrayAsync(Token)).AsSpan().StartsWith("%PDF"u8).ShouldBeTrue();
+        using var print = await owner.GetAsync(url + "/print" + filter, Token);
+        print.StatusCode.ShouldBe(HttpStatusCode.OK);
+        print.Content.Headers.ContentDisposition?.DispositionType.ShouldBe("inline");
+        (await print.Content.ReadAsByteArrayAsync(Token)).AsSpan().StartsWith("%PDF"u8).ShouldBeTrue();
+
+        using var mixed = await owner.GetAsync(url + filter + "&fromUtc=2026-01-01T00:00:00Z", Token);
+        mixed.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        var viewer = await AddStaffAsync(UserType.DesktopStaff);
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        db.Users.Attach(viewer);
+        viewer.BranchId = setup.BranchId;
+        await db.SaveChangesAsync(Token);
+        await SetPermissionAsync(viewer.Id, "Reports.Finance", PermissionEffect.Allow);
+        await SetPermissionAsync(viewer.Id, "Reports.Employees", PermissionEffect.Allow);
+        using var staff = ClientOf(viewer);
+        using var allowedScreen = await staff.GetAsync(url + filter, Token);
+        allowedScreen.StatusCode.ShouldBe(HttpStatusCode.OK);
+        using var forbiddenExport = await staff.GetAsync(url + "/export/xlsx" + filter, Token);
+        forbiddenExport.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        await SetPermissionAsync(viewer.Id, "Reports.Export", PermissionEffect.Allow);
+        using var allowedExport = await staff.GetAsync(url + "/export/xlsx" + filter, Token);
+        allowedExport.StatusCode.ShouldBe(HttpStatusCode.OK);
+        using var forbiddenPrint = await staff.GetAsync(url + "/print" + filter, Token);
+        forbiddenPrint.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        using var forbiddenPayroll = await staff.GetAsync("/api/v1/reports/finance/employees/export/xlsx", Token);
+        forbiddenPayroll.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
     }
 
     [Fact]
@@ -126,6 +200,57 @@ public sealed class CustomerPaymentsAndDrawerTests : CatalogTestBase
         var expense = await db.Expenses.IgnoreQueryFilters().SingleAsync(Token);
         expense.PayrollRunId.ShouldBe(runId);
         expense.SignedAmount.ShouldBe(100m);
+        await VerifyPayrollReportsAsync(owner, staff, employeeId, accounts[1]);
+        using var profit = await owner.GetAsync("/api/v1/reports/finance/profit", Token);
+        profit.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var totals = await BodyAsync(profit);
+        totals.GetProperty("branchExpenses").GetDecimal().ShouldBe(100m);
+        totals.GetProperty("netProfit").GetDecimal().ShouldBe(-100m);
+        totals.GetProperty("netMarginPercent").ValueKind.ShouldBe(System.Text.Json.JsonValueKind.Null);
+    }
+
+    private async Task VerifyPayrollReportsAsync(HttpClient owner, User staff, int employeeId, long walletId)
+    {
+        const string movements = "/api/v1/reports/finance/movements";
+        string employees = $"/api/v1/reports/finance/employees?employeeId={Text(employeeId)}";
+        using var wallet = await owner.GetAsync($"{movements}?accountId={walletId}&pageSize=1", Token);
+        wallet.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var movementReport = await BodyAsync(wallet);
+        movementReport.GetProperty("inflow").GetDecimal().ShouldBe(100m);
+        movementReport.GetProperty("outflow").GetDecimal().ShouldBe(75m);
+        movementReport.GetProperty("netMovement").GetDecimal().ShouldBe(25m);
+        var page = movementReport.GetProperty("entries");
+        page.GetProperty("totalCount").GetInt32().ShouldBe(3);
+        page.GetProperty("items").GetArrayLength().ShouldBe(1);
+
+        using var activity = await owner.GetAsync(employees, Token);
+        activity.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var report = await BodyAsync(activity);
+        var totals = report.GetProperty("totals");
+        totals.GetProperty("advancesPaid").GetDecimal().ShouldBe(15m);
+        totals.GetProperty("grossSalaryApproved").GetDecimal().ShouldBe(100m);
+        totals.GetProperty("payrollPaid").GetDecimal().ShouldBe(100m);
+        totals.GetProperty("payrollReturned").GetDecimal().ShouldBe(40m);
+        var entries = report.GetProperty("entries").GetProperty("items");
+        entries.GetArrayLength().ShouldBe(5);
+        entries.EnumerateArray().ShouldAllBe(row => row.GetProperty("employeeId").GetInt32() == employeeId);
+
+        await SetPermissionAsync(staff.Id, "Reports.Finance", PermissionEffect.Allow);
+        await SetPermissionAsync(staff.Id, "Reports.Employees", PermissionEffect.Allow);
+        using var restricted = ClientOf(staff);
+        using var restrictedActivity = await restricted.GetAsync(employees, Token);
+        restrictedActivity.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        using var restrictedLedger = await restricted.GetAsync(movements, Token);
+        restrictedLedger.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var visible = await BodyAsync(restrictedLedger);
+        visible.GetProperty("inflow").GetDecimal().ShouldBe(200m);
+        visible.GetProperty("outflow").GetDecimal().ShouldBe(0m);
+        visible.GetProperty("entries").GetProperty("totalCount").GetInt32().ShouldBe(2);
+
+        using var otherBranch = await restricted.GetAsync($"{movements}?branchId={Text(staff.BranchId!.Value + 1)}", Token);
+        otherBranch.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        using var invalidPeriod = await owner.GetAsync($"{movements}?fromUtc=2026-02-01T00:00:00Z&toUtcExclusive=2026-01-01T00:00:00Z", Token);
+        invalidPeriod.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
     }
 
     [Theory]
