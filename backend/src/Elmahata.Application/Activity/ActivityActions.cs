@@ -6,6 +6,11 @@ namespace Elmahata.Application.Activity;
 /// </summary>
 public static class ActivityActions
 {
+    public const string CouponCreated = "Coupon.Created";
+    public const string CouponUpdated = "Coupon.Updated";
+    public const string CouponPublished = "Coupon.Published";
+    public const string CouponStopped = "Coupon.Stopped";
+    public const string CouponDistributed = "Coupon.Distributed";
     public const string PromotionCreated = "Promotion.Created";
     public const string PromotionUpdated = "Promotion.Updated";
     public const string PromotionPublished = "Promotion.Published";

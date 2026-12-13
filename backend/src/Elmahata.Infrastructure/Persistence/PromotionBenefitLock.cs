@@ -9,13 +9,19 @@ public sealed class PromotionBenefitLock : IPromotionBenefitLock
 
     public PromotionBenefitLock(AppDbContext context) => _context = context;
 
+    public async Task AcquireWebDocumentAsync(long documentId, int branchId, CancellationToken cancellationToken = default)
+    {
+        RequireTransaction();
+        await _context.Database.ExecuteSqlAsync($"""
+            SELECT [Id] FROM [dbo].[PriceDocuments] WITH (UPDLOCK, HOLDLOCK)
+            WHERE [Id] = {documentId} AND [BranchId] = {branchId} AND [Channel] = 2
+            """, cancellationToken);
+    }
+
     public async Task AcquireAsync(int? branchId, IEnumerable<long> promotionIds, IEnumerable<long> couponIds,
         IEnumerable<long> useIds, CancellationToken cancellationToken = default)
     {
-        if (_context.Database.CurrentTransaction is null)
-        {
-            throw new InvalidOperationException("Promotion benefit locks require an active transaction.");
-        }
+        RequireTransaction();
 
         if (branchId is <= 0) throw new ArgumentOutOfRangeException(nameof(branchId));
         foreach (long id in promotionIds.Distinct().Order())
@@ -41,5 +47,11 @@ public sealed class PromotionBenefitLock : IPromotionBenefitLock
                     WHERE document.[Id] = benefit.[PriceDocumentId] AND document.[BranchId] = {branchId})
                 """, cancellationToken);
         }
+    }
+
+    private void RequireTransaction()
+    {
+        if (_context.Database.CurrentTransaction is null)
+            throw new InvalidOperationException("Promotion benefit locks require an active transaction.");
     }
 }
