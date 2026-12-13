@@ -19,6 +19,8 @@ public sealed class DrawerReconciliation(IAppDbContext db, IFinanceRowLocks lock
     public Task<bool> IsActiveAsync(int branchId, CancellationToken token) =>
         db.FinanceActivations.AnyAsync(a => a.BranchId == branchId, token);
 
+    public Task LockActivationAsync(int branchId, CancellationToken token) => locks.ActivationAsync(branchId, token);
+
     public Task LockTerminalAsync(int terminalId, CancellationToken token) => locks.DrawerTerminalAsync(terminalId, token);
 
     public async Task<Result<Count>> PrepareAsync(int branchId, int terminalId, int actorId, decimal actual,

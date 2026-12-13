@@ -7,8 +7,24 @@ using Microsoft.AspNetCore.Mvc;
 namespace Elmahata.API.Controllers;
 
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-public sealed class CashboxController(CashboxService cashbox) : ApiControllerBase
+public sealed class CashboxController(CashboxService cashbox, FinanceActivationService activation) : ApiControllerBase
 {
+    [HttpGet("branches/{branchId:int:min(1)}/activation")]
+    [HasPermission("Cashbox.Activate")]
+    public async Task<ActionResult<FinanceActivationStatus>> Activation(int branchId, CancellationToken token)
+    {
+        var result = await activation.StatusAsync(branchId, token);
+        return result.IsSuccess ? result.Value : result.Error.ToResponse();
+    }
+
+    [HttpPut("branches/{branchId:int:min(1)}/activation")]
+    [HasPermission("Cashbox.Activate")]
+    public async Task<ActionResult<FinanceActivationStatus>> Activate(int branchId, FinanceActivationRequest request, CancellationToken token)
+    {
+        var result = await activation.ActivateBranchAsync(branchId, request, token);
+        return result.IsSuccess ? CreatedAtAction(nameof(Activation), new { branchId }, result.Value) : result.Error.ToResponse();
+    }
+
     [HttpGet("drawers")]
     [HasPermission("Cashbox.View")]
     public async Task<ActionResult<IReadOnlyList<CashboxDrawer>>> Drawers([FromQuery] int? branchId, CancellationToken token)

@@ -38,6 +38,71 @@ public sealed class CustomerPaymentsAndDrawerTests : CatalogTestBase
     }
 
     [Fact]
+    public async Task Cutover_requires_closed_shifts_and_keeps_legacy_receipts_separate_from_opening_and_new_cash()
+    {
+        const string historyUrl = "/api/v1/reports/finance/cutover-history";
+        using var owner = await OwnerClientAsync();
+        var setup = await ArrangeAsync(startingBalance: 100m, openingCash: 0m);
+        string activationUrl = $"/api/v1/cashbox/branches/{setup.BranchId}/activation";
+        var counts = new
+        {
+            Reason = "Verified cash and wallet count",
+            Drawers = new[] { new { setup.TerminalId, Balance = 20m } },
+            Wallets = new[] { new { PaymentMethodId = setup.Wallet, Key = "cutover-wallet", Name = "Wallet", Balance = 10m } },
+        };
+        using var denied = await owner.PutAsJsonAsync(activationUrl, counts, Token);
+        denied.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        (await CodeAsync(denied)).ShouldBe("finance_open_shifts");
+        using var legacyCash = await SendAsync(owner, Payments, "before-cutover-cash", Money(setup, setup.Cash, 20m));
+        legacyCash.StatusCode.ShouldBe(HttpStatusCode.Created);
+        using var legacyWallet = await SendAsync(owner, Payments, "before-cutover-wallet", Money(setup, setup.Wallet, 10m));
+        legacyWallet.StatusCode.ShouldBe(HttpStatusCode.Created);
+        using var preCutover = await owner.GetAsync(historyUrl, Token);
+        preCutover.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await BodyAsync(preCutover)).GetProperty("legacyEntries").GetProperty("totalCount").GetInt32().ShouldBe(2);
+
+        using var close = await CloseAsync(owner, setup.ShiftId, 20m);
+        close.StatusCode.ShouldBe(HttpStatusCode.OK);
+        using var activated = await owner.PutAsJsonAsync(activationUrl, counts, Token);
+        activated.StatusCode.ShouldBe(HttpStatusCode.Created);
+        using var repeat = await owner.PutAsJsonAsync(activationUrl, counts, Token);
+        repeat.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        (await CodeAsync(repeat)).ShouldBe("finance_already_active");
+        using var status = await owner.GetAsync(activationUrl, Token);
+        status.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await BodyAsync(status)).GetProperty("isActive").GetBoolean().ShouldBeTrue();
+
+        using var shift = await owner.PostAsJsonAsync("/api/v1/shifts/open", new { setup.MachineKey, OpeningCash = 20m }, Token);
+        shift.StatusCode.ShouldBe(HttpStatusCode.Created);
+        using var newCash = await SendAsync(owner, Payments, "after-cutover-cash", Money(setup, setup.Cash, 5m));
+        newCash.StatusCode.ShouldBe(HttpStatusCode.Created);
+
+        using var response = await owner.GetAsync(historyUrl, Token);
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var report = await BodyAsync(response);
+        var historic = report.GetProperty("legacyEntries");
+        historic.GetProperty("totalCount").GetInt32().ShouldBe(2);
+        var oldRows = historic.GetProperty("items").EnumerateArray().ToArray();
+        oldRows.Single(e => e.GetProperty("signedAmount").GetDecimal() == 20m)
+            .GetProperty("drawerTerminalId").GetInt32().ShouldBe(setup.TerminalId);
+        oldRows.Single(e => e.GetProperty("signedAmount").GetDecimal() == 10m)
+            .GetProperty("drawerTerminalId").ValueKind.ShouldBe(System.Text.Json.JsonValueKind.Null);
+        report.GetProperty("ledger").GetProperty("entries").GetProperty("totalCount").GetInt32().ShouldBe(3);
+        report.GetProperty("openingFunding").GetDecimal().ShouldBe(30m);
+        report.GetProperty("ledgerOperatingInflow").GetDecimal().ShouldBe(5m);
+
+        using var restricted = ClientOf(await AddStaffAsync(UserType.DesktopStaff));
+        using var unauthorized = await restricted.PutAsJsonAsync(activationUrl, counts, Token);
+        unauthorized.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        using var excel = await owner.GetAsync(historyUrl + "/export/xlsx?pageSize=1", Token);
+        excel.StatusCode.ShouldBe(HttpStatusCode.OK);
+        using var file = new MemoryStream(await excel.Content.ReadAsByteArrayAsync(Token));
+        using var workbook = new XLWorkbook(file);
+        workbook.Worksheet("السندات القديمة").LastRowUsed()!.RowNumber().ShouldBe(3);
+        workbook.Worksheet("قيود دفتر الأموال").LastRowUsed()!.RowNumber().ShouldBe(4);
+    }
+
+    [Fact]
     public async Task Finance_documents_preserve_filters_totals_and_read_permissions()
     {
         using var owner = await OwnerClientAsync();

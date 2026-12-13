@@ -112,6 +112,8 @@ public sealed class ShiftService
                 return Result<ShiftDetails>.Failure(ShiftErrors.AlreadyOpen);
             }
 
+            // A shift that starts during cutover must see the committed finance state before preparing its drawer.
+            await _drawer.LockActivationAsync(terminal.BranchId, cancellationToken);
             if (await _drawer.IsActiveAsync(terminal.BranchId, cancellationToken))
             {
                 int terminalId = terminal.Id;

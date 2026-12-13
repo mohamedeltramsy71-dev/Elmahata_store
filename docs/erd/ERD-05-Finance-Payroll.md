@@ -166,12 +166,12 @@ erDiagram
 
 | الوظيفة | المسار تحت `/api/v1` |
 | --- | --- |
-| الأدراج والحسابات | `/cashbox/drawers` و`/cashbox/accounts/{id}/statement` و`/cashbox/deposits` و`/cashbox/withdrawals` و`/cashbox/transfers` و`/wallets` |
+| الأدراج والحسابات | `/cashbox/drawers` و`/cashbox/accounts/{id}/statement` و`/cashbox/deposits` و`/cashbox/withdrawals` و`/cashbox/transfers` و`/wallets` و`GET/PUT /cashbox/branches/{branchId}/activation` |
 | المصروفات | `/expense-categories` و`/expenses` وعكس المصروف عبر `/expenses/{id}/reverse` |
 | الموظفون | `/employees` و`/employees/{id}/salary-terms` و`/employees/{id}/advances` و`/employees/{id}/statement` |
 | المرتبات | `/payroll/preview` و`/payroll` و`/payroll/{id}/payments` وعكس الدفعة عبر `/payroll/{id}/payments/{paymentId}/reverse` |
-| التقارير | `/reports/finance/movements` و`/reports/finance/employees` و`/reports/finance/profit` و`/reports/finance/inventory` و`/reports/finance/balances` |
+| التقارير | `/reports/finance/movements` و`/reports/finance/cutover-history` و`/reports/finance/employees` و`/reports/finance/profit` و`/reports/finance/inventory` و`/reports/finance/balances` |
 
 تقبل التقارير المالية لاحقة `/export/xlsx` أو `/export/pdf` أو `/print` مع صلاحية العملية ونطاق قراءة التقرير. فترات العمل تستخدم `period` و`periodDate` أو `from` و`to`. تقارير الحركة تقبل أيضاً حدي UTC `fromUtc` و`toUtcExclusive` عند اختيار هذا النطاق. تقرير المخزون يقيّم الرصيد الحالي، والمديونيات تقبل `asOf` لإقفال يوم سابق.
 
-تُشغّل مراجعة `02-group5-finance-reconcile.sql` بعد الترحيل على نسخة مسترجعة. تعتمد المطابقة على `MoneyAccounts` و`MoneyEntries` و`PayrollRuns` و`AdvanceDeductions` و`PayrollPayments` و`Expenses`. يسجل دليل التشغيل آلية مراجعة التاريخ السابق للتفعيل ووسيلة التفعيل المطلوبة.
+تُشغّل مراجعة `02-group5-finance-reconcile.sql` بعد الترحيل على نسخة مسترجعة. تعتمد المطابقة على `MoneyAccounts` و`MoneyEntries` و`PayrollRuns` و`AdvanceDeductions` و`PayrollPayments` و`Expenses`. يضم كشف الانتقال السندات القديمة في الفترة السابقة للتفعيل وقيود الدفتر خلال الفترة الجديدة. الافتتاح جزء من قيود الدفتر ويظهر منفصلاً عن الداخل التشغيلي. الحقول التاريخية غير المثبتة تظل غير معيّنة.

@@ -2,7 +2,9 @@ using System.Globalization;
 using Elmahata.Application.Abstractions;
 using Elmahata.Application.Activity;
 using Elmahata.Application.Authorization;
+using Elmahata.Application.Common;
 using Elmahata.Application.Numbering;
+using Elmahata.Application.Stock;
 using Elmahata.Domain.Common;
 using Elmahata.Domain.Finance;
 using Elmahata.Domain.Numbering;
@@ -19,8 +21,71 @@ public sealed record FinanceOpening(int BranchId, string Reason, IReadOnlyList<D
 
 /// <summary>Initializes counted funds during a branch cutover with legacy posting paused.</summary>
 public sealed class FinanceActivationService(IAppDbContext db, IFinanceRowLocks locks, ICurrentUser actor,
-    PermissionService permissions, IDocumentNumberService numbers, IClock clock, IActivityLogger activity)
+    PermissionService permissions, IDocumentNumberService numbers, IClock clock, IActivityLogger activity, StockBranchResolver branches)
 {
+    private const string AlreadyActive = "Finance is already active for this branch.";
+    private const string BranchUnavailable = "Branch unavailable.";
+    private const string OpenShifts = "Close every shift before activation.";
+    private const string ExistingRecords = "Existing finance records require review before activation.";
+    private static readonly Error InvalidCounts = Error.Validation("راجع سبب التفعيل والجرد الفعلي للأدراج والمحافظ.");
+
+    public async Task<Result<FinanceActivationStatus>> StatusAsync(int branchId, CancellationToken token)
+    {
+        var branch = await branches.ResolveAsync(branchId, token);
+        if (branch.IsFailure)
+        {
+            return Result<FinanceActivationStatus>.Failure(branch.Error);
+        }
+
+        var activation = await db.FinanceActivations.AsNoTracking().SingleOrDefaultAsync(a => a.BranchId == branchId, token);
+        return Result<FinanceActivationStatus>.Success(new(branchId, activation is not null, activation?.StartedAtUtc, activation?.ActivatedById));
+    }
+
+    public async Task<Result<FinanceActivationStatus>> ActivateBranchAsync(int branchId, FinanceActivationRequest request,
+        CancellationToken token)
+    {
+        if (string.IsNullOrWhiteSpace(request.Reason) || request.Drawers is not { } drawers || request.Wallets is not { } wallets
+            || drawers.Any(d => d is not { TerminalId: > 0, Balance: not null })
+            || wallets.Any(w => w is not { PaymentMethodId: > 0, Balance: not null }
+                || string.IsNullOrWhiteSpace(w.Key) || string.IsNullOrWhiteSpace(w.Name)))
+        {
+            return Result<FinanceActivationStatus>.Failure(InvalidCounts);
+        }
+
+        try
+        {
+            var opening = new FinanceOpening(branchId, request.Reason,
+                drawers.Select(d => new DrawerCount(d!.TerminalId, d.Balance!.Value)).ToArray(),
+                wallets.Select(w => new WalletCount(w!.PaymentMethodId, w.Key!, w.Name!, w.Balance!.Value)).ToArray());
+            var activation = await ActivateAsync(opening, token);
+            return Result<FinanceActivationStatus>.Success(new(branchId, true, activation.StartedAtUtc, activation.ActivatedById));
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return Result<FinanceActivationStatus>.Failure(Error.Forbidden("تفعيل المالية لهذا الفرع يتطلب صلاحية."));
+        }
+        catch (ArgumentException)
+        {
+            return Result<FinanceActivationStatus>.Failure(InvalidCounts);
+        }
+        catch (InvalidOperationException e) when (e.Message == AlreadyActive)
+        {
+            return Result<FinanceActivationStatus>.Failure(Error.Conflict("المالية مفعّلة لهذا الفرع بالفعل.", "finance_already_active"));
+        }
+        catch (InvalidOperationException e) when (e.Message == BranchUnavailable)
+        {
+            return Result<FinanceActivationStatus>.Failure(Error.NotFound("الفرع غير متاح.", "finance_branch_unavailable"));
+        }
+        catch (InvalidOperationException e) when (e.Message == OpenShifts)
+        {
+            return Result<FinanceActivationStatus>.Failure(Error.Conflict("أقفل كل ورديات الفرع قبل التفعيل.", "finance_open_shifts"));
+        }
+        catch (InvalidOperationException e) when (e.Message == ExistingRecords)
+        {
+            return Result<FinanceActivationStatus>.Failure(Error.Conflict("راجع السجلات المالية الحالية قبل التفعيل.", "finance_existing_records"));
+        }
+    }
+
     public async Task<FinanceActivation> ActivateAsync(FinanceOpening opening, CancellationToken token)
     {
         ArgumentNullException.ThrowIfNull(opening);
@@ -46,23 +111,23 @@ public sealed class FinanceActivationService(IAppDbContext db, IFinanceRowLocks 
         await locks.ActivationAsync(branchId, token);
         if (await db.FinanceActivations.AnyAsync(a => a.BranchId == branchId, token))
         {
-            throw new InvalidOperationException("Finance is already active for this branch.");
+            throw new InvalidOperationException(AlreadyActive);
         }
 
         if (!await db.Branches.AnyAsync(b => b.Id == branchId && b.IsActive, token))
         {
-            throw new InvalidOperationException("Branch unavailable.");
+            throw new InvalidOperationException(BranchUnavailable);
         }
 
         if (await db.Shifts.AnyAsync(s => s.BranchId == branchId && s.Status == ShiftStatus.Open, token))
         {
-            throw new InvalidOperationException("Close every shift before activation.");
+            throw new InvalidOperationException(OpenShifts);
         }
 
         if (await db.MoneyAccounts.AnyAsync(a => a.BranchId == branchId, token)
             || await db.MoneyTransactions.AnyAsync(a => a.BranchId == branchId, token))
         {
-            throw new InvalidOperationException("Existing finance records require review before activation.");
+            throw new InvalidOperationException(ExistingRecords);
         }
 
         var accounts = await PrepareAccountsAsync(opening, token);

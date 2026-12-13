@@ -25,6 +25,27 @@ public sealed record FinanceReportDocument(string Name, string Title, FinanceRep
             }).ToArray()),
     ]);
 
+    public static FinanceReportDocument From(FinanceCutoverReport report) => new("finance-cutover-history", "الحركة قبل التفعيل وبعده",
+    [
+        Summary([.. Period(report.BranchId, report.FromUtc, report.ToUtcExclusive), ["وقت التفعيل UTC", report.ActivatedAtUtc],
+            ["الأرصدة الافتتاحية المسجلة", report.OpeningFunding], ["الداخل التشغيلي من الدفتر", report.LedgerOperatingInflow],
+            ["الخارج من الدفتر", report.Ledger.Outflow], ["عدد السندات القديمة", report.LegacyEntries.TotalCount],
+            ["عدد قيود الدفتر", report.Ledger.Entries.TotalCount]]),
+        new("السندات القديمة", ["التوقيت UTC", "الحركة", "رقم السند", "معرّف السند", "طريقة الدفع", "المبلغ", "معرّف الوردية", "جهاز الدرج"],
+            report.LegacyEntries.Items.Select(r => new object?[]
+            {
+                r.OccurredAtUtc, r.Source switch
+                {
+                    LegacyFinanceSource.CustomerPayment => "سند عميل",
+                    LegacyFinanceSource.SupplierPayment => "سند مورد",
+                    _ => "إبطال سند مورد",
+                },
+                r.Number, Id(r.PaymentId), $"{r.PaymentMethodKind} ({Id(r.PaymentMethodId)})", r.SignedAmount,
+                Id(r.ShiftId), r.DrawerTerminalId is int terminal ? Id(terminal) : "غير معيّن",
+            }).ToArray()),
+        From(report.Ledger).Sections[1] with { Title = "قيود دفتر الأموال" },
+    ]);
+
     public static FinanceReportDocument From(EmployeeFinanceReport report) => new("finance-employees", "حركات الموظفين",
     [
         Summary([.. Period(report.BranchId, report.FromUtc, report.ToUtcExclusive), ["السلف المصروفة", report.Totals.AdvancesPaid],

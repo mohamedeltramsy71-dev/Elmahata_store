@@ -2,7 +2,10 @@ using Elmahata.Application.Abstractions;
 using Elmahata.Application.Authorization;
 using Elmahata.Application.Common;
 using Elmahata.Application.Stock;
+using Elmahata.Domain.Customers;
 using Elmahata.Domain.Finance;
+using Elmahata.Domain.Payments;
+using Elmahata.Domain.Purchasing;
 using Microsoft.EntityFrameworkCore;
 
 namespace Elmahata.Application.Finance;
@@ -22,7 +25,16 @@ public sealed class FinanceReportReader(IAppDbContext db, StockBranchResolver br
             return Result<FinanceMovementsReport>.Failure(range.Error);
         }
 
-        var (branchId, from, to) = range.Value;
+        await using var snapshot = await db.BeginConsistentReadAsync(token);
+        var report = await ReadMovementsAsync(query, range.Value, forDocument, token);
+        await snapshot.CommitAsync(token);
+        return report;
+    }
+
+    private async Task<Result<FinanceMovementsReport>> ReadMovementsAsync(FinanceMovementsQuery query, ReportRange range,
+        bool forDocument, CancellationToken token)
+    {
+        var (branchId, from, to) = range;
         var access = actor.UserId is int userId ? await permissions.GetAccessAsync(userId, token) : null;
         var headers = db.MoneyTransactions.AsNoTracking().Where(t => t.BranchId == branchId
             && (from == null || t.OccurredAtUtc >= from) && (to == null || t.OccurredAtUtc < to)
@@ -43,7 +55,6 @@ public sealed class FinanceReportReader(IAppDbContext db, StockBranchResolver br
                        && (query.PaymentMethodId == null || account.PaymentMethodId == query.PaymentMethodId)
                    select new { entry, header, account };
 
-        await using var snapshot = await db.BeginConsistentReadAsync(token);
         var totals = await rows.GroupBy(_ => 1).Select(g => new
         {
             Count = g.Count(),
@@ -63,12 +74,89 @@ public sealed class FinanceReportReader(IAppDbContext db, StockBranchResolver br
                 r.header.Kind, r.entry.Role, r.account.Id, r.account.Name, r.account.Kind, r.account.PaymentMethodId, r.entry.ShiftId,
                 r.entry.SignedAmount, r.header.ReversalOfId, r.header.Reference, r.header.Reason,
                 r.header.CustomerPaymentId, r.header.SupplierPaymentId)).ToListAsync(token);
-        await snapshot.CommitAsync(token);
-
         decimal inflow = totals?.Inflow ?? 0m;
         decimal outflow = totals?.Outflow ?? 0m;
         return Result<FinanceMovementsReport>.Success(new(branchId, from, to, inflow, outflow, inflow - outflow,
             new PagedResult<FinanceMovementRow>(page, pageNumber, pageSize, totals?.Count ?? 0)));
+    }
+
+    public async Task<Result<FinanceCutoverReport>> CutoverAsync(FinanceCutoverQuery query, CancellationToken token,
+        bool forDocument = false)
+    {
+        await using var snapshot = await db.BeginConsistentReadAsync(token);
+        var resolved = await ResolveAsync(query, token);
+        if (resolved.IsFailure)
+        {
+            return Result<FinanceCutoverReport>.Failure(resolved.Error);
+        }
+
+        var (branchId, from, to) = resolved.Value;
+        var activatedAt = await db.FinanceActivations.Where(a => a.BranchId == branchId)
+            .Select(a => (DateTime?)a.StartedAtUtc).SingleOrDefaultAsync(token);
+        int legacyPage = forDocument ? 1 : query.LegacyPage;
+        int pageSize = forDocument ? MaximumDocumentRows : query.PageSize;
+
+        var customers = db.CustomerPayments.AsNoTracking().Where(p => p.BranchId == branchId).Select(p => new
+        {
+            Source = LegacyFinanceSource.CustomerPayment, PaymentId = p.Id, p.Number, At = p.PostedAtUtc,
+            Amount = p.Direction == CustomerPaymentDirection.Receipt ? p.Amount : -p.Amount,
+            p.PaymentMethodId, MethodKind = p.PaymentMethodKindSnapshot, ShiftId = (long?)p.ShiftId,
+        });
+        var suppliers = db.SupplierPayments.AsNoTracking().Where(p => p.BranchId == branchId);
+        var postings = suppliers.Select(p => new
+        {
+            Source = LegacyFinanceSource.SupplierPayment, PaymentId = p.Id, p.Number, At = p.PaidAtUtc,
+            Amount = p.Direction == SupplierPaymentDirection.ToSupplier ? -p.Amount : p.Amount,
+            p.PaymentMethodId, MethodKind = p.PaymentMethodKindSnapshot, p.ShiftId,
+        });
+        var reversals = suppliers.Where(p => p.Status == SupplierPaymentStatus.Voided && p.VoidedAtUtc.HasValue).Select(p => new
+        {
+            Source = LegacyFinanceSource.SupplierVoid, PaymentId = p.Id, p.Number, At = p.VoidedAtUtc!.Value,
+            Amount = p.Direction == SupplierPaymentDirection.ToSupplier ? p.Amount : -p.Amount,
+            p.PaymentMethodId, MethodKind = p.PaymentMethodKindSnapshot, ShiftId = (long?)null,
+        });
+
+        var legacy = customers.Concat(postings).Concat(reversals).Where(p => (activatedAt == null || p.At < activatedAt)
+            && (from == null || p.At >= from) && (to == null || p.At < to));
+        int count = await legacy.CountAsync(token);
+        if (forDocument && count > MaximumDocumentRows)
+        {
+            return Result<FinanceCutoverReport>.Failure(DocumentTooLarge);
+        }
+
+        var historic = legacy.OrderByDescending(p => p.At).ThenByDescending(p => p.Source).ThenByDescending(p => p.PaymentId)
+            .Skip((legacyPage - 1) * pageSize).Take(pageSize);
+        var rows = await (from p in historic
+                          select new LegacyFinanceMovement(p.Source, p.PaymentId, p.Number, p.At, p.Amount, p.PaymentMethodId,
+                              p.MethodKind, p.ShiftId, p.MethodKind == PaymentMethodKind.Cash
+                                  ? db.Shifts.Where(s => s.BranchId == branchId && s.Id == p.ShiftId)
+                                      .Select(s => (int?)s.TerminalId).FirstOrDefault()
+                                  : null)).ToListAsync(token);
+
+        var ledger = new FinanceMovementsReport(branchId, from, to, 0m, 0m, 0m,
+            new PagedResult<FinanceMovementRow>([], forDocument ? 1 : query.Page, pageSize, 0));
+        decimal opening = 0m;
+        if (activatedAt is DateTime start && (to == null || start < to))
+        {
+            var ledgerFrom = from is DateTime later && later > start ? later : start;
+            var recorded = await ReadMovementsAsync(new FinanceMovementsQuery { Page = query.Page, PageSize = query.PageSize },
+                new ReportRange(branchId, ledgerFrom, to), forDocument, token);
+            if (recorded.IsFailure)
+            {
+                return Result<FinanceCutoverReport>.Failure(recorded.Error);
+            }
+
+            ledger = recorded.Value;
+            opening = await (from entry in db.MoneyEntries
+                             join header in db.MoneyTransactions on entry.TransactionId equals header.Id
+                             where entry.BranchId == branchId && header.BranchId == branchId && header.Kind == MoneyTransactionKind.Opening
+                                 && header.OccurredAtUtc >= ledgerFrom && (to == null || header.OccurredAtUtc < to)
+                             select entry.SignedAmount).SumAsync(token);
+        }
+
+        await snapshot.CommitAsync(token);
+        return Result<FinanceCutoverReport>.Success(new(branchId, from, to, activatedAt,
+            new PagedResult<LegacyFinanceMovement>(rows, legacyPage, pageSize, count), opening, ledger.Inflow - opening, ledger));
     }
 
     public async Task<Result<EmployeeFinanceReport>> EmployeesAsync(EmployeeFinanceQuery query, CancellationToken token,
