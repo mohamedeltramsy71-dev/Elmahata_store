@@ -207,6 +207,7 @@ public sealed class CustomerPaymentsAndDrawerTests : CatalogTestBase
         totals.GetProperty("branchExpenses").GetDecimal().ShouldBe(100m);
         totals.GetProperty("netProfit").GetDecimal().ShouldBe(-100m);
         totals.GetProperty("netMarginPercent").ValueKind.ShouldBe(System.Text.Json.JsonValueKind.Null);
+        (await Group5ReconciliationTests.ReadIssuesAsync(db, Token)).ShouldBeEmpty();
     }
 
     private async Task VerifyPayrollReportsAsync(HttpClient owner, User staff, int employeeId, long walletId)
@@ -524,13 +525,14 @@ public sealed class CustomerPaymentsAndDrawerTests : CatalogTestBase
         using var wrongPayer = await SendAsync(owner, transfers, "transfer-third-payer",
             order with { FeeAccountId = accounts[2] });
         wrongPayer.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
-        using var first = await SendAsync(owner, transfers, "transfer-cash-wallet", order);
+        var firstRequest = SendAsync(owner, transfers, "transfer-cash-wallet", order);
+        using var replay = await SendAsync(owner, transfers, "transfer-cash-wallet", order);
+        using var first = await firstRequest;
         first.StatusCode.ShouldBe(HttpStatusCode.Created);
         var body = await BodyAsync(first);
         body.GetProperty("number").GetString()!.ShouldStartWith("MT-");
         body.GetProperty("entries").EnumerateArray().Select(e => e.GetProperty("signedAmount").GetDecimal())
             .ToArray().ShouldBe(new[] { -40m, 40m, -2m });
-        using var replay = await SendAsync(owner, transfers, "transfer-cash-wallet", order);
         replay.StatusCode.ShouldBe(HttpStatusCode.Created);
         (await BodyAsync(replay)).GetProperty("id").GetInt64().ShouldBe(body.GetProperty("id").GetInt64());
         using var changed = await SendAsync(owner, transfers, "transfer-cash-wallet", order with { Amount = 41m });
