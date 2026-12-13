@@ -39,6 +39,108 @@ public sealed class CustomerPaymentsAndDrawerTests : CatalogTestBase
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public async Task Expense_debits_the_selected_account_and_keeps_its_category_snapshot(bool useWallet)
+    {
+        using var owner = await OwnerClientAsync();
+        var setup = await ArrangeAsync(openingCash: 0m);
+        var accounts = await EnableLedgerAsync(setup, wallets: useWallet);
+        long accountId = accounts[useWallet ? 1 : 0];
+        long? shiftId = useWallet ? null : setup.ShiftId;
+        using var deposit = await SendAsync(owner, "/api/v1/cashbox/deposits", "expense-fund",
+            new { AccountId = accountId, ShiftId = shiftId, Amount = 100m, Reason = "Fund expenses" });
+        deposit.StatusCode.ShouldBe(HttpStatusCode.Created);
+        using var created = await SendAsync(owner, "/api/v1/expense-categories", "expense-category",
+            new { Name = "Electricity" });
+        created.StatusCode.ShouldBe(HttpStatusCode.Created);
+        int categoryId = (await BodyAsync(created)).GetProperty("id").GetInt32();
+        var request = new { CategoryId = categoryId, AccountId = accountId, ShiftId = shiftId, Amount = 25m, Reason = "Bill" };
+        using var tooMuch = await SendAsync(owner, "/api/v1/expenses", "expense-too-much", request with { Amount = 101m });
+        tooMuch.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        (await BodyAsync(tooMuch)).GetProperty("code").GetString().ShouldBe("finance_insufficient_funds");
+
+        using var paid = await SendAsync(owner, "/api/v1/expenses", "expense-paid", request);
+        paid.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var receipt = await BodyAsync(paid);
+        receipt.GetProperty("signedAmount").GetDecimal().ShouldBe(25m);
+        receipt.GetProperty("balanceAfter").GetDecimal().ShouldBe(75m);
+        using var replay = await SendAsync(owner, "/api/v1/expenses", "expense-paid", request);
+        replay.StatusCode.ShouldBe(HttpStatusCode.Created);
+        (await BodyAsync(replay)).GetProperty("id").GetInt64().ShouldBe(receipt.GetProperty("id").GetInt64());
+        using var archive = await owner.PutAsJsonAsync($"/api/v1/expense-categories/{categoryId}",
+            new { Name = "Utilities", IsActive = false }, Token);
+        archive.StatusCode.ShouldBe(HttpStatusCode.OK);
+        using var inactive = await SendAsync(owner, "/api/v1/expenses", "expense-inactive", request);
+        inactive.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+
+        await using var scope = CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var systemId = await db.ExpenseCategories.IgnoreQueryFilters()
+            .Where(c => c.BranchId == setup.BranchId && c.SystemKind == ExpenseKind.TransferFee).Select(c => c.Id).SingleAsync(Token);
+        using var system = await SendAsync(owner, "/api/v1/expenses", "expense-system", request with { CategoryId = systemId });
+        system.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        var expense = await db.Expenses.IgnoreQueryFilters().SingleAsync(Token);
+        expense.CategoryNameSnapshot.ShouldBe("Electricity");
+        expense.ExpenseKind.ShouldBe(ExpenseKind.Direct);
+        var entry = await db.MoneyEntries.IgnoreQueryFilters().SingleAsync(e => e.TransactionId == expense.MoneyTransactionId, Token);
+        entry.SignedAmount.ShouldBe(-25m);
+        entry.ShiftId.ShouldBe(shiftId);
+        using var close = await CloseAsync(owner, setup.ShiftId, useWallet ? 0m : 75m);
+        close.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await BodyAsync(close)).GetProperty("expectedCash").GetDecimal().ShouldBe(useWallet ? 0m : 75m);
+
+        var cutoff = Factory.Clock.UtcNow.AddMinutes(1);
+        Factory.Clock.Advance(TimeSpan.FromMinutes(2));
+        if (!useWallet)
+        {
+            var next = Shift.Open(setup.BranchId, setup.TerminalId, setup.CashierId, Factory.Clock.UtcNow, 75m);
+            db.Shifts.Add(next);
+            await db.SaveChangesAsync(Token);
+            shiftId = next.Id;
+        }
+
+        var reverseRequest = new { ShiftId = shiftId, Reason = "Bill refunded" };
+        string reverseUrl = $"/api/v1/expenses/{expense.Id}/reverse";
+        using var reversed = await SendAsync(owner, reverseUrl, "expense-reverse", reverseRequest);
+        reversed.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var correction = await BodyAsync(reversed);
+        correction.GetProperty("reversalOfExpenseId").GetInt64().ShouldBe(expense.Id);
+        correction.GetProperty("balanceAfter").GetDecimal().ShouldBe(100m);
+        using var duplicate = await SendAsync(owner, reverseUrl, "expense-reverse-duplicate", reverseRequest);
+        duplicate.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        using var repeated = await SendAsync(owner, reverseUrl, "expense-reverse", reverseRequest);
+        repeated.StatusCode.ShouldBe(HttpStatusCode.Created);
+        (await BodyAsync(repeated)).GetProperty("id").GetInt64().ShouldBe(correction.GetProperty("id").GetInt64());
+
+        using var report = await owner.GetAsync($"/api/v1/expenses?categoryId={categoryId}&pageSize=1", Token);
+        report.EnsureSuccessStatusCode();
+        var reportBody = await BodyAsync(report);
+        reportBody.GetProperty("netAmount").GetDecimal().ShouldBe(0m);
+        var reportCategory = reportBody.GetProperty("categories")[0];
+        reportCategory.GetProperty("name").GetString().ShouldBe("Utilities");
+        reportCategory.GetProperty("count").GetInt32().ShouldBe(2);
+        var page = reportBody.GetProperty("entries");
+        page.GetProperty("totalCount").GetInt32().ShouldBe(2);
+        var row = page.GetProperty("items")[0];
+        row.GetProperty("categoryName").GetString().ShouldBe("Electricity");
+        row.GetProperty("signedAmount").GetDecimal().ShouldBe(-25m);
+        row.GetProperty("accountId").GetInt64().ShouldBe(accountId);
+        if (shiftId.HasValue)
+        {
+            row.GetProperty("shiftId").GetInt64().ShouldBe(shiftId.Value);
+        }
+
+        var boundary = Uri.EscapeDataString(cutoff.ToString("O", CultureInfo.InvariantCulture));
+        using var originalPeriod = await owner.GetAsync($"/api/v1/expenses?categoryId={categoryId}&toUtcExclusive={boundary}", Token);
+        originalPeriod.EnsureSuccessStatusCode();
+        (await BodyAsync(originalPeriod)).GetProperty("netAmount").GetDecimal().ShouldBe(25m);
+        using var reversalPeriod = await owner.GetAsync($"/api/v1/expenses?categoryId={categoryId}&fromUtc={boundary}", Token);
+        reversalPeriod.EnsureSuccessStatusCode();
+        (await BodyAsync(reversalPeriod)).GetProperty("netAmount").GetDecimal().ShouldBe(-25m);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public async Task Cashbox_reversal_returns_principal_and_recovers_the_fee_once(bool recoverTogether)
     {
         using var owner = await OwnerClientAsync();
@@ -159,6 +261,13 @@ public sealed class CustomerPaymentsAndDrawerTests : CatalogTestBase
         var fees = await db.Expenses.IgnoreQueryFilters().Where(e => e.ExpenseKind == ExpenseKind.TransferFee)
             .OrderBy(e => e.Id).Select(e => e.SignedAmount).ToArrayAsync(Token);
         fees.ShouldBe(new[] { 2m, 1m });
+        using var report = await owner.GetAsync("/api/v1/expenses", Token);
+        report.EnsureSuccessStatusCode();
+        var reportBody = await BodyAsync(report);
+        reportBody.GetProperty("netAmount").GetDecimal().ShouldBe(3m);
+        var rows = reportBody.GetProperty("entries").GetProperty("items");
+        rows.GetArrayLength().ShouldBe(2);
+        rows.EnumerateArray().ShouldAllBe(row => row.GetProperty("accountId").GetInt64() == accounts[1]);
     }
 
     [Fact]

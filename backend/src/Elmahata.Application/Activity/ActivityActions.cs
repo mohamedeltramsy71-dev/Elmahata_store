@@ -10,6 +10,8 @@ public static class ActivityActions
     public const string FinanceActivated = "Finance.Activated";
     public const string WalletCreated = "Wallet.Created";
     public const string WalletUpdated = "Wallet.Updated";
+    public const string ExpenseCategoryCreated = "ExpenseCategory.Created";
+    public const string ExpenseCategoryUpdated = "ExpenseCategory.Updated";
     public const string UserSignedIn = "User.SignedIn";
     public const string UserLockedOut = "User.LockedOut";
     public const string UserPasswordChanged = "User.PasswordChanged";

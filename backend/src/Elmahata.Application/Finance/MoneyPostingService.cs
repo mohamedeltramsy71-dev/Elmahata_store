@@ -45,6 +45,64 @@ public sealed class MoneyPostingService(
         return await WriteAsync(batch, plan, kind, reason, cancellationToken);
     }
 
+    public async Task<Result<MoneyTransaction>> PostExpenseAsync(int branchId, AccountRoute route, int categoryId,
+        decimal amount, string reason, CancellationToken token)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(amount);
+        var batch = await PrepareAsync(branchId, "Expenses.Create", [route], token);
+        await locks.ExpenseCategoryAsync(branchId, categoryId, token);
+        var category = await db.ExpenseCategories.AsNoTracking().SingleOrDefaultAsync(
+            c => c.Id == categoryId && c.BranchId == branchId, token);
+        if (category is not { IsActive: true, SystemKind: null })
+        {
+            return Result<MoneyTransaction>.Failure(Error.Conflict(
+                "اختر تصنيف مصروف يدوي نشطًا في نفس الفرع.", "expense_category_unavailable"));
+        }
+
+        var plan = FinanceRules.Movement(branchId, batch.Target(route), -amount);
+        var header = await WriteAsync(batch, plan, MoneyTransactionKind.DirectExpense, reason, token, directCategory: category);
+        return Result<MoneyTransaction>.Success(header);
+    }
+
+    public async Task<Result<MoneyTransaction>> ReverseExpenseAsync(long id, long? shiftId, string reason, CancellationToken token)
+    {
+        var expense = await db.Expenses.AsNoTracking().SingleOrDefaultAsync(e => e.Id == id, token);
+        if (expense is null)
+        {
+            return Result<MoneyTransaction>.Failure(Error.NotFound("المصروف غير موجود.", "expense_not_found"));
+        }
+
+        if (expense.ExpenseKind != ExpenseKind.Direct || expense.ReversalOfExpenseId.HasValue
+            || expense.SignedAmount <= 0m || expense.MoneyTransactionId is not long transactionId)
+        {
+            return Result<MoneyTransaction>.Failure(Error.Conflict(
+                "استخدم مسار المستند الأصلي لعكس هذا المصروف.", "expense_reversal_not_allowed"));
+        }
+
+        var original = await db.MoneyTransactions.AsNoTracking().SingleOrDefaultAsync(
+            t => t.BranchId == expense.BranchId && t.Id == transactionId && t.Kind == MoneyTransactionKind.DirectExpense, token);
+        var entries = await db.MoneyEntries.AsNoTracking()
+            .Where(e => e.BranchId == expense.BranchId && e.TransactionId == transactionId)
+            .Select(e => new PlannedEntry(e.AccountId, e.ShiftId, e.Role, e.SignedAmount, e.BalanceAfter)).ToListAsync(token);
+        if (original is null || entries.Count != 1 || entries[0].Role != EntryRole.Payment
+            || entries[0].SignedAmount != -expense.SignedAmount)
+        {
+            return Result<MoneyTransaction>.Failure(Error.Conflict("قيد المصروف الأصلي غير مطابق.", "finance_original_inconsistent"));
+        }
+
+        var route = new AccountRoute(entries[0].AccountId, shiftId);
+        var batch = await PrepareAsync(expense.BranchId, "Expenses.Reverse", [route], token);
+        if (await db.Expenses.AnyAsync(e => e.BranchId == expense.BranchId && e.ReversalOfExpenseId == id, token))
+        {
+            return Result<MoneyTransaction>.Failure(Error.Conflict("المصروف معكوس بالفعل.", "expense_already_reversed"));
+        }
+
+        var plan = FinanceRules.Reverse(PostingPlan.FromRecordedEntries(expense.BranchId, entries), batch.Target(route));
+        var header = await WriteAsync(batch, plan, MoneyTransactionKind.Reversal, reason, token,
+            transactionId, expense, original.Number);
+        return Result<MoneyTransaction>.Success(header);
+    }
+
     public async Task<Result<MoneyTransaction>> ReverseAsync(long id, long? fromShiftId, long? toShiftId,
         bool recoverFee, bool feeOnly, string reason, CancellationToken token)
     {
@@ -190,7 +248,7 @@ public sealed class MoneyPostingService(
 
     private async Task<MoneyTransaction> WriteAsync(LockedBatch batch, PostingPlan plan,
         MoneyTransactionKind kind, string reason, CancellationToken token,
-        long? reversalOfId = null, Expense? feeToRefund = null, string? reference = null)
+        long? reversalOfId = null, Expense? expenseToReverse = null, string? reference = null, ExpenseCategory? directCategory = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(reason);
         if (reason.Length > 300 || db.Database.CurrentTransaction?.TransactionId != batch.TransactionId)
@@ -198,7 +256,7 @@ public sealed class MoneyPostingService(
             throw new InvalidOperationException("Invalid reason or transaction scope.");
         }
 
-        ExpenseCategory? category = null;
+        ExpenseCategory? category = directCategory;
         if (plan.FeeExpense > 0)
         {
             category = await db.ExpenseCategories.AsNoTracking().SingleAsync(c =>
@@ -214,7 +272,7 @@ public sealed class MoneyPostingService(
 
         try
         {
-            return await PersistAsync(batch, plan, kind, reason, category, reversalOfId, feeToRefund, reference, token);
+            return await PersistAsync(batch, plan, kind, reason, category, reversalOfId, expenseToReverse, reference, token);
         }
         catch
         {
@@ -234,7 +292,7 @@ public sealed class MoneyPostingService(
     }
 
     private async Task<MoneyTransaction> PersistAsync(LockedBatch batch, PostingPlan plan,
-        MoneyTransactionKind kind, string reason, ExpenseCategory? category, long? reversalOfId, Expense? feeToRefund,
+        MoneyTransactionKind kind, string reason, ExpenseCategory? category, long? reversalOfId, Expense? expenseToReverse,
         string? reference, CancellationToken token)
     {
         // All validation and balance locks precede the first sequence update.
@@ -269,21 +327,24 @@ public sealed class MoneyPostingService(
 
         if (category is not null)
         {
+            bool direct = kind == MoneyTransactionKind.DirectExpense;
             db.Expenses.Add(new Expense
             {
                 BranchId = header.BranchId, CategoryId = category.Id, CategoryNameSnapshot = category.Name,
-                ExpenseKind = ExpenseKind.TransferFee, SignedAmount = plan.FeeExpense,
+                ExpenseKind = direct ? ExpenseKind.Direct : ExpenseKind.TransferFee,
+                SignedAmount = direct ? -plan.Entries.Single().SignedAmount : plan.FeeExpense,
                 CreatedById = header.ActorId, RecognizedAtUtc = header.OccurredAtUtc, MoneyTransactionId = header.Id,
+                Notes = direct ? header.Reason : null,
             });
         }
-        else if (feeToRefund is not null)
+        else if (expenseToReverse is not null)
         {
             db.Expenses.Add(new Expense
             {
-                BranchId = header.BranchId, CategoryId = feeToRefund.CategoryId,
-                CategoryNameSnapshot = feeToRefund.CategoryNameSnapshot, ExpenseKind = ExpenseKind.TransferFee,
-                SignedAmount = plan.FeeExpense, CreatedById = header.ActorId, RecognizedAtUtc = header.OccurredAtUtc,
-                MoneyTransactionId = header.Id, ReversalOfExpenseId = feeToRefund.Id,
+                BranchId = header.BranchId, CategoryId = expenseToReverse.CategoryId,
+                CategoryNameSnapshot = expenseToReverse.CategoryNameSnapshot, ExpenseKind = expenseToReverse.ExpenseKind,
+                SignedAmount = -expenseToReverse.SignedAmount, CreatedById = header.ActorId, RecognizedAtUtc = header.OccurredAtUtc,
+                MoneyTransactionId = header.Id, ReversalOfExpenseId = expenseToReverse.Id, Notes = header.Reason,
             });
         }
 
@@ -291,7 +352,7 @@ public sealed class MoneyPostingService(
             header.Id.ToString(CultureInfo.InvariantCulture))
         {
             Actor = new ActivityActor(header.ActorId, header.BranchId),
-            NewValues = new { header.Number, header.Kind, header.ReversalOfId, ReversalOfExpenseId = feeToRefund?.Id, Lines = line, plan.FeeExpense },
+            NewValues = new { header.Number, header.Kind, header.ReversalOfId, ReversalOfExpenseId = expenseToReverse?.Id, Lines = line, plan.FeeExpense },
             Reason = header.Reason,
         });
         await db.SaveChangesAsync(token);
