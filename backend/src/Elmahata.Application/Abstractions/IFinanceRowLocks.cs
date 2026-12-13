@@ -11,6 +11,8 @@ public interface IFinanceRowLocks
 
     Task WalletMethodAsync(int paymentMethodId, CancellationToken cancellationToken);
 
+    Task ExpenseCategoryAsync(int branchId, int categoryId, CancellationToken cancellationToken);
+
     Task<Employee> EmployeeAsync(int employeeId, CancellationToken cancellationToken);
 
     Task<IReadOnlyDictionary<long, MoneyAccount>> AccountsAsync(

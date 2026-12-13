@@ -54,6 +54,9 @@ public static class DependencyInjection
         services.AddScoped<DrawerReconciliation>();
         services.AddScoped<CashboxService>();
         services.AddScoped<WalletService>();
+        services.AddScoped<ExpenseCategoryService>();
+        services.AddScoped<ExpenseService>();
+        services.AddScoped<ExpenseReader>();
         services.AddScoped<PaymentMoneyPosting>();
         services.AddScoped<ISaleInvoiceLock, SaleInvoiceLock>();
         services.AddScoped<IDocumentNumberService, DocumentNumberService>();
