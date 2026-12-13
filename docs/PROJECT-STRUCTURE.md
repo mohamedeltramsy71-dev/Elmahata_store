@@ -2020,3 +2020,16 @@ Elmahata_store/
 | اختبار تكامل | `backend/tests/Elmahata.IntegrationTests/` وفوقه `Support/` للأساسات |
 | قرار معماري | `docs/adr/000N-<الاسم>.md` |
 | إعداد بيئة جديد | `docs/deploy/ENV.md` |
+
+## المجموعة 5 — المالية والمرتبات
+
+| المسار | المسؤولية |
+| --- | --- |
+| `backend/src/Elmahata.Domain/Finance/` | كيانات دفتر الأموال والمصروفات والمرتبات وحساباتها. |
+| `backend/src/Elmahata.Application/Finance/` | تفعيل الفرع وحركة الحسابات والربط بسندات البيع والشراء، واعتماد المرتبات وصرفها والتقارير. |
+| `backend/src/Elmahata.Infrastructure/Persistence/FinanceRowLocks.cs` | أقفال حسابات الأموال والموظفين ضمن المعاملة. |
+| `backend/src/Elmahata.Infrastructure/Persistence/Configurations/FinanceConfigurations.cs` | إعدادات الجداول والقيود والفهارس. |
+| `backend/src/Elmahata.Infrastructure/Exports/FinanceReportFiles.cs` | إخراج Excel وPDF من بيانات التقرير المصرّح بها. |
+| `backend/src/Elmahata.API/Controllers/` | `CashboxController` و`WalletsController` و`ExpenseCategoriesController` و`ExpensesController` و`EmployeesController` و`PayrollController` و`FinanceReportsController`. |
+| `backend/tests/Elmahata.IntegrationTests/` | التفعيل والترحيل والحماية في `Finance*Tests`، والمرتبات في `PayrollApprovalTests`، وفحوصات التسليم في `Group5*Tests`. |
+| `docs/deploy/sql/` | معاينة ما قبل التفعيل، ومنح التشغيل، ومطابقة ما بعد الترحيل. |
