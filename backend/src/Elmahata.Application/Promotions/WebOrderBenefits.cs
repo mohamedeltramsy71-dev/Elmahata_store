@@ -28,8 +28,14 @@ public sealed class WebOrderBenefits(IAppDbContext db, IClock clock, IStockServi
         if (expiresAtUtc <= clock.UtcNow) return Result<WebBenefitHold>.Failure(InvalidState);
 
         var first = await pricing.QuoteCartAsync(key.Subject, cart, token);
-        if (first.IsFailure) return Result<WebBenefitHold>.Failure(first.Error);
-        if (first.Value.Fingerprint != expectedFingerprint) return Result<WebBenefitHold>.Failure(Changed);
+        if (first.IsFailure || first.Value.Fingerprint != expectedFingerprint)
+        {
+            // The same attempt may have committed while the quote was being read.
+            prior = await Reservations(key).AsNoTracking().SingleOrDefaultAsync(token);
+            return prior is null
+                ? Result<WebBenefitHold>.Failure(first.IsFailure ? first.Error : Changed)
+                : Replay(prior, expectedFingerprint, expiresAtUtc);
+        }
 
         var goods = first.Value.Lines.Select(line => new StockLine(line.VariantId, line.Quantity)).ToArray();
         await LockStockAsync(key.Subject.BranchId, goods, token);
