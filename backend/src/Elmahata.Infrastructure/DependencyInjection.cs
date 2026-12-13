@@ -67,6 +67,7 @@ public static class DependencyInjection
         services.AddScoped<FinancePositionReader>();
         services.AddScoped<PaymentMoneyPosting>();
         services.AddScoped<ISaleInvoiceLock, SaleInvoiceLock>();
+        services.AddScoped<IPromotionBenefitLock, PromotionBenefitLock>();
         services.AddScoped<IDocumentNumberService, DocumentNumberService>();
         services.AddSingleton<ISaveConflictDetector, SaveConflictDetector>();
         services.AddScoped<IDatabasePing, DatabasePing>();

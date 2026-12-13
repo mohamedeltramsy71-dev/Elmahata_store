@@ -1,6 +1,7 @@
 using Elmahata.Domain.Branches;
 using Elmahata.Domain.Common;
 using Elmahata.Domain.Finance;
+using Elmahata.Domain.Promotions;
 using Elmahata.Infrastructure.Persistence;
 using Elmahata.IntegrationTests.Support;
 using Microsoft.Data.SqlClient;
@@ -18,17 +19,19 @@ public class FinanceProtectionTests : DatabaseTest
     {
     }
 
-    [Fact]
-    public async Task Runtime_grants_allow_inserts_but_protect_every_finance_history_table()
+    [Theory]
+    [InlineData(typeof(MoneyEntry), 9)]
+    [InlineData(typeof(BenefitEvent), 6)]
+    public async Task Runtime_grants_allow_inserts_and_protect_history_tables(Type historyType, int expectedCount)
     {
         var token = TestContext.Current.CancellationToken;
         await using var scope = CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var tables = db.Model.GetEntityTypes()
-            .Where(t => t.ClrType.Namespace == typeof(MoneyEntry).Namespace
+            .Where(t => t.ClrType.Namespace == historyType.Namespace
                 && typeof(IAppendOnly).IsAssignableFrom(t.ClrType))
             .Select(t => t.GetTableName()!).ToArray();
-        tables.Length.ShouldBe(9);
+        tables.Length.ShouldBe(expectedCount);
         using var reader = new StreamReader(typeof(FinanceProtectionTests).Assembly.GetManifestResourceStream("RuntimeLogin.sql")!);
         var lines = (await reader.ReadToEndAsync(token)).Split('\n', StringSplitOptions.TrimEntries);
 

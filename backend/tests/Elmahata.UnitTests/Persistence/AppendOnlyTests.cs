@@ -26,8 +26,9 @@ public class AppendOnlyTests
 
         names.ShouldBe(new[]
         {
-            "ActivityLog", "AdvanceDeduction", "CustomerEntry", "EmployeeAdvance", "Expense", "FinanceActivation",
-            "MoneyEntry", "MoneyTransaction", "PayrollPayment", "PayrollRun", "SalaryTerm", "StockMovement", "SupplierEntry",
+            "ActivityLog", "AdvanceDeduction", "BenefitEvent", "CouponDistribution", "CouponRecipient", "CustomerEntry",
+            "DiscountAllocation", "EmployeeAdvance", "Expense", "FinanceActivation", "MoneyEntry", "MoneyTransaction",
+            "PayrollPayment", "PayrollRun", "PriceDocument", "PriceLine", "SalaryTerm", "StockMovement", "SupplierEntry",
         });
     }
 

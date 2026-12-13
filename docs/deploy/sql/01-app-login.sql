@@ -64,6 +64,15 @@ DENY UPDATE, DELETE ON OBJECT::[dbo].[AdvanceDeductions] TO [$(AppLogin)];
 DENY UPDATE, DELETE ON OBJECT::[dbo].[PayrollPayments] TO [$(AppLogin)];
 GO
 
+-- Group 6 immutable pricing, coupon distribution and benefit event history.
+DENY UPDATE, DELETE ON OBJECT::[dbo].[CouponDistributions] TO [$(AppLogin)];
+DENY UPDATE, DELETE ON OBJECT::[dbo].[CouponRecipients] TO [$(AppLogin)];
+DENY UPDATE, DELETE ON OBJECT::[dbo].[PriceDocuments] TO [$(AppLogin)];
+DENY UPDATE, DELETE ON OBJECT::[dbo].[PriceLines] TO [$(AppLogin)];
+DENY UPDATE, DELETE ON OBJECT::[dbo].[DiscountAllocations] TO [$(AppLogin)];
+DENY UPDATE, DELETE ON OBJECT::[dbo].[BenefitEvents] TO [$(AppLogin)];
+GO
+
 -- Check that the result is what we meant.
 EXECUTE AS USER = N'$(AppLogin)';
 SELECT
@@ -94,7 +103,13 @@ FROM (VALUES
     (N'EmployeeAdvances'),
     (N'PayrollRuns'),
     (N'AdvanceDeductions'),
-    (N'PayrollPayments')
+    (N'PayrollPayments'),
+    (N'CouponDistributions'),
+    (N'CouponRecipients'),
+    (N'PriceDocuments'),
+    (N'PriceLines'),
+    (N'DiscountAllocations'),
+    (N'BenefitEvents')
 ) AS history(HistoryTable);
 REVERT;
 GO

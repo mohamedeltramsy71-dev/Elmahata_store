@@ -2768,6 +2768,657 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                     b.ToTable("TerminalPrinters");
                 });
 
+            modelBuilder.Entity("Elmahata.Domain.Promotions.BenefitEvent", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<int?>("ActorId")
+                        .HasColumnType("int");
+
+                    b.Property<long>("BenefitUseId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("CorrectionKey")
+                        .HasMaxLength(120)
+                        .HasColumnType("nvarchar(120)");
+
+                    b.Property<string>("EventKey")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("nvarchar(120)");
+
+                    b.Property<byte?>("FromStatus")
+                        .HasColumnType("tinyint");
+
+                    b.Property<DateTime>("OccurredAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<byte>("ToStatus")
+                        .HasColumnType("tinyint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ActorId");
+
+                    b.HasIndex("BenefitUseId", "EventKey")
+                        .IsUnique();
+
+                    b.ToTable("BenefitEvents", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_BenefitEvents_State", "LEN([EventKey]) > 0 AND [ToStatus] BETWEEN 1 AND 5 AND ([FromStatus] IS NULL OR [FromStatus] BETWEEN 1 AND 5)");
+                        });
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Promotions.BenefitUse", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<int?>("AccountId")
+                        .HasColumnType("int");
+
+                    b.Property<long?>("CouponId")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("CustomerId")
+                        .HasColumnType("int");
+
+                    b.Property<long>("PriceDocumentId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long?>("PromotionId")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTime?>("ReservedUntilUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<long?>("ReusedFromId")
+                        .HasColumnType("bigint");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<byte>("Status")
+                        .HasColumnType("tinyint");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CustomerId");
+
+                    b.HasIndex("ReusedFromId");
+
+                    b.HasIndex("AccountId", "CustomerId");
+
+                    b.HasIndex("PriceDocumentId", "PromotionId")
+                        .IsUnique()
+                        .HasFilter("[PromotionId] IS NOT NULL");
+
+                    b.HasIndex("Status", "ReservedUntilUtc");
+
+                    b.HasIndex("CouponId", "AccountId", "Status");
+
+                    b.HasIndex("PromotionId", "CustomerId", "Status");
+
+                    b.HasIndex(new[] { "PriceDocumentId" }, "IX_BenefitUses_OneCouponPerDocument")
+                        .IsUnique()
+                        .HasFilter("[CouponId] IS NOT NULL");
+
+                    b.ToTable("BenefitUses", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_BenefitUses_Source", "([PromotionId] IS NOT NULL AND [CouponId] IS NULL AND [ReusedFromId] IS NULL)\nOR ([PromotionId] IS NULL AND [CouponId] IS NOT NULL AND [AccountId] IS NOT NULL\n    AND ([ReusedFromId] IS NULL OR [ReusedFromId] <> [Id]))");
+
+                            t.HasCheckConstraint("CK_BenefitUses_State", "[Status] BETWEEN 1 AND 5 AND [UpdatedAtUtc] >= [CreatedAtUtc]\nAND ([ReservedUntilUtc] IS NULL OR [ReservedUntilUtc] > [CreatedAtUtc])\nAND ([Status] <> 1 OR [ReservedUntilUtc] IS NOT NULL) AND ([Status] <> 4 OR [CouponId] IS NOT NULL)");
+                        });
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Promotions.Coupon", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("NormalizedCode")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("nvarchar(80)");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<byte>("Status")
+                        .HasColumnType("tinyint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("NormalizedCode")
+                        .IsUnique();
+
+                    b.ToTable("Coupons", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_Coupons_Terms", "LEN([NormalizedCode]) > 0 AND [Status] BETWEEN 1 AND 3");
+                        });
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Promotions.CouponDistribution", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<long>("CouponId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("CouponVersionId")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("CreatedById")
+                        .HasColumnType("int");
+
+                    b.Property<string>("RequestKey")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("nvarchar(120)");
+
+                    b.Property<int>("RequestedCount")
+                        .HasColumnType("int");
+
+                    b.Property<byte>("SelectionMode")
+                        .HasColumnType("tinyint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreatedById");
+
+                    b.HasIndex("CouponId", "CouponVersionId");
+
+                    b.HasIndex("CouponId", "RequestKey")
+                        .IsUnique();
+
+                    b.ToTable("CouponDistributions", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_CouponDistributions_Terms", "[SelectionMode] IN (1, 2) AND [RequestedCount] > 0 AND LEN([RequestKey]) > 0");
+                        });
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Promotions.CouponRecipient", b =>
+                {
+                    b.Property<long>("CouponId")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("AccountId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("AssignedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<long>("DistributionId")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("CouponId", "AccountId");
+
+                    b.HasIndex("AccountId", "CouponId");
+
+                    b.HasIndex("CouponId", "DistributionId");
+
+                    b.ToTable("CouponRecipients", (string)null);
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Promotions.CouponVersion", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<bool>("AllowOnDiscountedItems")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false);
+
+                    b.Property<byte>("Audience")
+                        .HasColumnType("tinyint");
+
+                    b.Property<long>("CouponId")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("CreatedById")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("EndsAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<decimal?>("MaxDiscount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int?>("MaxUsers")
+                        .HasColumnType("int");
+
+                    b.Property<int>("Mode")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("PublishedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("StartsAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("SupersededAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<decimal>("Value")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("VersionNo")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreatedById");
+
+                    b.HasIndex("CouponId", "VersionNo")
+                        .IsUnique();
+
+                    b.ToTable("CouponVersions", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_CouponVersions_Period", "[VersionNo] > 0 AND [StartsAtUtc] < [EndsAtUtc]\nAND ([PublishedAtUtc] IS NULL OR [PublishedAtUtc] >= [CreatedAtUtc])\nAND ([SupersededAtUtc] IS NULL OR ([PublishedAtUtc] IS NOT NULL AND [SupersededAtUtc] >= [PublishedAtUtc]))");
+
+                            t.HasCheckConstraint("CK_CouponVersions_Terms", "[Mode] IN (1, 2) AND [Value] > 0 AND ([Mode] = 1 OR [Value] <= 100) AND [Audience] IN (1, 2)\nAND ([MaxDiscount] IS NULL OR [MaxDiscount] > 0) AND ([MaxUsers] IS NULL OR [MaxUsers] > 0)");
+                        });
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Promotions.DiscountAllocation", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<long?>("BenefitUseId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long?>("CouponVersionId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("PriceLineId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long?>("PromotionVersionId")
+                        .HasColumnType("bigint");
+
+                    b.Property<byte>("Source")
+                        .HasColumnType("tinyint");
+
+                    b.Property<long?>("TierId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("TitleSnapshot")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("nvarchar(160)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BenefitUseId");
+
+                    b.HasIndex("CouponVersionId");
+
+                    b.HasIndex("PromotionVersionId", "TierId");
+
+                    b.HasIndex(new[] { "PriceLineId" }, "IX_DiscountAllocations_OneAutomaticOffer")
+                        .IsUnique()
+                        .HasFilter("[Source] IN (1, 2)");
+
+                    b.ToTable("DiscountAllocations", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_DiscountAllocations_Amount", "[Amount] > 0 AND LEN([TitleSnapshot]) > 0");
+
+                            t.HasCheckConstraint("CK_DiscountAllocations_Source", "([Source] IN (1, 2) AND [PromotionVersionId] IS NOT NULL AND [CouponVersionId] IS NULL\n    AND (([Source] = 1 AND [TierId] IS NULL) OR ([Source] = 2 AND [TierId] IS NOT NULL)))\nOR ([Source] IN (3, 4) AND [PromotionVersionId] IS NULL AND [CouponVersionId] IS NULL\n    AND [TierId] IS NULL AND [BenefitUseId] IS NULL)\nOR ([Source] = 5 AND [PromotionVersionId] IS NULL AND [CouponVersionId] IS NOT NULL\n    AND [TierId] IS NULL AND [BenefitUseId] IS NOT NULL)");
+                        });
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Promotions.PriceDocument", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<int?>("AccountId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<byte>("Channel")
+                        .HasColumnType("tinyint");
+
+                    b.Property<int?>("CustomerId")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("DeliveryFee")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal>("GoodsGross")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal>("GoodsNet")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTime>("PricedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("QuoteFingerprint")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(64)");
+
+                    b.Property<long?>("SaleInvoiceId")
+                        .HasColumnType("bigint");
+
+                    b.Property<decimal>("Total")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<Guid?>("WebOrderKey")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CustomerId");
+
+                    b.HasIndex("SaleInvoiceId")
+                        .IsUnique()
+                        .HasFilter("[SaleInvoiceId] IS NOT NULL");
+
+                    b.HasIndex("WebOrderKey")
+                        .IsUnique()
+                        .HasFilter("[WebOrderKey] IS NOT NULL");
+
+                    b.HasIndex("AccountId", "CustomerId");
+
+                    b.HasIndex("BranchId", "PricedAtUtc");
+
+                    b.HasIndex("SaleInvoiceId", "BranchId");
+
+                    b.ToTable("PriceDocuments", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_PriceDocuments_Fingerprint", "LEN([QuoteFingerprint]) = 64");
+
+                            t.HasCheckConstraint("CK_PriceDocuments_Source", "([Channel] = 1 AND [SaleInvoiceId] IS NOT NULL AND [WebOrderKey] IS NULL AND [AccountId] IS NULL)\nOR ([Channel] = 2 AND [SaleInvoiceId] IS NULL AND [WebOrderKey] IS NOT NULL\n    AND [WebOrderKey] <> '00000000-0000-0000-0000-000000000000' AND ([AccountId] IS NULL OR [CustomerId] IS NOT NULL))");
+
+                            t.HasCheckConstraint("CK_PriceDocuments_Totals", "[GoodsNet] >= 0 AND [GoodsGross] >= [GoodsNet] AND [DeliveryFee] >= 0 AND [Total] = [GoodsNet] + [DeliveryFee]");
+                        });
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Promotions.PriceLine", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<decimal>("BaseUnitPrice")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal>("ChargedUnitPrice")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<bool>("IsBasketExtra")
+                        .HasColumnType("bit");
+
+                    b.Property<int>("LineNo")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("MinUnitPriceSnapshot")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal>("NetAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<long>("PriceDocumentId")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("Quantity")
+                        .HasColumnType("int");
+
+                    b.Property<long?>("SaleInvoiceLineId")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("VariantId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SaleInvoiceLineId")
+                        .IsUnique()
+                        .HasFilter("[SaleInvoiceLineId] IS NOT NULL");
+
+                    b.HasIndex("VariantId");
+
+                    b.HasIndex("PriceDocumentId", "LineNo")
+                        .IsUnique();
+
+                    b.ToTable("PriceLines", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_PriceLines_Amounts", "[LineNo] > 0 AND [Quantity] > 0 AND ([IsBasketExtra] = 0 OR ([Quantity] = 1 AND [SaleInvoiceLineId] IS NULL))\nAND [BaseUnitPrice] >= [ChargedUnitPrice] AND [ChargedUnitPrice] >= 0 AND [MinUnitPriceSnapshot] >= 0\nAND [NetAmount] BETWEEN 0 AND [ChargedUnitPrice] * [Quantity]");
+                        });
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Promotions.Promotion", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<int?>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<byte>("Channel")
+                        .HasColumnType("tinyint");
+
+                    b.Property<byte>("Kind")
+                        .HasColumnType("tinyint");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<byte>("Status")
+                        .HasColumnType("tinyint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BranchId");
+
+                    b.HasIndex("Channel", "BranchId", "Status");
+
+                    b.ToTable("Promotions", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_Promotions_Scope", "[Channel] IN (1, 2) AND [Status] IN (1, 2, 3) AND ([Kind] = 1 OR ([Kind] = 2 AND [Channel] = 2))");
+                        });
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Promotions.PromotionBasketTier", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("ExtraVariantId")
+                        .HasColumnType("int");
+
+                    b.Property<byte>("Mode")
+                        .HasColumnType("tinyint");
+
+                    b.Property<decimal>("Threshold")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal>("Value")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<long>("VersionId")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ExtraVariantId");
+
+                    b.HasIndex("VersionId", "Threshold")
+                        .IsUnique();
+
+                    b.ToTable("BasketTiers", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_BasketTiers_Offer", "[Threshold] > 0 AND (([Mode] = 1 AND [Value] > 0 AND [Value] <= 100) OR ([Mode] = 2 AND [Value] >= 0))");
+                        });
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Promotions.PromotionTarget", b =>
+                {
+                    b.Property<long>("VersionId")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("VariantId")
+                        .HasColumnType("int");
+
+                    b.Property<byte?>("Mode")
+                        .HasColumnType("tinyint");
+
+                    b.Property<decimal?>("Value")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.HasKey("VersionId", "VariantId");
+
+                    b.HasIndex("VariantId");
+
+                    b.ToTable("PromotionTargets", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_PromotionTargets_Offer", "([Mode] IS NULL AND [Value] IS NULL) OR ([Mode] IS NOT NULL AND [Value] IS NOT NULL AND (([Mode] = 1 AND [Value] > 0 AND [Value] <= 100) OR ([Mode] = 2 AND [Value] >= 0)))");
+                        });
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Promotions.PromotionVersion", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<bool>("AllBasketGoods")
+                        .HasColumnType("bit");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("CreatedById")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("CustomerLimit")
+                        .HasColumnType("int");
+
+                    b.Property<byte>("DisplayPeriod")
+                        .HasColumnType("tinyint");
+
+                    b.Property<DateTime>("EndsAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("nvarchar(160)");
+
+                    b.Property<long>("PromotionId")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTime?>("PublishedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("StartsAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("SupersededAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("VersionNo")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreatedById");
+
+                    b.HasIndex("PromotionId", "VersionNo")
+                        .IsUnique();
+
+                    b.HasIndex("PromotionId", "StartsAtUtc", "EndsAtUtc");
+
+                    b.ToTable("PromotionVersions", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_PromotionVersions_Period", "[VersionNo] > 0 AND [StartsAtUtc] < [EndsAtUtc]\nAND ([PublishedAtUtc] IS NULL OR [PublishedAtUtc] >= [CreatedAtUtc])\nAND ([SupersededAtUtc] IS NULL OR ([PublishedAtUtc] IS NOT NULL AND [SupersededAtUtc] >= [PublishedAtUtc]))");
+
+                            t.HasCheckConstraint("CK_PromotionVersions_Terms", "LEN([Name]) > 0 AND [DisplayPeriod] BETWEEN 1 AND 5 AND ([CustomerLimit] IS NULL OR [CustomerLimit] > 0)");
+                        });
+                });
+
             modelBuilder.Entity("Elmahata.Domain.Purchasing.PurchaseInvoice", b =>
                 {
                     b.Property<long>("Id")
@@ -5150,6 +5801,246 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                     b.Navigation("PrintProfile");
 
                     b.Navigation("Terminal");
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Promotions.BenefitEvent", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Identity.User", null)
+                        .WithMany()
+                        .HasForeignKey("ActorId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Elmahata.Domain.Promotions.BenefitUse", "Use")
+                        .WithMany()
+                        .HasForeignKey("BenefitUseId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Use");
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Promotions.BenefitUse", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Promotions.Coupon", null)
+                        .WithMany()
+                        .HasForeignKey("CouponId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Elmahata.Domain.Customers.Customer", null)
+                        .WithMany()
+                        .HasForeignKey("CustomerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Promotions.PriceDocument", "Document")
+                        .WithMany()
+                        .HasForeignKey("PriceDocumentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Promotions.Promotion", null)
+                        .WithMany()
+                        .HasForeignKey("PromotionId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Elmahata.Domain.Promotions.BenefitUse", null)
+                        .WithMany()
+                        .HasForeignKey("ReusedFromId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Elmahata.Domain.Customers.CustomerAccount", null)
+                        .WithMany()
+                        .HasForeignKey("AccountId", "CustomerId")
+                        .HasPrincipalKey("Id", "CustomerId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Document");
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Promotions.CouponDistribution", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Identity.User", null)
+                        .WithMany()
+                        .HasForeignKey("CreatedById")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Promotions.CouponVersion", null)
+                        .WithMany()
+                        .HasForeignKey("CouponId", "CouponVersionId")
+                        .HasPrincipalKey("CouponId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Promotions.CouponRecipient", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Customers.CustomerAccount", null)
+                        .WithMany()
+                        .HasForeignKey("AccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Promotions.CouponDistribution", null)
+                        .WithMany()
+                        .HasForeignKey("CouponId", "DistributionId")
+                        .HasPrincipalKey("CouponId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Promotions.CouponVersion", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Promotions.Coupon", null)
+                        .WithMany()
+                        .HasForeignKey("CouponId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Identity.User", null)
+                        .WithMany()
+                        .HasForeignKey("CreatedById")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Promotions.DiscountAllocation", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Promotions.BenefitUse", null)
+                        .WithMany()
+                        .HasForeignKey("BenefitUseId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Elmahata.Domain.Promotions.CouponVersion", null)
+                        .WithMany()
+                        .HasForeignKey("CouponVersionId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Elmahata.Domain.Promotions.PriceLine", "Line")
+                        .WithMany()
+                        .HasForeignKey("PriceLineId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Promotions.PromotionVersion", null)
+                        .WithMany()
+                        .HasForeignKey("PromotionVersionId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Elmahata.Domain.Promotions.PromotionBasketTier", null)
+                        .WithMany()
+                        .HasForeignKey("PromotionVersionId", "TierId")
+                        .HasPrincipalKey("VersionId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.Navigation("Line");
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Promotions.PriceDocument", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Branches.Branch", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Customers.Customer", null)
+                        .WithMany()
+                        .HasForeignKey("CustomerId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Elmahata.Domain.Customers.CustomerAccount", null)
+                        .WithMany()
+                        .HasForeignKey("AccountId", "CustomerId")
+                        .HasPrincipalKey("Id", "CustomerId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Elmahata.Domain.Sales.SaleInvoice", null)
+                        .WithMany()
+                        .HasForeignKey("SaleInvoiceId", "BranchId")
+                        .HasPrincipalKey("Id", "BranchId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Promotions.PriceLine", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Promotions.PriceDocument", "Document")
+                        .WithMany()
+                        .HasForeignKey("PriceDocumentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Sales.SaleInvoiceLine", null)
+                        .WithMany()
+                        .HasForeignKey("SaleInvoiceLineId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Elmahata.Domain.Catalog.ProductVariant", null)
+                        .WithMany()
+                        .HasForeignKey("VariantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Document");
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Promotions.Promotion", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Branches.Branch", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Promotions.PromotionBasketTier", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Catalog.ProductVariant", null)
+                        .WithMany()
+                        .HasForeignKey("ExtraVariantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Promotions.PromotionVersion", "Version")
+                        .WithMany()
+                        .HasForeignKey("VersionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Version");
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Promotions.PromotionTarget", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Catalog.ProductVariant", null)
+                        .WithMany()
+                        .HasForeignKey("VariantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Promotions.PromotionVersion", "Version")
+                        .WithMany()
+                        .HasForeignKey("VersionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Version");
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Promotions.PromotionVersion", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Identity.User", null)
+                        .WithMany()
+                        .HasForeignKey("CreatedById")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Promotions.Promotion", "Promotion")
+                        .WithMany()
+                        .HasForeignKey("PromotionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Promotion");
                 });
 
             modelBuilder.Entity("Elmahata.Domain.Purchasing.PurchaseInvoice", b =>

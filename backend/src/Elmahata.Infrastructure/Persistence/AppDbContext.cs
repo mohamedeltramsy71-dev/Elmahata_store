@@ -11,6 +11,7 @@ using Elmahata.Domain.Inventory;
 using Elmahata.Domain.Numbering;
 using Elmahata.Domain.Payments;
 using Elmahata.Domain.Printing;
+using Elmahata.Domain.Promotions;
 using Elmahata.Domain.Purchasing;
 using Elmahata.Domain.Sales;
 using Elmahata.Domain.Settings;
@@ -31,6 +32,20 @@ public sealed class AppDbContext : DbContext, IAppDbContext
     {
         _currentUser = currentUser;
     }
+
+    public DbSet<Promotion> Promotions => Set<Promotion>();
+    public DbSet<PromotionVersion> PromotionVersions => Set<PromotionVersion>();
+    public DbSet<PromotionTarget> PromotionTargets => Set<PromotionTarget>();
+    public DbSet<PromotionBasketTier> BasketTiers => Set<PromotionBasketTier>();
+    public DbSet<Coupon> Coupons => Set<Coupon>();
+    public DbSet<CouponVersion> CouponVersions => Set<CouponVersion>();
+    public DbSet<CouponDistribution> CouponDistributions => Set<CouponDistribution>();
+    public DbSet<CouponRecipient> CouponRecipients => Set<CouponRecipient>();
+    public DbSet<PriceDocument> PriceDocuments => Set<PriceDocument>();
+    public DbSet<PriceLine> PriceLines => Set<PriceLine>();
+    public DbSet<DiscountAllocation> DiscountAllocations => Set<DiscountAllocation>();
+    public DbSet<BenefitUse> BenefitUses => Set<BenefitUse>();
+    public DbSet<BenefitEvent> BenefitEvents => Set<BenefitEvent>();
 
     public DbSet<FinanceActivation> FinanceActivations => Set<FinanceActivation>();
 
@@ -204,6 +219,29 @@ public sealed class AppDbContext : DbContext, IAppDbContext
         ApplyPurchasingFilters(modelBuilder);
         ApplySalesFilters(modelBuilder);
         ApplyFinanceFilters(modelBuilder);
+        ApplyPromotionFilters(modelBuilder);
+    }
+
+    private void ApplyPromotionFilters(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<Promotion>().HasQueryFilter(row => HasAllBranchAccess ||
+            (CurrentBranchId != null && (row.BranchId == null || row.BranchId == CurrentBranchId)));
+        modelBuilder.Entity<PromotionVersion>().HasQueryFilter(row => HasAllBranchAccess ||
+            (CurrentBranchId != null && (row.Promotion.BranchId == null || row.Promotion.BranchId == CurrentBranchId)));
+        modelBuilder.Entity<PromotionTarget>().HasQueryFilter(row => HasAllBranchAccess ||
+            (CurrentBranchId != null && (row.Version.Promotion.BranchId == null || row.Version.Promotion.BranchId == CurrentBranchId)));
+        modelBuilder.Entity<PromotionBasketTier>().HasQueryFilter(row => HasAllBranchAccess ||
+            (CurrentBranchId != null && (row.Version.Promotion.BranchId == null || row.Version.Promotion.BranchId == CurrentBranchId)));
+        modelBuilder.Entity<PriceDocument>().HasQueryFilter(row => HasAllBranchAccess ||
+            (CurrentBranchId != null && row.BranchId == CurrentBranchId));
+        modelBuilder.Entity<PriceLine>().HasQueryFilter(row => HasAllBranchAccess ||
+            (CurrentBranchId != null && row.Document.BranchId == CurrentBranchId));
+        modelBuilder.Entity<DiscountAllocation>().HasQueryFilter(row => HasAllBranchAccess ||
+            (CurrentBranchId != null && row.Line.Document.BranchId == CurrentBranchId));
+        modelBuilder.Entity<BenefitUse>().HasQueryFilter(row => HasAllBranchAccess ||
+            (CurrentBranchId != null && row.Document.BranchId == CurrentBranchId));
+        modelBuilder.Entity<BenefitEvent>().HasQueryFilter(row => HasAllBranchAccess ||
+            (CurrentBranchId != null && row.Use.Document.BranchId == CurrentBranchId));
     }
 
     private void ApplyFinanceFilters(ModelBuilder modelBuilder)
