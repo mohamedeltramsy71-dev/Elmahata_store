@@ -1,4 +1,3 @@
-using System.Numerics;
 using Elmahata.Domain.Common;
 
 namespace Elmahata.Domain.Sales;
@@ -48,7 +47,8 @@ public static class SaleCalculator
         decimal grossGoods = SalesMoney.Amount(amounts.Sum(line => line.Gross), nameof(lines));
         decimal goodsBeforeInvoiceDiscount = amounts.Sum(line => line.DiscountBase);
         decimal invoiceDiscount = Discount(goodsBeforeInvoiceDiscount, discountInput, discountMode);
-        var allocations = AllocateDiscount(amounts, goodsBeforeInvoiceDiscount, invoiceDiscount);
+        var allocations = DiscountAllocator.Allocate(
+            amounts.Select(line => line.DiscountBase).ToArray(), goodsBeforeInvoiceDiscount, invoiceDiscount);
         var pricedLines = amounts.Select((line, index) => ApplyAllocation(line, allocations[index])).ToArray();
         decimal goodsNet = goodsBeforeInvoiceDiscount - invoiceDiscount;
 
@@ -98,37 +98,6 @@ public static class SaleCalculator
         SalesMoney.Amount(input, nameof(input));
         ArgumentOutOfRangeException.ThrowIfGreaterThan(input, goods);
         return input;
-    }
-
-    private static decimal[] AllocateDiscount(LineBase[] lines, decimal goods, decimal discount)
-    {
-        var allocations = new decimal[lines.Length];
-        if (discount == 0m)
-        {
-            return allocations;
-        }
-
-        var totalCents = new BigInteger(goods * 100m);
-        var discountCents = new BigInteger(discount * 100m);
-        var remainders = new BigInteger[lines.Length];
-        BigInteger unallocated = discountCents;
-
-        for (int index = 0; index < lines.Length; index++)
-        {
-            var lineCents = new BigInteger(lines[index].DiscountBase * 100m);
-            BigInteger share = BigInteger.DivRem(discountCents * lineCents, totalCents, out remainders[index]);
-            allocations[index] = (decimal)share / 100m;
-            unallocated -= share;
-        }
-
-        int centsLeft = (int)unallocated;
-        // Lines are already in line-number order. LINQ's stable ordering preserves it for ties.
-        foreach (int index in Enumerable.Range(0, lines.Length).OrderByDescending(index => remainders[index]).Take(centsLeft))
-        {
-            allocations[index] += 0.01m;
-        }
-
-        return allocations;
     }
 
     private static PricedSaleLine ApplyAllocation(LineBase line, decimal allocation)
