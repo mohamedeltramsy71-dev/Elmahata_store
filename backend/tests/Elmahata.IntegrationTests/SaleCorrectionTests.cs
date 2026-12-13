@@ -70,6 +70,20 @@ public sealed class SaleCorrectionTests : CatalogTestBase
         var totals = await BodyAsync(profit);
         totals.GetProperty("netGoodsSales").GetDecimal().ShouldBe(0m);
         totals.GetProperty("knownCostOfGoods").GetDecimal().ShouldBe(0m);
+        string period = $"from={today.AddDays(-1):yyyy-MM-dd}&to={today.AddDays(1):yyyy-MM-dd}";
+        using var promotionReport = await owner.GetAsync($"/api/v1/reports/promotions?{period}&channel=Store", Token);
+        promotionReport.StatusCode.ShouldBe(HttpStatusCode.OK, await promotionReport.Content.ReadAsStringAsync(Token));
+        var discounts = await BodyAsync(promotionReport);
+        discounts.GetProperty("issuedDiscount").GetDecimal().ShouldBe(20m);
+        discounts.GetProperty("returnedDiscount").GetDecimal().ShouldBe(20m);
+        discounts.GetProperty("remainingDiscount").GetDecimal().ShouldBe(0m);
+        discounts.GetProperty("trackedGoodsNet").GetDecimal().ShouldBe(totals.GetProperty("netGoodsSales").GetDecimal());
+        var allocation = discounts.GetProperty("allocations").GetProperty("items")[0];
+        allocation.GetProperty("saleInvoiceId").GetInt64().ShouldBe(invoice);
+        allocation.GetProperty("lineNo").GetInt32().ShouldBe(1);
+        using var export = await owner.GetAsync($"/api/v1/reports/promotions/export/xlsx?{period}", Token);
+        export.StatusCode.ShouldBe(HttpStatusCode.OK);
+        export.Content.Headers.ContentType!.MediaType.ShouldBe("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
         (await db.StockLevels.IgnoreQueryFilters().SingleAsync(item => item.VariantId == setup.OriginalVariant, Token)).Quantity.ShouldBe(3);
     }
 

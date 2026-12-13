@@ -3424,6 +3424,9 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                     b.Property<long>("PriceDocumentId")
                         .HasColumnType("bigint");
 
+                    b.Property<DateTime?>("ConfirmedAtUtc")
+                        .HasColumnType("datetime2");
+
                     b.Property<DateTime>("ExpiresAtUtc")
                         .HasColumnType("datetime2");
 
@@ -3443,6 +3446,31 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                     b.ToTable("WebBenefitReservations", null, t =>
                         {
                             t.HasCheckConstraint("CK_WebBenefitReservations_Status", "[Status] BETWEEN 1 AND 4");
+                        });
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Promotions.WebPriceReturn", b =>
+                {
+                    b.Property<long>("PriceLineId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("EventKey")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<DateTime>("OccurredAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("Quantity")
+                        .HasColumnType("int");
+
+                    b.HasKey("PriceLineId", "EventKey");
+
+                    b.HasIndex("OccurredAtUtc");
+
+                    b.ToTable("WebPriceReturns", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_WebPriceReturns_Quantity", "[Quantity] >= 0 AND LEN([EventKey]) > 0");
                         });
                 });
 
@@ -6079,6 +6107,17 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                         .IsRequired();
 
                     b.Navigation("Document");
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Promotions.WebPriceReturn", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Promotions.PriceLine", "Line")
+                        .WithMany()
+                        .HasForeignKey("PriceLineId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Line");
                 });
 
             modelBuilder.Entity("Elmahata.Domain.Purchasing.PurchaseInvoice", b =>

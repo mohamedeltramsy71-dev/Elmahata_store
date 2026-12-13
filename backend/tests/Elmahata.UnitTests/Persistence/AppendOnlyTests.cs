@@ -28,7 +28,7 @@ public class AppendOnlyTests
         {
             "ActivityLog", "AdvanceDeduction", "BenefitEvent", "CouponDistribution", "CouponRecipient", "CustomerEntry",
             "DiscountAllocation", "EmployeeAdvance", "Expense", "FinanceActivation", "MoneyEntry", "MoneyTransaction",
-            "PayrollPayment", "PayrollRun", "PriceDocument", "PriceLine", "SalaryTerm", "StockMovement", "SupplierEntry",
+            "PayrollPayment", "PayrollRun", "PriceDocument", "PriceLine", "SalaryTerm", "StockMovement", "SupplierEntry", "WebPriceReturn",
         });
     }
 

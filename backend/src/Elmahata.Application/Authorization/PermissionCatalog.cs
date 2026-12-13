@@ -94,6 +94,7 @@ public static class PermissionCatalog
         Custom("Finance", "Payroll", "Approve", "اعتماد استحقاق الراتب"),
         Custom("Finance", "Payroll", "Pay", "صرف الراتب"),
         Custom("Finance", "Payroll", "ReversePayment", "عكس دفعة راتب"),
+        Custom("Reports", "Reports", "Promotions", "عرض تقارير العروض والقسائم"),
         Custom("Reports", "Reports", "Finance", "عرض تقارير حركة الأموال"),
         Custom("Reports", "Reports", "Employees", "عرض تقارير مدفوعات الموظفين"),
         .. Screen(Desktop, "Finance", "ServiceProviders", "شركات الخدمات", Crud),

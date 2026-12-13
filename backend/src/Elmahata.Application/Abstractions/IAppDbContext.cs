@@ -40,6 +40,7 @@ public interface IAppDbContext
     DbSet<BenefitUse> BenefitUses { get; }
     DbSet<BenefitEvent> BenefitEvents { get; }
     DbSet<WebBenefitReservation> WebBenefitReservations { get; }
+    DbSet<WebPriceReturn> WebPriceReturns { get; }
 
     DbSet<FinanceActivation> FinanceActivations { get; }
 

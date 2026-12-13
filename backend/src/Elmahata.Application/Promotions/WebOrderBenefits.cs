@@ -142,6 +142,7 @@ public sealed class WebOrderBenefits(IAppDbContext db, IClock clock, IStockServi
         }
         foreach (var use in uses.Where(row => row.PromotionId != null)) Move(use, BenefitStatus.Consumed, "web-confirm", now);
         reservation.Status = WebBenefitStatus.Confirmed;
+        reservation.ConfirmedAtUtc = now;
         await db.SaveChangesAsync(token);
         return Result<WebBenefitHold>.Success(Hold(reservation));
     }
@@ -181,14 +182,35 @@ public sealed class WebOrderBenefits(IAppDbContext db, IClock clock, IStockServi
         if (locked.IsFailure) return Result.Failure(locked.Error);
         var (reservation, uses, _) = locked.Value;
         if (reservation.Status != WebBenefitStatus.Confirmed) return Result.Failure(InvalidState);
-        var returned = correction.CumulativeReturnedByLine;
-        if (!correction.Cancelled)
+        var previous = db.WebPriceReturns.IgnoreQueryFilters().Where(row => row.Line.PriceDocumentId == reservation.PriceDocumentId);
+        if (await previous.AnyAsync(row => row.EventKey == correction.EventKey, token)) return Result.Success();
+        var ordered = await db.PriceLines.IgnoreQueryFilters().AsNoTracking().Where(row => row.PriceDocumentId == reservation.PriceDocumentId)
+            .OrderBy(row => row.LineNo).ToListAsync(token);
+        var quantityByLine = ordered.ToDictionary(row => row.LineNo, row => row.Quantity);
+        var earlier = await previous.GroupBy(row => row.PriceLineId)
+            .Select(group => new { Id = group.Key, Quantity = group.Sum(row => row.Quantity) })
+            .ToDictionaryAsync(row => row.Id, row => row.Quantity, token);
+        var supplied = correction.CumulativeReturnedByLine;
+        if (ordered.Count == 0 || (!correction.Cancelled && (supplied is null ||
+            supplied.Any(item => !quantityByLine.TryGetValue(item.Key, out int quantity) || item.Value < 0 || item.Value > quantity))))
+            return Result.Failure(WebCartPricing.Invalid);
+
+        var returned = ordered.ToDictionary(row => row.LineNo,
+            row => correction.Cancelled ? row.Quantity : supplied!.GetValueOrDefault(row.LineNo, earlier.GetValueOrDefault(row.Id)));
+        if (ordered.Any(row => returned[row.LineNo] < earlier.GetValueOrDefault(row.Id)))
+            return Result.Failure(WebCartPricing.Invalid);
+        correction = correction with { CumulativeReturnedByLine = returned };
+        var eventTime = clock.UtcNow;
+        var changes = ordered.Select(row => new WebPriceReturn
         {
-            var ordered = await db.PriceLines.IgnoreQueryFilters().AsNoTracking().Where(row => row.PriceDocumentId == reservation.PriceDocumentId)
-                .ToDictionaryAsync(row => row.LineNo, row => row.Quantity, token);
-            if (returned is null || returned.Any(item => !ordered.TryGetValue(item.Key, out int orderedQuantity) ||
-                item.Value < 0 || item.Value > orderedQuantity)) return Result.Failure(WebCartPricing.Invalid);
-        }
+            PriceLineId = row.Id, EventKey = correction.EventKey,
+            Quantity = returned[row.LineNo] - earlier.GetValueOrDefault(row.Id), OccurredAtUtc = eventTime,
+        }).Where(row => row.Quantity > 0).ToList();
+        if (changes.Count == 0) changes.Add(new WebPriceReturn
+        {
+            PriceLineId = ordered[0].Id, EventKey = correction.EventKey, OccurredAtUtc = eventTime,
+        });
+        db.WebPriceReturns.AddRange(changes);
 
         var coupon = uses.SingleOrDefault(row => row.CouponId != null);
         if (coupon is not null)

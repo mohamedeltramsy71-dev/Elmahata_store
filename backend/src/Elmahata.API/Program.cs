@@ -61,6 +61,7 @@ builder.Services.AddScoped<CouponAdministration>();
 builder.Services.AddScoped<CouponLifecycle>();
 builder.Services.AddScoped<WebCartPricing>();
 builder.Services.AddScoped<WebOrderBenefits>();
+builder.Services.AddScoped<PromotionReportReader>();
 builder.Services.AddShiftManagement();
 builder.Services.AddPrintProfiles();
 builder.Services.AddAppSettings();

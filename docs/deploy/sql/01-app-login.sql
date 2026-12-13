@@ -71,6 +71,7 @@ DENY UPDATE, DELETE ON OBJECT::[dbo].[PriceDocuments] TO [$(AppLogin)];
 DENY UPDATE, DELETE ON OBJECT::[dbo].[PriceLines] TO [$(AppLogin)];
 DENY UPDATE, DELETE ON OBJECT::[dbo].[DiscountAllocations] TO [$(AppLogin)];
 DENY UPDATE, DELETE ON OBJECT::[dbo].[BenefitEvents] TO [$(AppLogin)];
+DENY UPDATE, DELETE ON OBJECT::[dbo].[WebPriceReturns] TO [$(AppLogin)];
 GO
 
 -- Check that the result is what we meant.
@@ -109,7 +110,8 @@ FROM (VALUES
     (N'PriceDocuments'),
     (N'PriceLines'),
     (N'DiscountAllocations'),
-    (N'BenefitEvents')
+    (N'BenefitEvents'),
+    (N'WebPriceReturns')
 ) AS history(HistoryTable);
 REVERT;
 GO
