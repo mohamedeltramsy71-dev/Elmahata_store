@@ -18,6 +18,7 @@
 2. **أرصدة المخزون وتكلفة الفرع** (`StockLevels`، `StorageLevels`، `VariantBranchCosts`) عبر `IStockRowLock`، مرتَّبة تصاعدياً بـ `(VariantId, BranchId)` كما في ADR-0006.
 3. **تكلفة الشركة** (`VariantCosts`)، مرتَّبة تصاعدياً بـ `VariantId`.
 4. **بنود المستندات المرجعية** عند الحاجة (مثل `PurchaseInvoiceLines` أثناء مرتجع الشراء)، مرتَّبة تصاعدياً بـ `Id`.
+   بعد قفل المستند المرجعي، يأخذ `IPromotionBenefitLock` أقفال العروض ثم القسائم ثم سجلات الاستخدام داخل المعاملة نفسها. تُرتب المعرّفات تصاعدياً داخل كل مجموعة، وتُحسب الحصة والسريان من جديد بعد اكتساب الأقفال. قفل رأس العرض أو القسيمة يحمي الحصة المشتركة بين الفروع والإصدارات.
 5. **رصيد المورد بالفرع** (`SupplierBranchBalances`) عبر `ISupplierBalanceLock`، مرتَّباً بـ `(SupplierId, BranchId)`.
 6. **رصيد العميل بالفرع** (`CustomerBranchBalances`) عبر `ICustomerBalanceLock`، مرتَّباً بـ `(CustomerId, BranchId)`. القفل يغطي المفتاح حتى قبل إنشاء الرصيد.
 7. **الموظف** عبر `IFinanceRowLocks.EmployeeAsync` قبل قراءة السلف والاستحقاقات التي ستُسوّى، مع فحص نطاق الموظف وصلاحية العملية.

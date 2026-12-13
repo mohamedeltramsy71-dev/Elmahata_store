@@ -10,6 +10,7 @@ using Elmahata.Domain.Inventory;
 using Elmahata.Domain.Numbering;
 using Elmahata.Domain.Payments;
 using Elmahata.Domain.Printing;
+using Elmahata.Domain.Promotions;
 using Elmahata.Domain.Purchasing;
 using Elmahata.Domain.Sales;
 using Elmahata.Domain.Settings;
@@ -25,6 +26,20 @@ namespace Elmahata.Application.Abstractions;
 /// <summary>The database as seen by application services.</summary>
 public interface IAppDbContext
 {
+    DbSet<Promotion> Promotions { get; }
+    DbSet<PromotionVersion> PromotionVersions { get; }
+    DbSet<PromotionTarget> PromotionTargets { get; }
+    DbSet<PromotionBasketTier> BasketTiers { get; }
+    DbSet<Coupon> Coupons { get; }
+    DbSet<CouponVersion> CouponVersions { get; }
+    DbSet<CouponDistribution> CouponDistributions { get; }
+    DbSet<CouponRecipient> CouponRecipients { get; }
+    DbSet<PriceDocument> PriceDocuments { get; }
+    DbSet<PriceLine> PriceLines { get; }
+    DbSet<DiscountAllocation> DiscountAllocations { get; }
+    DbSet<BenefitUse> BenefitUses { get; }
+    DbSet<BenefitEvent> BenefitEvents { get; }
+
     DbSet<FinanceActivation> FinanceActivations { get; }
 
     DbSet<MoneyAccount> MoneyAccounts { get; }
