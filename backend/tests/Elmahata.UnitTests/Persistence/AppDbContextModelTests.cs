@@ -28,7 +28,7 @@ public class AppDbContextModelTests
     {
         using var context = CreateContext();
 
-        GetModel(context).GetEntityTypes().Count().ShouldBe(88);
+        GetModel(context).GetEntityTypes().Count().ShouldBe(89);
     }
 
     [Fact]

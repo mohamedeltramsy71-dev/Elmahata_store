@@ -3419,6 +3419,33 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Elmahata.Domain.Promotions.WebBenefitReservation", b =>
+                {
+                    b.Property<long>("PriceDocumentId")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTime>("ExpiresAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<byte>("Status")
+                        .HasColumnType("tinyint");
+
+                    b.HasKey("PriceDocumentId");
+
+                    b.HasIndex("Status", "ExpiresAtUtc");
+
+                    b.ToTable("WebBenefitReservations", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_WebBenefitReservations_Status", "[Status] BETWEEN 1 AND 4");
+                        });
+                });
+
             modelBuilder.Entity("Elmahata.Domain.Purchasing.PurchaseInvoice", b =>
                 {
                     b.Property<long>("Id")
@@ -6041,6 +6068,17 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                         .IsRequired();
 
                     b.Navigation("Promotion");
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Promotions.WebBenefitReservation", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Promotions.PriceDocument", "Document")
+                        .WithOne()
+                        .HasForeignKey("Elmahata.Domain.Promotions.WebBenefitReservation", "PriceDocumentId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Document");
                 });
 
             modelBuilder.Entity("Elmahata.Domain.Purchasing.PurchaseInvoice", b =>

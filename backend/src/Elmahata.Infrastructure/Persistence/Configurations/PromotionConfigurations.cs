@@ -22,7 +22,8 @@ internal sealed class PromotionConfigurations :
     IEntityTypeConfiguration<PriceLine>,
     IEntityTypeConfiguration<DiscountAllocation>,
     IEntityTypeConfiguration<BenefitUse>,
-    IEntityTypeConfiguration<BenefitEvent>
+    IEntityTypeConfiguration<BenefitEvent>,
+    IEntityTypeConfiguration<WebBenefitReservation>
 {
     private const string VersionPeriod = """
         [VersionNo] > 0 AND [StartsAtUtc] < [EndsAtUtc]
@@ -31,6 +32,17 @@ internal sealed class PromotionConfigurations :
         """;
     private const string OfferValue =
         "(([Mode] = 1 AND [Value] > 0 AND [Value] <= 100) OR ([Mode] = 2 AND [Value] >= 0))";
+
+    public void Configure(EntityTypeBuilder<WebBenefitReservation> builder)
+    {
+        builder.ToTable("WebBenefitReservations", table =>
+            table.HasCheckConstraint("CK_WebBenefitReservations_Status", "[Status] BETWEEN 1 AND 4"));
+        builder.HasKey(row => row.PriceDocumentId);
+        builder.Property(row => row.RowVersion).IsRowVersion();
+        builder.HasIndex(row => new { row.Status, row.ExpiresAtUtc });
+        builder.HasOne(row => row.Document).WithOne().HasForeignKey<WebBenefitReservation>(row => row.PriceDocumentId)
+            .OnDelete(DeleteBehavior.Restrict);
+    }
 
     public void Configure(EntityTypeBuilder<Promotion> builder)
     {

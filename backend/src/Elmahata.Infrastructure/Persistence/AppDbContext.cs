@@ -46,6 +46,7 @@ public sealed class AppDbContext : DbContext, IAppDbContext
     public DbSet<DiscountAllocation> DiscountAllocations => Set<DiscountAllocation>();
     public DbSet<BenefitUse> BenefitUses => Set<BenefitUse>();
     public DbSet<BenefitEvent> BenefitEvents => Set<BenefitEvent>();
+    public DbSet<WebBenefitReservation> WebBenefitReservations => Set<WebBenefitReservation>();
 
     public DbSet<FinanceActivation> FinanceActivations => Set<FinanceActivation>();
 
@@ -242,6 +243,8 @@ public sealed class AppDbContext : DbContext, IAppDbContext
             (CurrentBranchId != null && row.Document.BranchId == CurrentBranchId));
         modelBuilder.Entity<BenefitEvent>().HasQueryFilter(row => HasAllBranchAccess ||
             (CurrentBranchId != null && row.Use.Document.BranchId == CurrentBranchId));
+        modelBuilder.Entity<WebBenefitReservation>().HasQueryFilter(row => HasAllBranchAccess ||
+            (CurrentBranchId != null && row.Document.BranchId == CurrentBranchId));
     }
 
     private void ApplyFinanceFilters(ModelBuilder modelBuilder)
