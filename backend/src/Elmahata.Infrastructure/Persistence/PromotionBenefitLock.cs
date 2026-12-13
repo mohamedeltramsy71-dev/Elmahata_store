@@ -9,7 +9,7 @@ public sealed class PromotionBenefitLock : IPromotionBenefitLock
 
     public PromotionBenefitLock(AppDbContext context) => _context = context;
 
-    public async Task AcquireAsync(int branchId, IEnumerable<long> promotionIds, IEnumerable<long> couponIds,
+    public async Task AcquireAsync(int? branchId, IEnumerable<long> promotionIds, IEnumerable<long> couponIds,
         IEnumerable<long> useIds, CancellationToken cancellationToken = default)
     {
         if (_context.Database.CurrentTransaction is null)
@@ -17,7 +17,7 @@ public sealed class PromotionBenefitLock : IPromotionBenefitLock
             throw new InvalidOperationException("Promotion benefit locks require an active transaction.");
         }
 
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(branchId);
+        if (branchId is <= 0) throw new ArgumentOutOfRangeException(nameof(branchId));
         foreach (long id in promotionIds.Distinct().Order())
         {
             await _context.Database.ExecuteSqlAsync($"""
