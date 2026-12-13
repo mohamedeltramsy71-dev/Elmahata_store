@@ -21,7 +21,7 @@ public class FinanceProtectionTests : DatabaseTest
 
     [Theory]
     [InlineData(typeof(MoneyEntry), 9)]
-    [InlineData(typeof(BenefitEvent), 6)]
+    [InlineData(typeof(BenefitEvent), 7)]
     public async Task Runtime_grants_allow_inserts_and_protect_history_tables(Type historyType, int expectedCount)
     {
         var token = TestContext.Current.CancellationToken;

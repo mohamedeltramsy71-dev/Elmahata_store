@@ -14,6 +14,7 @@ public sealed class WebBenefitReservation
     public long PriceDocumentId { get; set; }
     public PriceDocument Document { get; set; } = null!;
     public DateTime ExpiresAtUtc { get; set; }
+    public DateTime? ConfirmedAtUtc { get; set; }
     public WebBenefitStatus Status { get; set; }
     public byte[] RowVersion { get; set; } = [];
 }

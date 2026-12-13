@@ -78,6 +78,31 @@ public sealed class WebOrderBenefitsTests(ApiFactory factory) : AccessTest(facto
         var use = await db.BenefitUses.IgnoreQueryFilters().SingleAsync(
             row => row.CouponId != null && row.PriceDocumentId == confirmed.Value.PriceDocumentId, Token);
         use.Status.ShouldBe(BenefitStatus.Consumed);
+
+        var service = scope.ServiceProvider.GetRequiredService<WebOrderBenefits>();
+        await using (var tx = await db.Database.BeginTransactionAsync(Token))
+        {
+            var correction = new CouponCorrection("one-returned", Cancelled: false, HasReplacement: false,
+                CumulativeReturnedByLine: new Dictionary<int, int> { [1] = 1 });
+            (await service.RecordOrderCorrectionAsync(key, correction, Token)).IsSuccess.ShouldBeTrue();
+            (await service.RecordOrderCorrectionAsync(key, correction, Token)).IsSuccess.ShouldBeTrue();
+            await tx.CommitAsync(Token);
+        }
+        (await db.WebPriceReturns.IgnoreQueryFilters().SumAsync(row => row.Quantity, Token)).ShouldBe(1);
+        Factory.CurrentUser.HasAllBranchAccess = true;
+        var reader = scope.ServiceProvider.GetRequiredService<PromotionReportReader>();
+        var today = DateOnly.FromDateTime(Factory.Clock.UtcNow);
+        var report = await reader.ReadAsync(new PromotionReportQuery
+        {
+            BranchId = setup.Branch, Channel = PromotionChannel.Web, From = today.AddDays(-1), To = today.AddDays(1),
+        }, export: false, Token);
+        report.IsSuccess.ShouldBeTrue(report.Error?.Message);
+        report.Value.IssuedDiscount.ShouldBe(42m);
+        report.Value.ReturnedDiscount.ShouldBe(21m);
+        report.Value.RemainingDiscount.ShouldBe(21m);
+        report.Value.TrackedGoodsSold.ShouldBe(178m);
+        report.Value.TrackedGoodsReturned.ShouldBe(89m);
+        report.Value.Allocations.Items.ShouldAllBe(row => row.PriceDocumentId == confirmed.Value.PriceDocumentId);
     }
 
     private async Task<(int Branch, int Goods, int Extra, int Account)> ArrangeAsync()

@@ -23,7 +23,8 @@ internal sealed class PromotionConfigurations :
     IEntityTypeConfiguration<DiscountAllocation>,
     IEntityTypeConfiguration<BenefitUse>,
     IEntityTypeConfiguration<BenefitEvent>,
-    IEntityTypeConfiguration<WebBenefitReservation>
+    IEntityTypeConfiguration<WebBenefitReservation>,
+    IEntityTypeConfiguration<WebPriceReturn>
 {
     private const string VersionPeriod = """
         [VersionNo] > 0 AND [StartsAtUtc] < [EndsAtUtc]
@@ -42,6 +43,16 @@ internal sealed class PromotionConfigurations :
         builder.HasIndex(row => new { row.Status, row.ExpiresAtUtc });
         builder.HasOne(row => row.Document).WithOne().HasForeignKey<WebBenefitReservation>(row => row.PriceDocumentId)
             .OnDelete(DeleteBehavior.Restrict);
+    }
+
+    public void Configure(EntityTypeBuilder<WebPriceReturn> builder)
+    {
+        builder.ToTable("WebPriceReturns", table => table.HasCheckConstraint("CK_WebPriceReturns_Quantity",
+            "[Quantity] >= 0 AND LEN([EventKey]) > 0"));
+        builder.HasKey(row => new { row.PriceLineId, row.EventKey });
+        builder.Property(row => row.EventKey).HasMaxLength(100);
+        builder.HasIndex(row => row.OccurredAtUtc);
+        builder.HasOne(row => row.Line).WithMany().HasForeignKey(row => row.PriceLineId).OnDelete(DeleteBehavior.Restrict);
     }
 
     public void Configure(EntityTypeBuilder<Promotion> builder)
