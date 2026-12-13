@@ -17,6 +17,38 @@ namespace Elmahata.IntegrationTests;
 public sealed class WebOrderBenefitsTests(ApiFactory factory) : AccessTest(factory)
 {
     [Fact]
+    public async Task Concurrent_order_retries_hold_and_release_stock_and_coupon_once()
+    {
+        var setup = await ArrangeAsync();
+        var subject = new WebOrderSubject(setup.Branch, setup.Account);
+        var key = new WebBenefitKey(subject, Guid.NewGuid());
+        var cart = new WebCartRequest([new(setup.Goods, 2)], null, 0m, "WEB-20");
+        var quote = (await QuoteAsync(subject, cart)).Value;
+        var deadline = Factory.Clock.UtcNow.AddMinutes(5);
+
+        Task<Result<WebBenefitHold>> Reserve() =>
+            WriteAsync(service => service.ReserveBenefitsAsync(key, cart, quote.Fingerprint, deadline, Token));
+        var reserved = await Task.WhenAll(Reserve(), Reserve());
+        reserved.ShouldAllBe(result => result.IsSuccess);
+        reserved[0].Value.ShouldBe(reserved[1].Value);
+        (await ReservedAsync(setup.Goods)).ShouldBe(2);
+
+        Task<Result<WebBenefitHold>> Release() => WriteAsync(service => service.ReleaseBenefitsAsync(key, Token));
+        var released = await Task.WhenAll(Release(), Release());
+        released.ShouldAllBe(result => result.IsSuccess);
+        released[0].Value.ShouldBe(released[1].Value);
+        (await ReservedAsync(setup.Goods)).ShouldBe(0);
+
+        await using var scope = CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var id = reserved[0].Value.PriceDocumentId;
+        (await db.PriceDocuments.IgnoreQueryFilters().CountAsync(row => row.WebOrderKey == key.OrderKey, Token)).ShouldBe(1);
+        var use = await db.BenefitUses.IgnoreQueryFilters().SingleAsync(row => row.PriceDocumentId == id, Token);
+        use.Status.ShouldBe(BenefitStatus.Released);
+        (await db.BenefitEvents.IgnoreQueryFilters().CountAsync(row => row.BenefitUseId == use.Id, Token)).ShouldBe(2);
+    }
+
+    [Fact]
     public async Task Guest_receives_public_prices_and_the_extra_unit_does_not_raise_the_basket_threshold()
     {
         var setup = await ArrangeAsync();
