@@ -28,7 +28,8 @@ public sealed record SalePreviewLine(
     int AvailableQuantity,
     bool IsStockShort,
     bool RequiresSerialSelection,
-    bool IsBelowMinimum);
+    bool IsBelowMinimum,
+    SalePromotionLine? Promotion = null);
 
 public sealed record SalePreview(
     int BranchId,
@@ -40,4 +41,5 @@ public sealed record SalePreview(
     decimal GoodsNet,
     decimal DeliveryFee,
     decimal Total,
-    bool CanOverrideMinimum);
+    bool CanOverrideMinimum,
+    string? QuoteFingerprint = null);

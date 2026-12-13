@@ -14,6 +14,7 @@ internal static class SalesRegistration
         services.AddScoped<CashierStockReader>();
         services.AddScoped<CashierItemReader>();
         services.AddScoped<SalePreviewService>();
+        services.AddScoped<CashierPromotionPricing>();
         services.AddScoped<SaleShiftResolver>();
         services.AddScoped<SaleStockReader>();
         services.AddScoped<SalePostingPayments>();
