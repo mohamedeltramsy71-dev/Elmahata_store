@@ -1,6 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using Elmahata.Application.Common;
 using Elmahata.Domain.Finance;
+using Elmahata.Domain.Payments;
 
 namespace Elmahata.Application.Finance;
 
@@ -54,6 +55,22 @@ public sealed record FinanceMovementRow(long EntryId, long TransactionId, string
 
 public sealed record FinanceMovementsReport(int BranchId, DateTime? FromUtc, DateTime? ToUtcExclusive,
     decimal Inflow, decimal Outflow, decimal NetMovement, PagedResult<FinanceMovementRow> Entries);
+
+public sealed class FinanceCutoverQuery : FinanceReportQuery
+{
+    [Range(1, 100000, ErrorMessage = ValidationMessages.Range)]
+    public int LegacyPage { get; init; } = 1;
+}
+
+public enum LegacyFinanceSource { CustomerPayment = 1, SupplierPayment, SupplierVoid }
+
+public sealed record LegacyFinanceMovement(LegacyFinanceSource Source, long PaymentId, string Number,
+    DateTime OccurredAtUtc, decimal SignedAmount, int PaymentMethodId, PaymentMethodKind PaymentMethodKind,
+    long? ShiftId, int? DrawerTerminalId);
+
+public sealed record FinanceCutoverReport(int BranchId, DateTime? FromUtc, DateTime? ToUtcExclusive, DateTime? ActivatedAtUtc,
+    PagedResult<LegacyFinanceMovement> LegacyEntries, decimal OpeningFunding, decimal LedgerOperatingInflow,
+    FinanceMovementsReport Ledger);
 
 public enum EmployeeFinanceEvent
 {

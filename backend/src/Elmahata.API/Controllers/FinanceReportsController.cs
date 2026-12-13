@@ -23,6 +23,14 @@ public sealed class FinanceReportsController(FinanceReportReader reports, Financ
         [FromRoute] string? format, CancellationToken token) =>
         OutputAsync(format, forDocument => reports.MovementsAsync(query, token, forDocument), FinanceReportDocument.From, token);
 
+    [HttpGet("cutover-history")]
+    [HttpGet("cutover-history/export/{format:regex(^(xlsx|pdf)$)}")]
+    [HttpGet("cutover-history/{format:regex(^print$)}")]
+    [HasPermission("Reports.Finance")]
+    public Task<ActionResult<FinanceCutoverReport>> CutoverHistory([FromQuery] FinanceCutoverQuery query,
+        [FromRoute] string? format, CancellationToken token) =>
+        OutputAsync(format, forDocument => reports.CutoverAsync(query, token, forDocument), FinanceReportDocument.From, token);
+
     [HttpGet("employees")]
     [HttpGet("employees/export/{format:regex(^(xlsx|pdf)$)}")]
     [HttpGet("employees/{format:regex(^print$)}")]
