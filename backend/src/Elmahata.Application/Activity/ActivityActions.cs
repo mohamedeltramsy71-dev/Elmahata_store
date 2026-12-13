@@ -12,6 +12,9 @@ public static class ActivityActions
     public const string WalletUpdated = "Wallet.Updated";
     public const string ExpenseCategoryCreated = "ExpenseCategory.Created";
     public const string ExpenseCategoryUpdated = "ExpenseCategory.Updated";
+    public const string EmployeeRegistered = "Employee.Registered";
+    public const string SalaryTermAdded = "Employee.SalaryTermAdded";
+    public const string PayrollApproved = "Payroll.Approved";
     public const string UserSignedIn = "User.SignedIn";
     public const string UserLockedOut = "User.LockedOut";
     public const string UserPasswordChanged = "User.PasswordChanged";

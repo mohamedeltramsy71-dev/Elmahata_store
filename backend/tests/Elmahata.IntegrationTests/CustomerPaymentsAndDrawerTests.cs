@@ -36,6 +36,184 @@ public sealed class CustomerPaymentsAndDrawerTests : CatalogTestBase
     {
     }
 
+    [Fact]
+    public async Task Payroll_installments_reconcile_with_the_statement_and_a_reversal_reopens_the_balance()
+    {
+        using var owner = await OwnerClientAsync();
+        var setup = await ArrangeAsync(openingCash: 0m);
+        var accounts = await EnableLedgerAsync(setup, wallets: true);
+        using var drawerFund = await SendAsync(owner, "/api/v1/cashbox/deposits", "payroll-fund-drawer",
+            new { AccountId = accounts[0], ShiftId = setup.ShiftId, Amount = 100m, Reason = "Fund drawer" });
+        drawerFund.StatusCode.ShouldBe(HttpStatusCode.Created);
+        using var walletFund = await SendAsync(owner, "/api/v1/cashbox/deposits", "payroll-fund-wallet",
+            new { AccountId = accounts[1], Amount = 100m, Reason = "Fund wallet" });
+        walletFund.StatusCode.ShouldBe(HttpStatusCode.Created);
+
+        await using var scope = CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var staff = new User
+        {
+            FullName = "Installment Staff", UserName = "installment-staff", UserType = UserType.DesktopStaff, BranchId = setup.BranchId,
+        };
+        db.Users.Add(staff);
+        await db.SaveChangesAsync(Token);
+        var today = new BusinessCalendar(Factory.Clock, dayStartHour: 0).Today;
+        var month = new DateOnly(today.Year, today.Month, 1).AddMonths(-1);
+        string period = month.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+        using var registered = await SendAsync(owner, "/api/v1/employees", "installment-employee",
+            new { UserId = staff.Id, EffectiveMonth = period, MonthlySalary = 100m, PayDay = 31 });
+        registered.StatusCode.ShouldBe(HttpStatusCode.Created);
+        int employeeId = (await BodyAsync(registered)).GetProperty("id").GetInt32();
+        using var approval = await SendAsync(owner, "/api/v1/payroll", "installment-approval",
+            new { EmployeeId = employeeId, SalaryMonth = period });
+        approval.StatusCode.ShouldBe(HttpStatusCode.Created);
+        long runId = (await BodyAsync(approval)).GetProperty("id").GetInt64();
+        string runUrl = $"/api/v1/payroll/{runId}";
+        string paymentsUrl = $"{runUrl}/payments";
+
+        var first = new { AccountId = accounts[0], ShiftId = setup.ShiftId, Amount = 40m, Reason = "First installment" };
+        using var paid = await SendAsync(owner, paymentsUrl, "installment-drawer", first);
+        paid.StatusCode.ShouldBe(HttpStatusCode.Created);
+        long paymentId = (await BodyAsync(paid)).GetProperty("id").GetInt64();
+        using var replay = await SendAsync(owner, paymentsUrl, "installment-drawer", first);
+        replay.StatusCode.ShouldBe(HttpStatusCode.Created);
+        (await BodyAsync(replay)).GetProperty("id").GetInt64().ShouldBe(paymentId);
+
+        using var partial = await owner.GetAsync(runUrl, Token);
+        partial.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await BodyAsync(partial)).GetProperty("remainingPayable").GetDecimal().ShouldBe(60m);
+        var last = new { AccountId = accounts[1], Amount = 60m, Reason = "Second installment" };
+        var competingPayment = SendAsync(owner, paymentsUrl, "installment-wallet-a", last);
+        using var installmentB = await SendAsync(owner, paymentsUrl, "installment-wallet-b", last);
+        using var installmentA = await competingPayment;
+        var attempts = new[] { installmentA, installmentB };
+        attempts.Count(r => r.StatusCode == HttpStatusCode.Created).ShouldBe(1);
+        var denied = attempts.Single(r => r.StatusCode == HttpStatusCode.Conflict);
+        (await CodeAsync(denied)).ShouldBe("payroll_payment_exceeds_remaining");
+        using var settled = await owner.GetAsync(runUrl, Token);
+        settled.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await BodyAsync(settled)).GetProperty("remainingPayable").GetDecimal().ShouldBe(0m);
+
+        string reverseUrl = $"{paymentsUrl}/{paymentId}/reverse";
+        var reversal = new { ShiftId = setup.ShiftId, Reason = "Installment returned" };
+        using var reversed = await SendAsync(owner, reverseUrl, "installment-reverse", reversal);
+        reversed.StatusCode.ShouldBe(HttpStatusCode.Created);
+        long reversalId = (await BodyAsync(reversed)).GetProperty("transactionId").GetInt64();
+        using var duplicate = await SendAsync(owner, reverseUrl, "installment-reverse-repeat", reversal);
+        duplicate.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        (await CodeAsync(duplicate)).ShouldBe("payroll_payment_already_reversed");
+
+        string employeeUrl = $"/api/v1/employees/{employeeId}";
+        using var advance = await SendAsync(owner, $"{employeeUrl}/advances", "installment-new-advance",
+            new { AccountId = accounts[1], Amount = 15m, Reason = "Advance after approval" });
+        advance.StatusCode.ShouldBe(HttpStatusCode.Created);
+        using var statement = await owner.GetAsync($"{employeeUrl}/statement", Token);
+        statement.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var report = await BodyAsync(statement);
+        report.GetProperty("remainingPayable").GetDecimal().ShouldBe(40m);
+        report.GetProperty("outstandingAdvances").GetDecimal().ShouldBe(15m);
+        report.GetProperty("salaryTerms").GetArrayLength().ShouldBe(1);
+        var payrollMonth = report.GetProperty("payrollMonths").EnumerateArray().Single();
+        payrollMonth.GetProperty("paidAmount").GetDecimal().ShouldBe(60m);
+        var history = payrollMonth.GetProperty("payments").EnumerateArray().ToArray();
+        history.Length.ShouldBe(2);
+        history[0].GetProperty("reversalTransactionId").GetInt64().ShouldBe(reversalId);
+        history[0].GetProperty("paidById").GetInt32().ShouldNotBe(staff.Id);
+
+        var balances = await db.MoneyAccounts.IgnoreQueryFilters().Where(a => accounts.Contains(a.Id)).ToDictionaryAsync(a => a.Id, Token);
+        balances[accounts[0]].Balance.ShouldBe(100m);
+        balances[accounts[1]].Balance.ShouldBe(25m);
+        var expense = await db.Expenses.IgnoreQueryFilters().SingleAsync(Token);
+        expense.PayrollRunId.ShouldBe(runId);
+        expense.SignedAmount.ShouldBe(100m);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Employee_advance_is_reversible_only_before_any_salary_deduction(bool useWallet)
+    {
+        using var owner = await OwnerClientAsync();
+        var setup = await ArrangeAsync(openingCash: 0m);
+        var accounts = await EnableLedgerAsync(setup, wallets: useWallet);
+        long accountId = accounts[useWallet ? 1 : 0];
+        long? shiftId = useWallet ? null : setup.ShiftId;
+        using var funded = await SendAsync(owner, "/api/v1/cashbox/deposits", "advance-fund",
+            new { AccountId = accountId, ShiftId = shiftId, Amount = 100m, Reason = "Fund advances" });
+        funded.StatusCode.ShouldBe(HttpStatusCode.Created);
+
+        await using var scope = CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var staff = new User
+        {
+            FullName = "Advance Staff", UserName = "advance-staff", UserType = UserType.DesktopStaff, BranchId = setup.BranchId,
+        };
+        db.Users.Add(staff);
+        await db.SaveChangesAsync(Token);
+
+        using var registered = await SendAsync(owner, "/api/v1/employees", "advance-employee",
+            new { UserId = staff.Id, EffectiveMonth = "2026-01-01", MonthlySalary = 2000m, PayDay = 31 });
+        registered.StatusCode.ShouldBe(HttpStatusCode.Created);
+        int employeeId = (await BodyAsync(registered)).GetProperty("id").GetInt32();
+        string url = $"/api/v1/employees/{employeeId}/advances";
+        var request = new { AccountId = accountId, ShiftId = shiftId, Amount = 25m, Reason = "Employee advance" };
+        using var tooMuch = await SendAsync(owner, url, "advance-overdraft", request with { Amount = 101m });
+        tooMuch.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        (await CodeAsync(tooMuch)).ShouldBe("finance_insufficient_funds");
+
+        using var created = await SendAsync(owner, url, "advance-create", request);
+        created.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var advance = await BodyAsync(created);
+        long id = advance.GetProperty("id").GetInt64();
+        long originalId = advance.GetProperty("transactionId").GetInt64();
+        using var replay = await SendAsync(owner, url, "advance-create", request);
+        replay.StatusCode.ShouldBe(HttpStatusCode.Created);
+        (await BodyAsync(replay)).GetProperty("id").GetInt64().ShouldBe(id);
+
+        var reversalRequest = new { ShiftId = shiftId, Reason = "Funds returned" };
+        using var reversed = await SendAsync(owner, $"{url}/{id}/reverse", "advance-reverse", reversalRequest);
+        reversed.StatusCode.ShouldBe(HttpStatusCode.Created);
+        long reversalId = (await BodyAsync(reversed)).GetProperty("transactionId").GetInt64();
+        using var duplicate = await SendAsync(owner, $"{url}/{id}/reverse", "advance-duplicate", reversalRequest);
+        duplicate.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        (await CodeAsync(duplicate)).ShouldBe("advance_already_reversed");
+
+        using var retained = await SendAsync(owner, url, "advance-retained", request with { Amount = 30m });
+        retained.StatusCode.ShouldBe(HttpStatusCode.Created);
+        long retainedId = (await BodyAsync(retained)).GetProperty("id").GetInt64();
+        var term = await db.SalaryTerms.IgnoreQueryFilters().SingleAsync(t => t.EmployeeId == employeeId, Token);
+        var month = new DateOnly(2026, 1, 1);
+        var run = new PayrollRun
+        {
+            BranchId = setup.BranchId, EmployeeId = employeeId, SalaryTermId = term.Id, SalaryMonth = month,
+            DueDate = PayrollRules.DueDate(month, term.PayDay), EmployeeNameSnapshot = staff.FullName, GrossSalary = 2000m,
+            AdvanceDeducted = 10m, NetPayable = 1990m, Number = "ADVANCE-TEST", ApprovedAtUtc = Factory.Clock.UtcNow,
+            ApprovedById = term.CreatedById,
+        };
+        db.PayrollRuns.Add(run);
+        await db.SaveChangesAsync(Token);
+        db.AdvanceDeductions.Add(new AdvanceDeduction
+        {
+            BranchId = setup.BranchId, PayrollRunId = run.Id, AdvanceId = retainedId, EmployeeId = employeeId, Amount = 10m,
+        });
+        await db.SaveChangesAsync(Token);
+        using var denied = await SendAsync(owner, $"{url}/{retainedId}/reverse", "advance-deducted", reversalRequest);
+        denied.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        (await CodeAsync(denied)).ShouldBe("advance_has_deductions");
+
+        using var history = await owner.GetAsync(url, Token);
+        history.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var rows = (await BodyAsync(history)).EnumerateArray().ToArray();
+        rows.Select(a => a.GetProperty("outstanding").GetDecimal()).ShouldBe(new[] { 20m, 0m });
+        rows[1].GetProperty("reversalTransactionId").GetInt64().ShouldBe(reversalId);
+        var entries = await db.MoneyEntries.IgnoreQueryFilters().Where(e => e.TransactionId == originalId || e.TransactionId == reversalId)
+            .OrderBy(e => e.Id).ToListAsync(Token);
+        entries.Select(e => e.SignedAmount).ShouldBe(new[] { -25m, 25m });
+        entries.ShouldAllBe(e => e.AccountId == accountId && e.ShiftId == shiftId);
+        (await db.MoneyAccounts.IgnoreQueryFilters().SingleAsync(a => a.Id == accountId, Token)).Balance.ShouldBe(70m);
+        (await db.Expenses.IgnoreQueryFilters().AnyAsync(Token)).ShouldBeFalse();
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

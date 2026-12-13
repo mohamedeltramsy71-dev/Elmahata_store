@@ -57,6 +57,11 @@ public static class DependencyInjection
         services.AddScoped<ExpenseCategoryService>();
         services.AddScoped<ExpenseService>();
         services.AddScoped<ExpenseReader>();
+        services.AddScoped<EmployeeService>();
+        services.AddScoped<EmployeeAdvanceService>();
+        services.AddScoped<PayrollService>();
+        services.AddScoped<PayrollPaymentService>();
+        services.AddScoped<EmployeeStatementService>();
         services.AddScoped<PaymentMoneyPosting>();
         services.AddScoped<ISaleInvoiceLock, SaleInvoiceLock>();
         services.AddScoped<IDocumentNumberService, DocumentNumberService>();

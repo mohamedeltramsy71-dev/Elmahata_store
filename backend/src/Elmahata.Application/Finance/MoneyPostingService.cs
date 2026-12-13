@@ -175,8 +175,99 @@ public sealed class MoneyPostingService(
         return Result<MoneyTransaction>.Success(header);
     }
 
+    internal async Task<Result<MoneyTransaction>> PostAdvanceAsync(int branchId, int employeeId, AccountRoute route,
+        decimal amount, string reason, CancellationToken token)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(amount);
+        var batch = await PrepareAsync(branchId, "Employees.Advance", [route], token, employeeId);
+        if (batch.Employee is not { IsActive: true })
+        {
+            return Result<MoneyTransaction>.Failure(Error.Conflict("الموظف غير نشط.", "employee_inactive"));
+        }
+
+        var plan = FinanceRules.Movement(branchId, batch.Target(route), -amount);
+        var header = await WriteAsync(batch, plan, MoneyTransactionKind.EmployeeAdvance, reason, token);
+        return Result<MoneyTransaction>.Success(header);
+    }
+
+    internal async Task<Result<MoneyTransaction>> ReverseAdvanceAsync(EmployeeAdvance advance, long? shiftId,
+        string reason, CancellationToken token)
+    {
+        var original = await db.MoneyTransactions.AsNoTracking().SingleOrDefaultAsync(t =>
+            t.BranchId == advance.BranchId && t.Id == advance.MoneyTransactionId
+            && t.Kind == MoneyTransactionKind.EmployeeAdvance, token);
+        var entries = await db.MoneyEntries.AsNoTracking()
+            .Where(e => e.BranchId == advance.BranchId && e.TransactionId == advance.MoneyTransactionId)
+            .Select(e => new PlannedEntry(e.AccountId, e.ShiftId, e.Role, e.SignedAmount, e.BalanceAfter)).ToListAsync(token);
+        if (original is null || entries.Count != 1 || entries[0].Role != EntryRole.Payment
+            || entries[0].SignedAmount != -advance.Amount)
+        {
+            return Result<MoneyTransaction>.Failure(Error.Conflict("قيد السلفة الأصلي غير متسق.", "finance_original_inconsistent"));
+        }
+
+        var route = new AccountRoute(entries[0].AccountId, shiftId);
+        var batch = await PrepareAsync(advance.BranchId, "Employees.ReverseAdvance", [route], token, advance.EmployeeId);
+        if (await db.MoneyTransactions.AnyAsync(t => t.BranchId == advance.BranchId && t.ReversalOfId == original.Id, token))
+        {
+            return Result<MoneyTransaction>.Failure(Error.Conflict("تم عكس السلفة بالفعل.", "advance_already_reversed"));
+        }
+
+        // Deductions are relevant across branches, including after an employee transfer.
+        if (await db.AdvanceDeductions.IgnoreQueryFilters().AnyAsync(d => d.AdvanceId == advance.Id, token))
+        {
+            return Result<MoneyTransaction>.Failure(Error.Conflict("السلفة مرتبطة بخصم مرتب وتحتاج إلى تسوية.", "advance_has_deductions"));
+        }
+
+        var plan = FinanceRules.Reverse(PostingPlan.FromRecordedEntries(advance.BranchId, entries), batch.Target(route));
+        var header = await WriteAsync(batch, plan, MoneyTransactionKind.Reversal, reason, token, original.Id, reference: original.Number);
+        return Result<MoneyTransaction>.Success(header);
+    }
+
+    internal async Task<Result<MoneyTransaction>> PostPayrollPaymentAsync(PayrollRun run, AccountRoute route,
+        decimal amount, string reason, CancellationToken token)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(amount);
+        var batch = await PrepareAsync(run.BranchId, "Payroll.Pay", [route], token, run.EmployeeId);
+        var paid = await db.PayrollPayments.Where(p => p.BranchId == run.BranchId && p.PayrollRunId == run.Id
+                && !db.MoneyTransactions.Any(t => t.BranchId == p.BranchId && t.ReversalOfId == p.MoneyTransactionId))
+            .SumAsync(p => (decimal?)p.Amount, token) ?? 0m;
+        if (amount > run.NetPayable - paid)
+        {
+            return Result<MoneyTransaction>.Failure(Error.Conflict("قيمة الدفعة تتجاوز باقي المرتب.", "payroll_payment_exceeds_remaining"));
+        }
+
+        var plan = FinanceRules.Movement(run.BranchId, batch.Target(route), -amount);
+        var header = await WriteAsync(batch, plan, MoneyTransactionKind.PayrollPayment, reason, token, reference: run.Number);
+        return Result<MoneyTransaction>.Success(header);
+    }
+
+    internal async Task<Result<MoneyTransaction>> ReversePayrollPaymentAsync(PayrollRun run, PayrollPayment payment,
+        long? shiftId, string reason, CancellationToken token)
+    {
+        var original = await db.MoneyTransactions.AsNoTracking().SingleOrDefaultAsync(t =>
+            t.BranchId == run.BranchId && t.Id == payment.MoneyTransactionId && t.Kind == MoneyTransactionKind.PayrollPayment, token);
+        var entries = await db.MoneyEntries.AsNoTracking()
+            .Where(e => e.BranchId == run.BranchId && e.TransactionId == payment.MoneyTransactionId)
+            .Select(e => new PlannedEntry(e.AccountId, e.ShiftId, e.Role, e.SignedAmount, e.BalanceAfter)).ToListAsync(token);
+        if (original is null || entries.Count != 1 || entries[0].Role != EntryRole.Payment || entries[0].SignedAmount != -payment.Amount)
+        {
+            return Result<MoneyTransaction>.Failure(Error.Conflict("قيد صرف المرتب الأصلي غير متسق.", "finance_original_inconsistent"));
+        }
+
+        var route = new AccountRoute(entries[0].AccountId, shiftId);
+        var batch = await PrepareAsync(run.BranchId, "Payroll.ReversePayment", [route], token, run.EmployeeId);
+        if (await db.MoneyTransactions.AnyAsync(t => t.BranchId == run.BranchId && t.ReversalOfId == original.Id, token))
+        {
+            return Result<MoneyTransaction>.Failure(Error.Conflict("تم عكس الدفعة بالفعل.", "payroll_payment_already_reversed"));
+        }
+
+        var plan = FinanceRules.Reverse(PostingPlan.FromRecordedEntries(run.BranchId, entries), batch.Target(route));
+        var header = await WriteAsync(batch, plan, MoneyTransactionKind.Reversal, reason, token, original.Id, reference: original.Number);
+        return Result<MoneyTransaction>.Success(header);
+    }
+
     private async Task<LockedBatch> PrepareAsync(int branchId, string permission,
-        AccountRoute[] routes, CancellationToken token)
+        AccountRoute[] routes, CancellationToken token, int? employeeId = null)
     {
         var transaction = db.Database.CurrentTransaction
             ?? throw new InvalidOperationException("Posting requires the caller's transaction.");
@@ -217,6 +308,7 @@ public sealed class MoneyPostingService(
             throw new InvalidOperationException("Finance is not active for this branch.");
         }
 
+        var employee = employeeId is int idToLock ? await locks.EmployeeAsync(idToLock, token) : null;
         var accounts = await locks.AccountsAsync(branchId, routes.Select(r => r.AccountId), token);
         var walletMethods = accounts.Values.Where(a => a.Kind == AccountKind.Wallet)
             .Select(a => a.PaymentMethodId ?? 0).Distinct().ToArray();
@@ -243,7 +335,7 @@ public sealed class MoneyPostingService(
             }
         }
 
-        return new(transaction.TransactionId, branchId, userId, now, accounts, shiftRows);
+        return new(transaction.TransactionId, branchId, userId, now, accounts, shiftRows, employee);
     }
 
     private async Task<MoneyTransaction> WriteAsync(LockedBatch batch, PostingPlan plan,
@@ -360,7 +452,7 @@ public sealed class MoneyPostingService(
     }
 
     private sealed record LockedBatch(Guid TransactionId, int BranchId, int UserId, DateTime AtUtc,
-        IReadOnlyDictionary<long, MoneyAccount> Accounts, IReadOnlyDictionary<long, ShiftSnapshot> Shifts)
+        IReadOnlyDictionary<long, MoneyAccount> Accounts, IReadOnlyDictionary<long, ShiftSnapshot> Shifts, Employee? Employee)
     {
         public PostingTarget Target(AccountRoute route)
         {
