@@ -64,13 +64,13 @@ internal sealed class FinanceConfigurations :
     {
         builder.ToTable(table =>
         {
-            table.HasCheckConstraint("CK_MoneyTransactions_Kind", "[Kind] BETWEEN 1 AND 12");
+            table.HasCheckConstraint("CK_MoneyTransactions_Kind", "[Kind] BETWEEN 1 AND 13");
             table.HasCheckConstraint("CK_MoneyTransactions_Source", """
                 ([Kind] = 5 AND [CustomerPaymentId] IS NOT NULL AND [SupplierPaymentId] IS NULL AND [SourceEvent] IS NULL)
                 OR ([Kind] = 6 AND [CustomerPaymentId] IS NULL AND [SupplierPaymentId] IS NOT NULL AND [SourceEvent] IS NOT NULL AND [SourceEvent] IN (1, 2))
                 OR ([Kind] NOT IN (5, 6) AND [CustomerPaymentId] IS NULL AND [SupplierPaymentId] IS NULL AND [SourceEvent] IS NULL)
                 """);
-            table.HasCheckConstraint("CK_MoneyTransactions_Reversal", "[ReversalOfId] IS NULL OR ([ReversalOfId] <> [Id] AND [Kind] IN (5, 6, 11))");
+            table.HasCheckConstraint("CK_MoneyTransactions_Reversal", "[ReversalOfId] IS NULL OR ([ReversalOfId] <> [Id] AND [Kind] IN (5, 6, 11, 13))");
             table.HasCheckConstraint("CK_MoneyTransactions_Number", "[Number] IS NULL OR LEN([Number]) > 0");
         });
         builder.Property(x => x.Number).HasMaxLength(40);

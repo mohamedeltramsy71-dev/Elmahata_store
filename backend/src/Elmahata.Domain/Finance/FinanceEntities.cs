@@ -6,6 +6,7 @@ public enum MoneyTransactionKind
 {
     Opening = 1, Deposit, Withdrawal, Transfer, CustomerPayment, SupplierPayment,
     DirectExpense, EmployeeAdvance, PayrollPayment, CountAdjustment, Reversal, FeeRefund,
+    CarrierSettlement = 13,
 }
 
 public enum SupplierMoneyEvent { Posted = 1, Voided = 2 }

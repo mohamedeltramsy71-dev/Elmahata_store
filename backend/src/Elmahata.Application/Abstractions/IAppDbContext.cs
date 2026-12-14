@@ -1,4 +1,4 @@
-﻿using Elmahata.Domain.Activity;
+using Elmahata.Domain.Activity;
 using Elmahata.Domain.Branches;
 using Elmahata.Domain.Catalog;
 using Elmahata.Domain.Customers;
@@ -14,6 +14,7 @@ using Elmahata.Domain.Promotions;
 using Elmahata.Domain.Purchasing;
 using Elmahata.Domain.Sales;
 using Elmahata.Domain.Settings;
+using Elmahata.Domain.Shipping;
 using Elmahata.Domain.Shifts;
 using Elmahata.Domain.Suppliers;
 using Elmahata.Domain.Terminals;
@@ -26,6 +27,19 @@ namespace Elmahata.Application.Abstractions;
 /// <summary>The database as seen by application services.</summary>
 public interface IAppDbContext
 {
+    DbSet<ShippingCompany> ShippingCompanies { get; }
+    DbSet<Governorate> Governorates { get; }
+    DbSet<ShippingRate> ShippingRates { get; }
+    DbSet<ShippingOrder> ShippingOrders { get; }
+    DbSet<ShippingEvent> ShippingEvents { get; }
+    DbSet<ShipmentReturn> ShipmentReturns { get; }
+    DbSet<ShipmentReturnLine> ShipmentReturnLines { get; }
+    DbSet<ShippingCustomerEffect> ShippingCustomerEffects { get; }
+    DbSet<CarrierBranchBalance> CarrierBranchBalances { get; }
+    DbSet<CarrierEntry> CarrierEntries { get; }
+    DbSet<CarrierSettlement> CarrierSettlements { get; }
+    DbSet<CarrierSettlementAllocation> CarrierAllocations { get; }
+
     DbSet<Promotion> Promotions { get; }
     DbSet<PromotionVersion> PromotionVersions { get; }
     DbSet<PromotionTarget> PromotionTargets { get; }

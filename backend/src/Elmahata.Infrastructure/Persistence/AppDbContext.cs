@@ -1,4 +1,4 @@
-﻿using Elmahata.Application.Abstractions;
+using Elmahata.Application.Abstractions;
 using Elmahata.Domain.Activity;
 using Elmahata.Domain.Branches;
 using Elmahata.Domain.Catalog;
@@ -15,6 +15,7 @@ using Elmahata.Domain.Promotions;
 using Elmahata.Domain.Purchasing;
 using Elmahata.Domain.Sales;
 using Elmahata.Domain.Settings;
+using Elmahata.Domain.Shipping;
 using Elmahata.Domain.Shifts;
 using Elmahata.Domain.Suppliers;
 using Elmahata.Domain.Terminals;
@@ -32,6 +33,19 @@ public sealed class AppDbContext : DbContext, IAppDbContext
     {
         _currentUser = currentUser;
     }
+
+    public DbSet<ShippingCompany> ShippingCompanies => Set<ShippingCompany>();
+    public DbSet<Governorate> Governorates => Set<Governorate>();
+    public DbSet<ShippingRate> ShippingRates => Set<ShippingRate>();
+    public DbSet<ShippingOrder> ShippingOrders => Set<ShippingOrder>();
+    public DbSet<ShippingEvent> ShippingEvents => Set<ShippingEvent>();
+    public DbSet<ShipmentReturn> ShipmentReturns => Set<ShipmentReturn>();
+    public DbSet<ShipmentReturnLine> ShipmentReturnLines => Set<ShipmentReturnLine>();
+    public DbSet<ShippingCustomerEffect> ShippingCustomerEffects => Set<ShippingCustomerEffect>();
+    public DbSet<CarrierBranchBalance> CarrierBranchBalances => Set<CarrierBranchBalance>();
+    public DbSet<CarrierEntry> CarrierEntries => Set<CarrierEntry>();
+    public DbSet<CarrierSettlement> CarrierSettlements => Set<CarrierSettlement>();
+    public DbSet<CarrierSettlementAllocation> CarrierAllocations => Set<CarrierSettlementAllocation>();
 
     public DbSet<Promotion> Promotions => Set<Promotion>();
     public DbSet<PromotionVersion> PromotionVersions => Set<PromotionVersion>();
@@ -222,6 +236,29 @@ public sealed class AppDbContext : DbContext, IAppDbContext
         ApplySalesFilters(modelBuilder);
         ApplyFinanceFilters(modelBuilder);
         ApplyPromotionFilters(modelBuilder);
+        ApplyShippingFilters(modelBuilder);
+    }
+
+    private void ApplyShippingFilters(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<ShippingOrder>().HasQueryFilter(
+            row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
+        modelBuilder.Entity<ShippingEvent>().HasQueryFilter(
+            row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
+        modelBuilder.Entity<ShipmentReturn>().HasQueryFilter(
+            row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
+        modelBuilder.Entity<ShipmentReturnLine>().HasQueryFilter(
+            row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
+        modelBuilder.Entity<ShippingCustomerEffect>().HasQueryFilter(
+            row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
+        modelBuilder.Entity<CarrierBranchBalance>().HasQueryFilter(
+            row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
+        modelBuilder.Entity<CarrierEntry>().HasQueryFilter(
+            row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
+        modelBuilder.Entity<CarrierSettlement>().HasQueryFilter(
+            row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
+        modelBuilder.Entity<CarrierSettlementAllocation>().HasQueryFilter(
+            row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
     }
 
     private void ApplyPromotionFilters(ModelBuilder modelBuilder)
