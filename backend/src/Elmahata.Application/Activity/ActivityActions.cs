@@ -79,6 +79,9 @@ public static class ActivityActions
     public const string ImportApplied = "Import.Applied";
     public const string PaymentMethodCreated = "PaymentMethod.Created";
     public const string PaymentMethodUpdated = "PaymentMethod.Updated";
+    public const string ShippingRatePublished = "ShippingRate.Published";
+    public const string ShippingRateSuperseded = "ShippingRate.Superseded";
+    public const string ShippingRateStopped = "ShippingRate.Stopped";
     public const string ShippingCompanyCreated = "ShippingCompany.Created";
     public const string ShippingCompanyUpdated = "ShippingCompany.Updated";
     public const string SupplierCreated = "Supplier.Created";
