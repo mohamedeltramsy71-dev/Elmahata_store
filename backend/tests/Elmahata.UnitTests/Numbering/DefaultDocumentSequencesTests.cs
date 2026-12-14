@@ -1,4 +1,4 @@
-﻿using Elmahata.Application.Numbering;
+using Elmahata.Application.Numbering;
 using Elmahata.Domain.Numbering;
 using Shouldly;
 
@@ -40,5 +40,7 @@ public class DefaultDocumentSequencesTests
         DefaultDocumentSequences.Prefixes[DocumentType.PayrollRun].ShouldBe("PAY");
         ((int)DocumentType.MoneyTransaction).ShouldBe(12);
         ((int)DocumentType.PayrollRun).ShouldBe(13);
+        ((int)DocumentType.CarrierSettlement).ShouldBe(14);
+        DefaultDocumentSequences.Prefixes[DocumentType.CarrierSettlement].ShouldBe("CS");
     }
 }

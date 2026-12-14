@@ -1,4 +1,4 @@
-﻿using Elmahata.Domain.Numbering;
+using Elmahata.Domain.Numbering;
 
 namespace Elmahata.Application.Numbering;
 
@@ -29,6 +29,7 @@ public static class DefaultDocumentSequences
             [DocumentType.CustomerPayment] = "CP",
             [DocumentType.MoneyTransaction] = "MT",
             [DocumentType.PayrollRun] = "PAY",
+            [DocumentType.CarrierSettlement] = "CS",
         };
 
     public static IReadOnlyList<DocumentSequence> Create(int branchId) =>

@@ -1,4 +1,4 @@
-﻿using Elmahata.Application.Abstractions;
+using Elmahata.Application.Abstractions;
 using Elmahata.Application.Authorization;
 using Elmahata.Application.Finance;
 using Elmahata.Application.Numbering;
@@ -60,6 +60,7 @@ public sealed class DatabaseSeeder
 
         await AddMissingPrintProfilesAsync(branch.Id, cancellationToken);
         await AddMissingSequencesAsync(cancellationToken);
+        await AddMissingGovernoratesAsync(cancellationToken);
         await AddMissingExpenseCategoriesAsync(cancellationToken);
         await AddStarterAttributesAsync(cancellationToken);
         await AddPaymentMethodsAsync(cancellationToken);
@@ -215,6 +216,12 @@ public sealed class DatabaseSeeder
 
         _context.ExpenseCategories.AddRange(branches.SelectMany(DefaultExpenseCategories.Create)
             .Where(category => !present.Contains((category.BranchId, category.SystemKind))));
+    }
+
+    private async Task AddMissingGovernoratesAsync(CancellationToken cancellationToken)
+    {
+        var existingCodes = await _context.Governorates.Select(row => row.Code).ToListAsync(cancellationToken);
+        _context.Governorates.AddRange(DefaultGovernorates.Missing(existingCodes));
     }
 
     // Every branch gets the sequences it lacks. An existing one keeps the last number it reached.

@@ -1,4 +1,4 @@
-﻿using Elmahata.Application.Abstractions;
+using Elmahata.Application.Abstractions;
 using Elmahata.Application.Authorization;
 using Elmahata.Application.Numbering;
 using Elmahata.Domain.Branches;
@@ -29,6 +29,39 @@ public class DatabaseSeederTests : DatabaseTest
     public DatabaseSeederTests(ApiFactory factory)
         : base(factory)
     {
+    }
+
+    [Fact]
+    public async Task Shipping_seed_repairs_defaults_and_preserves_local_changes()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await SeedAsync(token);
+        await using var scope = CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var cairo = await db.Governorates.SingleAsync(row => row.Code == "CAIRO", token);
+        cairo.IsActive = false;
+        var settlement = await db.DocumentSequences.SingleAsync(row => row.DocType == DocumentType.CarrierSettlement, token);
+        settlement.LastNumber = 7;
+        db.Branches.Add(new Branch { Name = "Second shipping branch" });
+        await db.SaveChangesAsync(token);
+        await db.Governorates.Where(row => row.Code == "ASWAN").ExecuteDeleteAsync(token);
+
+        await SeedAsync(token);
+        await SeedAsync(token);
+        db.ChangeTracker.Clear();
+
+        (await db.Governorates.CountAsync(token)).ShouldBe(27);
+        (await db.Governorates.SingleAsync(row => row.Code == "CAIRO", token)).IsActive.ShouldBeFalse();
+        var numbers = await db.DocumentSequences.Where(row => row.DocType == DocumentType.CarrierSettlement)
+            .OrderBy(row => row.BranchId).ToListAsync(token);
+        numbers.ShouldAllBe(row => row.Prefix == "CS" && row.Year == 0);
+        numbers.Select(row => row.LastNumber).ShouldBe(new long[] { 7, 0 });
+
+        (await CashierHasAsync("CarrierSettlements.Create", token)).ShouldBeFalse();
+        var permission = await db.Permissions.SingleAsync(row => row.Code == "ShippingOrders.AssignRefusalLoss", token);
+        permission.IsOwnerOnly.ShouldBeTrue();
+        (await db.RolePermissions.AnyAsync(link => link.Role.Name == SystemRoles.Owner
+            && link.Permission.Code == "CarrierSettlements.Reverse", token)).ShouldBeTrue();
     }
 
     [Fact]

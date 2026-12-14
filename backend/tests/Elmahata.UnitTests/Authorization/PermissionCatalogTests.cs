@@ -1,4 +1,4 @@
-﻿using Elmahata.Application.Authorization;
+using Elmahata.Application.Authorization;
 using Elmahata.Domain.Identity;
 using Shouldly;
 
@@ -19,8 +19,8 @@ public class PermissionCatalogTests
     {
         var all = PermissionCatalog.All;
 
-        all.Count(permission => permission.Scope == PermissionScope.Desktop).ShouldBe(142);
-        all.Count(permission => permission.Scope == PermissionScope.Web).ShouldBe(40);
+        all.Count(permission => permission.Scope == PermissionScope.Desktop).ShouldBe(148);
+        all.Count(permission => permission.Scope == PermissionScope.Web).ShouldBe(41);
     }
 
     [Fact]
@@ -40,6 +40,7 @@ public class PermissionCatalogTests
             "Sales.SellBelowMinPrice",
             "Sales.SellBeyondStock",
             "Imports.Run",
+            "ShippingOrders.AssignRefusalLoss",
             "Suppliers.ViewIdentity",
             "SupplierAccounts.Adjust",
         ];
