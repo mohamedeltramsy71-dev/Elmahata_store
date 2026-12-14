@@ -22,6 +22,7 @@ using Elmahata.API.Users;
 using Elmahata.API.Versioning;
 using Elmahata.Application.Authentication;
 using Elmahata.Application.Promotions;
+using Elmahata.Application.Shipping;
 using Elmahata.Infrastructure;
 using Microsoft.AspNetCore.Mvc.ApplicationModels;
 
@@ -54,6 +55,7 @@ builder.Services.AddPaymentMethods();
 builder.Services.AddSuppliers();
 builder.Services.AddPurchasing();
 builder.Services.AddSales();
+builder.Services.AddScoped<ShippingDirectory>();
 builder.Services.AddScoped<CampaignCatalog>();
 builder.Services.AddScoped<PromotionCampaignService>();
 builder.Services.AddScoped<PromotionQuoteService>();
