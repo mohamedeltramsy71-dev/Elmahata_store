@@ -72,6 +72,8 @@
 | كشف الشركة | `GET /shipping-companies/{id}/statement`، `POST /shipping-settlements/preview` و`POST /shipping-settlements` و`POST /shipping-settlements/{id}/reverse` | رصيد افتتاحي، مستحقات وتكلفة وتوريدات ومدفوعات ومقاصات، والباقي لكل فاتورة. المبلغ المقترح قابل للمراجعة قبل الاعتماد |
 | التقارير | `GET /reports/shipping` مع `/export/xlsx` و`/export/pdf` و`/print` | قيد النقل، مسلّم غير مسوّى، مرفوض ينتظر العودة، خسائر وصافي حركة كل شركة. الإيصال الموجه للعميل يخفي بيانات التسوية الداخلية |
 
+في C1، يستخدم دليل الشركات `GET /api/v1/shipping-companies` مع `search` و`page` و`pageSize` و`includeInactive`. يعيد `GET /api/v1/shipping-companies/{id}` بيانات الشركة حتى بعد إيقافها. الإضافة بـ `POST`، والتعديل أو الإيقاف وإعادة التفعيل بـ `PUT` مع `rowVersion` من آخر قراءة. يعيد `GET /api/v1/governorates` المحافظات المفعّلة، ويتيح `includeInactive=true` عرض الدليل الكامل. قراءة الدليلين تحتاج صلاحية `ShippingCompanies.View`.
+
 ## ٦. حالات اختبار للإقفال
 
 1. عميل عليه دين قديم ٢٠٠ ج وطلب جديد متبقيه ٧٦٠ ج على المندوب. شاشة التحصيل العام تتيح ٢٠٠ فقط. بعد التسليم تظل الـ٢٠٠ كما هي.

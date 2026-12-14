@@ -28,6 +28,7 @@ public static class ActivityEntityTypes
     public const string StockCount = "StockCount";
     public const string ImportBatch = "ImportBatch";
     public const string PaymentMethod = "PaymentMethod";
+    public const string ShippingCompany = "ShippingCompany";
     public const string Supplier = "Supplier";
     public const string PurchaseInvoice = "PurchaseInvoice";
     public const string PurchaseReturn = "PurchaseReturn";
