@@ -1,5 +1,6 @@
 using Elmahata.Domain.Inventory;
 using Elmahata.Domain.Sales;
+using Elmahata.Domain.Shipping;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 
@@ -30,7 +31,7 @@ internal sealed class SalesConfigurations :
                 AND [DueAtPosting] = [Total] - [PaidAtPosting] - [ExchangeOffsetAtPosting] - [UsedAccountCreditAtPosting]
                 """);
             table.HasCheckConstraint("CK_SaleInvoices_Customer", "[CustomerId] IS NOT NULL OR ([IsDelivery] = 0 AND [DueAtPosting] = 0 AND [UsedAccountCreditAtPosting] = 0)");
-            table.HasCheckConstraint("CK_SaleInvoices_Delivery", "[IsDelivery] = 1 OR [DeliveryFee] = 0");
+            table.HasCheckConstraint("CK_SaleInvoices_Delivery", "[IsDelivery] = 1 OR ([DeliveryFee] = 0 AND [ShippingRateId] IS NULL)");
             table.HasCheckConstraint("CK_SaleInvoices_Discount", """
                 ([DiscountSource] IS NULL AND [DiscountMode] IS NULL AND [DiscountInput] IS NULL AND [InvoiceDiscountTotal] = 0)
                 OR ([DiscountSource] IS NOT NULL AND [DiscountSource] IN (1, 2)
@@ -64,6 +65,8 @@ internal sealed class SalesConfigurations :
         builder.HasOne(invoice => invoice.Shift).WithMany()
             .HasForeignKey(invoice => new { invoice.ShiftId, invoice.BranchId })
             .HasPrincipalKey(shift => new { shift.Id, shift.BranchId }).OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne<ShippingRate>().WithMany().HasForeignKey(invoice => invoice.ShippingRateId)
+            .OnDelete(DeleteBehavior.Restrict);
         builder.HasOne(invoice => invoice.Customer).WithMany()
             .HasForeignKey(invoice => invoice.CustomerId).OnDelete(DeleteBehavior.Restrict);
     }

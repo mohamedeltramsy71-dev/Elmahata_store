@@ -1,3 +1,5 @@
+using Elmahata.Application.Shipping;
+
 namespace Elmahata.Application.Sales;
 
 public sealed record CashierItem(
@@ -42,4 +44,5 @@ public sealed record SalePreview(
     decimal DeliveryFee,
     decimal Total,
     bool CanOverrideMinimum,
-    string? QuoteFingerprint = null);
+    string? QuoteFingerprint = null,
+    ShippingQuote? Shipping = null);

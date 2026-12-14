@@ -1,6 +1,7 @@
 using Elmahata.Application.Abstractions;
 using Elmahata.Application.Catalog;
 using Elmahata.Application.Common;
+using Elmahata.Application.Shipping;
 using Elmahata.Application.Stock;
 using Elmahata.Domain.Sales;
 using Microsoft.EntityFrameworkCore;
@@ -23,13 +24,14 @@ public sealed class SalePreviewService
     private readonly CatalogAccess _access;
     private readonly CashierStockReader _stock;
     private readonly CashierPromotionPricing _pricing;
+    private readonly ShippingQuoteService _shipping;
 
     public SalePreviewService(
         IAppDbContext context,
         StockBranchResolver branches,
         VariantLookupReader catalog,
         CatalogAccess access,
-        CashierStockReader stock, CashierPromotionPricing pricing)
+        CashierStockReader stock, CashierPromotionPricing pricing, ShippingQuoteService shipping)
     {
         _context = context;
         _branches = branches;
@@ -37,6 +39,7 @@ public sealed class SalePreviewService
         _access = access;
         _stock = stock;
         _pricing = pricing;
+        _shipping = shipping;
     }
 
     public async Task<Result<SalePreview>> PreviewAsync(SalePreviewRequest request, CancellationToken cancellationToken)
@@ -70,6 +73,13 @@ public sealed class SalePreviewService
             return Result<SalePreview>.Failure(Error.Validation("التوصيل يحتاج إلى عميل معروف."));
         }
 
+        var shipping = await _shipping.ForSaleAsync(branch.Value, request.IsDelivery, request.Shipping,
+            lockForPosting: false, cancellationToken);
+        if (shipping.IsFailure)
+        {
+            return Result<SalePreview>.Failure(shipping.Error);
+        }
+
         var ids = lines.Select(line => line.VariantId).Distinct().ToArray();
         var variants = await _catalog.Sellable().Where(variant => ids.Contains(variant.Id))
             .Select(variant => new PreviewVariant(
@@ -91,7 +101,7 @@ public sealed class SalePreviewService
             return new CashierPriceInput(variant.Id, line.Quantity, variant.SalePrice, variant.MinimumSalePrice, line.ChargedUnitPrice);
         }).ToArray();
         var priced = await _pricing.QuoteAsync(branch.Value, request.CustomerId, inputs, request.DiscountInput,
-            request.DiscountMode, request.DeliveryFee, catalogChanged: false, lockedIds: null, cancellationToken);
+            request.DiscountMode, shipping.Value.Quote?.Amount ?? 0m, catalogChanged: false, lockedIds: null, cancellationToken);
         if (priced.IsFailure)
         {
             return Result<SalePreview>.Failure(priced.Error);
@@ -123,7 +133,7 @@ public sealed class SalePreviewService
 
         return Result<SalePreview>.Success(new(
             branch.Value, request.CustomerId, resultLines, pricing.GrossGoods, pricing.LineDiscountTotal,
-            pricing.InvoiceDiscountTotal, pricing.GoodsNet, pricing.DeliveryFee, pricing.Total, canOverride, quote.Fingerprint));
+            pricing.InvoiceDiscountTotal, pricing.GoodsNet, pricing.DeliveryFee, pricing.Total, canOverride, quote.Fingerprint, shipping.Value.Quote));
     }
 
     private async Task<bool> SelectedUnitsMatchAsync(

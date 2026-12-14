@@ -4,6 +4,7 @@ using Elmahata.Application.Activity;
 using Elmahata.Application.Catalog;
 using Elmahata.Application.Common;
 using Elmahata.Application.Numbering;
+using Elmahata.Application.Shipping;
 using Elmahata.Application.Stock;
 using Elmahata.Domain.Catalog;
 using Elmahata.Domain.Customers;
@@ -39,6 +40,7 @@ public sealed class SalePostingService
     private readonly SaleRefundWriter _refunds;
     private readonly IDocumentNumberService _numbers;
     private readonly CashierPromotionPricing _pricing;
+    private readonly ShippingQuoteService _shipping;
 
     public SalePostingService(
         IAppDbContext context,
@@ -52,7 +54,7 @@ public sealed class SalePostingService
         IStockService stock,
         SalePostingPayments payments,
         SaleRefundWriter refunds,
-        IDocumentNumberService numbers, CashierPromotionPricing pricing)
+        IDocumentNumberService numbers, CashierPromotionPricing pricing, ShippingQuoteService shipping)
     {
         _context = context;
         _user = user;
@@ -67,6 +69,7 @@ public sealed class SalePostingService
         _refunds = refunds;
         _numbers = numbers;
         _pricing = pricing;
+        _shipping = shipping;
     }
 
     public Task<Result<SalePostingResult>> PostAsync(PostSaleRequest request, CancellationToken cancellationToken) =>
@@ -125,6 +128,19 @@ public sealed class SalePostingService
             return Fail(StockErrors.VariantNotFound);
         }
 
+        var shipping = exchange?.Shipping;
+        if (exchange is null)
+        {
+            var resolved = await _shipping.ForSaleAsync(shift.BranchId, request.Delivery is not null,
+                request.Delivery?.Shipping, lockForPosting: true, cancellationToken);
+            if (resolved.IsFailure)
+            {
+                return Fail(resolved.Error);
+            }
+
+            shipping = resolved.Value.Quote;
+        }
+
         var campaignIds = exchange?.LockedCampaignIds ??
             await _pricing.LockAsync(shift.BranchId, ids, original: null, cancellationToken);
         bool catalogChanged = lines.Any(line => variants[line.VariantId].SalePrice != line.ExpectedCatalogUnitPrice);
@@ -140,7 +156,7 @@ public sealed class SalePostingService
             return new CashierPriceInput(variant.Id, line.Quantity, variant.SalePrice, variant.MinSalePrice, manual);
         }).ToArray();
         var priced = await _pricing.QuoteAsync(shift.BranchId, request.CustomerId, priceInputs, request.DiscountInput,
-            request.DiscountMode, request.Delivery?.Fee ?? 0m, catalogChanged, campaignIds, cancellationToken);
+            request.DiscountMode, shipping?.Amount ?? 0m, catalogChanged, campaignIds, cancellationToken);
         if (priced.IsFailure)
         {
             return Fail(priced.Error);
@@ -152,9 +168,10 @@ public sealed class SalePostingService
         bool changedQuote = request.ExpectedQuoteFingerprint is { } expected
             ? !string.Equals(expected, quote.Fingerprint, StringComparison.Ordinal)
             : quote.Promotions.Length > 0;
-        if (catalogChanged || changedQuote || request.ExpectedTotal != pricing.Total)
+        bool changedShipping = shipping is not null && shipping.RateId != request.Delivery?.Shipping?.ExpectedRateId;
+        if (catalogChanged || changedQuote || changedShipping || request.ExpectedTotal != pricing.Total)
         {
-            return Result<SalePostingResult>.Success(SalePostingResult.Reprice(quote));
+            return Result<SalePostingResult>.Success(SalePostingResult.Reprice(quote, shipping));
         }
 
         string? priceReason = Clean(request.PriceOverrideReason);
@@ -226,7 +243,7 @@ public sealed class SalePostingService
             return Fail(refundError);
         }
 
-        var invoice = BuildInvoice(request, cashier, shift, customer, pricing, settlement, priceReason);
+        var invoice = BuildInvoice(request, cashier, shift, customer, pricing, settlement, priceReason, shipping);
         foreach (var line in details.Value)
         {
             invoice.Lines.Add(line.Entity);
@@ -290,6 +307,7 @@ public sealed class SalePostingService
                 invoice.Number,
                 invoice.Total,
                 invoice.DueAtPosting,
+                invoice.ShippingRateId,
                 BelowMinimumLines = details.Value.Where(line => line.Entity.BelowMinimumReason != null)
                     .Select(line => line.Entity.LineNo).ToArray(),
             },
@@ -442,7 +460,8 @@ public sealed class SalePostingService
         Customer? customer,
         SalePricing pricing,
         InvoiceSettlement settlement,
-        string? priceReason)
+        string? priceReason,
+        ShippingQuote? shipping)
     {
         var delivery = request.Delivery;
         return new SaleInvoice
@@ -451,7 +470,7 @@ public sealed class SalePostingService
             Number = $"TMP-{Guid.NewGuid():N}"[..20],
             BranchId = shift.BranchId,
             ShiftId = shift.Id,
-            PostedAtUtc = _clock.UtcNow,
+            PostedAtUtc = shipping?.QuotedAtUtc ?? _clock.UtcNow,
             PostedById = cashier,
             CustomerId = customer?.Id,
             CustomerNameSnapshot = customer?.FullName,
@@ -473,7 +492,8 @@ public sealed class SalePostingService
             IsDelivery = delivery is not null,
             RecipientName = Clean(delivery?.RecipientName),
             RecipientPhone = Clean(delivery?.RecipientPhone),
-            Governorate = Clean(delivery?.Governorate),
+            Governorate = shipping?.GovernorateName,
+            ShippingRateId = shipping?.RateId,
             City = Clean(delivery?.City),
             Address = Clean(delivery?.Address),
             PostalCode = Clean(delivery?.PostalCode),
@@ -531,7 +551,7 @@ public sealed class SalePostingService
         invoice.Status, invoice.GoodsNet, invoice.DeliveryFee, invoice.Total, invoice.PaidAtPosting, invoice.DueAtPosting,
         invoice.UsedAccountCreditAtPosting, receipts.Select(receipt => new PostedSalePayment(
             receipt.Id, receipt.Number, receipt.PaymentMethodId, receipt.PaymentMethodNameSnapshot,
-            receipt.PaymentMethodKindSnapshot, receipt.Amount)).ToArray());
+            receipt.PaymentMethodKindSnapshot, receipt.Amount)).ToArray(), invoice.ShippingRateId);
 
     private static string? Clean(string? text) => string.IsNullOrWhiteSpace(text) ? null : text.Trim();
 

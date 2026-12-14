@@ -45,6 +45,7 @@ public sealed class ShippingUpgradeTests(ApiFactory factory) : DatabaseTest(fact
             invoice.IsDelivery.ShouldBeTrue();
             invoice.DueAtPosting.ShouldBe(120m);
             invoice.DeliveryFee.ShouldBe(20m);
+            invoice.ShippingRateId.ShouldBeNull();
             (await db.CustomerBranchBalances.SingleAsync(token)).Balance.ShouldBe(120m);
             var entry = await db.CustomerEntries.SingleAsync(token);
             entry.Kind.ShouldBe(CustomerEntryKind.Sale);
@@ -97,15 +98,16 @@ public sealed class ShippingUpgradeTests(ApiFactory factory) : DatabaseTest(fact
             Channel = PromotionChannel.Web, BranchId = branch.Id, WebOrderKey = webOrderKey,
             PricedAtUtc = now, QuoteFingerprint = new string('A', 64), GoodsGross = 100m, GoodsNet = 100m, Total = 100m,
         };
-        db.AddRange(invoice, balance, webPrice);
+        long invoiceId = await LegacySaleInvoices.SeedAsync(db, invoice, token);
+        db.AddRange(balance, webPrice);
         await db.SaveChangesAsync(token);
 
         // The old ledger table has no ShippingEffectId column.
         await db.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO dbo.CustomerEntries
                 (BranchId, CustomerId, Kind, SignedAmount, BalanceAfter, SaleInvoiceId, OccurredAtUtc, CreatedById)
-            VALUES ({branch.Id}, {customer.Id}, 1, 120, 120, {invoice.Id}, {now}, {user.Id});
+            VALUES ({branch.Id}, {customer.Id}, 1, 120, 120, {invoiceId}, {now}, {user.Id});
             """, token);
-        return (invoice.Id, webOrderKey);
+        return (invoiceId, webOrderKey);
     }
 }

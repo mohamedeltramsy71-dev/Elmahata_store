@@ -43,8 +43,10 @@ public sealed class PromotionsUpgradeTests(ApiFactory factory) : DatabaseTest(fa
             long invoiceId = await SeedHistoryAsync(db, Factory.Clock.UtcNow, token);
             var reader = new SaleDocumentReader(db, new SettingsReader(db, currentUser),
                 new TerminalPrinterReader(db), new PrintProfileReader(db));
-            var before = await db.SaleInvoices.AsNoTracking().Include(invoice => invoice.Lines)
-                .SingleAsync(invoice => invoice.Id == invoiceId, token);
+            var before = await db.SaleInvoices.Where(invoice => invoice.Id == invoiceId)
+                .Select(invoice => new { invoice.Number, invoice.Total, invoice.PaidAtPosting }).SingleAsync(token);
+            var beforeNet = await db.SaleInvoiceLines.Where(line => line.InvoiceId == invoiceId)
+                .Select(line => line.NetAmount).SingleAsync(token);
 
             await db.Database.MigrateAsync(token);
             db.ChangeTracker.Clear();
@@ -52,7 +54,7 @@ public sealed class PromotionsUpgradeTests(ApiFactory factory) : DatabaseTest(fa
             after.Invoice.Number.ShouldBe(before.Number);
             after.Total.ShouldBe(before.Total);
             after.Paid.ShouldBe(before.PaidAtPosting);
-            after.Lines.Single().NetAmount.ShouldBe(before.Lines.Single().NetAmount);
+            after.Lines.Single().NetAmount.ShouldBe(beforeNet);
             after.Total.ShouldBe(180m);
             (await db.SaleReturnLines.SingleAsync(token)).NetRefund.ShouldBe(90m);
             (await db.MoneyEntries.SingleAsync(token)).SignedAmount.ShouldBe(500m);
@@ -97,28 +99,28 @@ public sealed class PromotionsUpgradeTests(ApiFactory factory) : DatabaseTest(fa
             Number = "SI-2026-0001", BranchId = branch.Id, ShiftId = shift.Id, PostedById = user.Id,
             PostedAtUtc = now, CreatedAtUtc = now, GrossGoods = 200m, LineDiscountTotal = 20m, GoodsNet = 180m, Total = 180m, PaidAtPosting = 180m,
         };
+        long invoiceId = await LegacySaleInvoices.SeedAsync(db, invoice, token);
         var line = new SaleInvoiceLine
         {
-            LineNo = 1, Quantity = 2, VariantId = variant.Id, CatalogUnitPrice = 100m, ChargedUnitPrice = 90m,
+            InvoiceId = invoiceId, LineNo = 1, Quantity = 2, VariantId = variant.Id, CatalogUnitPrice = 100m, ChargedUnitPrice = 90m,
             GrossAmount = 200m, LineDiscount = 20m, NetAmount = 180m, ProductNameSnapshot = variant.Product.Name,
             VariantLabelSnapshot = variant.DisplayName, MinimumUnitPriceSnapshot = 80m, ReturnAllowed = true,
         };
-        invoice.Lines.Add(line);
-        db.SaleInvoices.Add(invoice);
+        db.SaleInvoiceLines.Add(line);
         await db.SaveChangesAsync(token);
 
         var returned = new SaleReturn
         {
             Number = "SR-2026-0001", BranchId = branch.Id, ShiftId = shift.Id, PostedById = user.Id,
-            OriginalInvoiceId = invoice.Id, PostedAtUtc = now, CreatedAtUtc = now, GoodsRefund = 90m, TotalCredit = 90m, Reason = "Legacy return",
+            OriginalInvoiceId = invoiceId, PostedAtUtc = now, CreatedAtUtc = now, GoodsRefund = 90m, TotalCredit = 90m, Reason = "Legacy return",
         };
         returned.Lines.Add(new SaleReturnLine
         {
-            OriginalInvoiceId = invoice.Id, OriginalSaleLineId = line.Id, Quantity = 1,
+            OriginalInvoiceId = invoiceId, OriginalSaleLineId = line.Id, Quantity = 1,
             NetRefund = 90m, Disposition = SaleReturnDisposition.Sellable, Reason = "Legacy return",
         });
         db.SaleReturns.Add(returned);
         await db.SaveChangesAsync(token);
-        return invoice.Id;
+        return invoiceId;
     }
 }
