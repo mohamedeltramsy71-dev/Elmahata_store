@@ -2,6 +2,7 @@ using Elmahata.Domain.Branches;
 using Elmahata.Domain.Common;
 using Elmahata.Domain.Finance;
 using Elmahata.Domain.Promotions;
+using Elmahata.Domain.Shipping;
 using Elmahata.Infrastructure.Persistence;
 using Elmahata.IntegrationTests.Support;
 using Microsoft.Data.SqlClient;
@@ -22,6 +23,7 @@ public class FinanceProtectionTests : DatabaseTest
     [Theory]
     [InlineData(typeof(MoneyEntry), 9)]
     [InlineData(typeof(BenefitEvent), 7)]
+    [InlineData(typeof(CarrierEntry), 5)]
     public async Task Runtime_grants_allow_inserts_and_protect_history_tables(Type historyType, int expectedCount)
     {
         var token = TestContext.Current.CancellationToken;
@@ -46,10 +48,18 @@ public class FinanceProtectionTests : DatabaseTest
         string grant = lines.Single(s => s == "GRANT SELECT, INSERT, UPDATE, DELETE ON SCHEMA::[dbo] TO [$(AppLogin)];");
         command.CommandText = grant.Replace("$(AppLogin)", "FinanceProbe", StringComparison.Ordinal);
         await command.ExecuteNonQueryAsync(token);
+        const string denyPrefix = "DENY UPDATE, DELETE ON OBJECT::[dbo].";
+        const string denySuffix = " TO [$(AppLogin)];";
+        var denials = lines.Where(line => line.StartsWith(denyPrefix, StringComparison.Ordinal)
+            && line.EndsWith(denySuffix, StringComparison.Ordinal)).ToArray();
         foreach (string table in tables)
         {
-            var deny = lines.Single(s => s == $"DENY UPDATE, DELETE ON OBJECT::[dbo].[{table}] TO [$(AppLogin)];");
-            command.CommandText = deny.Replace("$(AppLogin)", "FinanceProbe", StringComparison.Ordinal);
+            denials.Count(line => line == $"{denyPrefix}[{table}]{denySuffix}").ShouldBe(1, table);
+        }
+
+        foreach (string denial in denials)
+        {
+            command.CommandText = denial.Replace("$(AppLogin)", "FinanceProbe", StringComparison.Ordinal);
             await command.ExecuteNonQueryAsync(token);
         }
 
@@ -61,11 +71,12 @@ public class FinanceProtectionTests : DatabaseTest
             REVERT;
             """;
         var name = command.Parameters.Add("@name", System.Data.SqlDbType.NVarChar, 260);
-        foreach (string table in tables.Append("MoneyAccounts"))
+        string[] mutableTables = ["MoneyAccounts", "ShippingOrders", "CarrierBranchBalances"];
+        foreach (string table in tables.Concat(mutableTables))
         {
             name.Value = "dbo." + table;
             var actual = await command.ExecuteScalarAsync(token);
-            actual.ShouldBe(table == "MoneyAccounts" ? 7 : 1, table);
+            actual.ShouldBe(mutableTables.Contains(table) ? 7 : 1, table);
         }
 
         await tx.RollbackAsync(token);

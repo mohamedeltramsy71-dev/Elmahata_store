@@ -22,6 +22,7 @@
     <Using Include="Xunit" />
     <EmbeddedResource Include="../../../docs/deploy/sql/01-app-login.sql" LogicalName="RuntimeLogin.sql" />
     <EmbeddedResource Include="../../../docs/deploy/sql/02-group5-finance-reconcile.sql" LogicalName="FinanceReconcile.sql" />
+    <EmbeddedResource Include="../../../docs/deploy/sql/04-group7-shipping-reconcile.sql" LogicalName="ShippingReconcile.sql" />
   </ItemGroup>
 
   <ItemGroup>

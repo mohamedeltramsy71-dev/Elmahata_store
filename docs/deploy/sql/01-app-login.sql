@@ -1,8 +1,8 @@
 /*
   Creates the runtime login of the API with the minimum permissions, and forbids it from
-  changing or deleting append-only ledgers including the finance and payroll history.
+  changing or deleting append-only ledgers including finance, payroll, and shipping history.
 
-  Run it AFTER the migrations (including AddFinancePayrollSchema),
+  Run it AFTER the migrations (including AddShippingSettlementSchema),
   with an account that can create logins.
   No secret lives in this file: the names and the password come from sqlcmd variables.
 
@@ -74,6 +74,14 @@ DENY UPDATE, DELETE ON OBJECT::[dbo].[BenefitEvents] TO [$(AppLogin)];
 DENY UPDATE, DELETE ON OBJECT::[dbo].[WebPriceReturns] TO [$(AppLogin)];
 GO
 
+-- Group 7 shipment and carrier history is append only.
+DENY UPDATE, DELETE ON OBJECT::[dbo].[ShippingEvents] TO [$(AppLogin)];
+DENY UPDATE, DELETE ON OBJECT::[dbo].[ShippingCustomerEffects] TO [$(AppLogin)];
+DENY UPDATE, DELETE ON OBJECT::[dbo].[CarrierEntries] TO [$(AppLogin)];
+DENY UPDATE, DELETE ON OBJECT::[dbo].[CarrierSettlements] TO [$(AppLogin)];
+DENY UPDATE, DELETE ON OBJECT::[dbo].[CarrierAllocations] TO [$(AppLogin)];
+GO
+
 -- Check that the result is what we meant.
 EXECUTE AS USER = N'$(AppLogin)';
 SELECT
@@ -111,7 +119,12 @@ FROM (VALUES
     (N'PriceLines'),
     (N'DiscountAllocations'),
     (N'BenefitEvents'),
-    (N'WebPriceReturns')
+    (N'WebPriceReturns'),
+    (N'ShippingEvents'),
+    (N'ShippingCustomerEffects'),
+    (N'CarrierEntries'),
+    (N'CarrierSettlements'),
+    (N'CarrierAllocations')
 ) AS history(HistoryTable);
 REVERT;
 GO
