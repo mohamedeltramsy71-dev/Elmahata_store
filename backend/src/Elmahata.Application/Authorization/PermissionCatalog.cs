@@ -1,4 +1,4 @@
-﻿using Elmahata.Domain.Identity;
+using Elmahata.Domain.Identity;
 using static Elmahata.Domain.Identity.PermissionAction;
 
 namespace Elmahata.Application.Authorization;
@@ -76,6 +76,12 @@ public static class PermissionCatalog
         .. Screen(Desktop, "Shipping", "ShippingRates", "أسعار الشحن", View, Update),
         .. Screen(Desktop, "Shipping", "ShippingOrders", "الشحنات", View, Update, Approve),
 
+        Custom("Shipping", "ShippingOrders", "ConfirmCollection", "إثبات التحصيل عند التسليم"),
+        Custom("Shipping", "ShippingOrders", "AssignRefusalLoss", "تحديد من يتحمل تكلفة رفض الشحنة", ownerOnly: true),
+        .. Screen(Desktop, "Shipping", "CarrierSettlements", "تسويات شركات الشحن", Create),
+        Custom("Shipping", "CarrierSettlements", "Reverse", "عكس تسوية شركة الشحن"),
+        .. Screen(Desktop, "Shipping", "CarrierStatements", "كشوف شركات الشحن", View, Export),
+
         .. Screen(Desktop, "Finance", "Cashbox", "الخزنة", View, Create),
         .. Screen(Desktop, "Finance", "Expenses", "المصاريف", Crud),
         .. Screen(Desktop, "Finance", "Employees", "مرتبات الموظفين", Crud),
@@ -118,6 +124,7 @@ public static class PermissionCatalog
         .. Screen(Web, "Website", "Videos", "الفيديوهات", Crud),
         .. Screen(Web, "Website", "WebOrders", "طلبات الموقع", View, Update, Approve),
         .. Screen(Web, "Website", "Deliveries", "التوصيل", View, Approve),
+        new("Deliveries.ConfirmCollection", Web, "Website", "Deliveries", Special, "إثبات التحصيل عند تسليم طلب الموقع"),
         .. Screen(Web, "Website", "Reviews", "التقييمات", View, Delete),
     ];
 

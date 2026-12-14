@@ -49,6 +49,7 @@ public static class DependencyInjection
         services.AddScoped<ICustomerBalanceLock, CustomerBalanceLock>();
         services.AddScoped<IShiftRowLock, ShiftRowLock>();
         services.AddScoped<IFinanceRowLocks, FinanceRowLocks>();
+        services.AddScoped<IShippingRowLocks, ShippingRowLocks>();
         services.AddScoped<MoneyPostingService>();
         services.AddScoped<FinanceActivationService>();
         services.AddScoped<DrawerReconciliation>();
