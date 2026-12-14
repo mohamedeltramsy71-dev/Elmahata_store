@@ -42,17 +42,22 @@ internal sealed class CustomerLedgerConfigurations :
         builder.ToTable(table =>
         {
             table.HasCheckConstraint("CK_CustomerEntries_Source", """
-                ([Kind] = 1 AND [SignedAmount] > 0 AND [SaleInvoiceId] IS NOT NULL
-                    AND [SaleReturnId] IS NULL AND [PaymentId] IS NULL AND [CancellationId] IS NULL AND [ReversalOfEntryId] IS NULL)
-                OR ([Kind] = 3 AND [SignedAmount] < 0 AND [SaleReturnId] IS NOT NULL
-                    AND [SaleInvoiceId] IS NULL AND [PaymentId] IS NULL AND [CancellationId] IS NULL AND [ReversalOfEntryId] IS NULL)
-                OR (([Kind] = 2 AND [SignedAmount] < 0 OR [Kind] = 4 AND [SignedAmount] > 0)
-                    AND [PaymentId] IS NOT NULL AND [SaleInvoiceId] IS NULL AND [SaleReturnId] IS NULL
-                    AND [CancellationId] IS NULL AND [ReversalOfEntryId] IS NULL)
-                OR ([Kind] = 5 AND [SignedAmount] <> 0 AND [ReversalOfEntryId] IS NOT NULL
-                    AND [ReversalOfEntryId] <> [Id] AND [SaleInvoiceId] IS NULL AND [SaleReturnId] IS NULL
-                    AND (([PaymentId] IS NULL AND [CancellationId] IS NOT NULL)
-                      OR ([PaymentId] IS NOT NULL AND [CancellationId] IS NULL)))
+                ([ShippingEffectId] IS NULL AND (
+                    ([Kind] = 1 AND [SignedAmount] > 0 AND [SaleInvoiceId] IS NOT NULL
+                        AND [SaleReturnId] IS NULL AND [PaymentId] IS NULL AND [CancellationId] IS NULL AND [ReversalOfEntryId] IS NULL)
+                    OR ([Kind] = 3 AND [SignedAmount] < 0 AND [SaleReturnId] IS NOT NULL
+                        AND [SaleInvoiceId] IS NULL AND [PaymentId] IS NULL AND [CancellationId] IS NULL AND [ReversalOfEntryId] IS NULL)
+                    OR (([Kind] = 2 AND [SignedAmount] < 0 OR [Kind] = 4 AND [SignedAmount] > 0)
+                        AND [PaymentId] IS NOT NULL AND [SaleInvoiceId] IS NULL AND [SaleReturnId] IS NULL
+                        AND [CancellationId] IS NULL AND [ReversalOfEntryId] IS NULL)
+                    OR ([Kind] = 5 AND [SignedAmount] <> 0 AND [ReversalOfEntryId] IS NOT NULL
+                        AND [ReversalOfEntryId] <> [Id] AND [SaleInvoiceId] IS NULL AND [SaleReturnId] IS NULL
+                        AND (([PaymentId] IS NULL AND [CancellationId] IS NOT NULL)
+                          OR ([PaymentId] IS NOT NULL AND [CancellationId] IS NULL)))
+                ))
+                OR ([ShippingEffectId] IS NOT NULL AND [SaleInvoiceId] IS NULL AND [SaleReturnId] IS NULL
+                    AND [PaymentId] IS NULL AND [CancellationId] IS NULL AND [ReversalOfEntryId] IS NULL
+                    AND (([Kind] = 6 AND [SignedAmount] < 0) OR ([Kind] IN (7, 8) AND [SignedAmount] > 0)))
                 """);
         });
 
@@ -61,6 +66,7 @@ internal sealed class CustomerLedgerConfigurations :
         builder.HasIndex(entry => entry.SaleReturnId).IsUnique().HasFilter("[SaleReturnId] IS NOT NULL");
         builder.HasIndex(entry => entry.PaymentId).IsUnique().HasFilter("[PaymentId] IS NOT NULL");
         builder.HasIndex(entry => entry.CancellationId).IsUnique().HasFilter("[CancellationId] IS NOT NULL");
+        builder.HasIndex(entry => entry.ShippingEffectId).IsUnique().HasFilter("[ShippingEffectId] IS NOT NULL");
         builder.HasIndex(entry => entry.ReversalOfEntryId).IsUnique().HasFilter("[ReversalOfEntryId] IS NOT NULL");
 
         builder.HasOne(entry => entry.BranchBalance).WithMany()
@@ -79,6 +85,10 @@ internal sealed class CustomerLedgerConfigurations :
         builder.HasOne(entry => entry.Cancellation).WithMany()
             .HasForeignKey(entry => new { entry.CancellationId, entry.BranchId })
             .HasPrincipalKey(source => new { source.Id, source.BranchId }).OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne(entry => entry.ShippingEffect).WithMany()
+            .HasForeignKey(entry => new { entry.ShippingEffectId, entry.CustomerId, entry.BranchId })
+            .HasPrincipalKey(effect => new { effect.Id, effect.CustomerId, effect.BranchId })
+            .OnDelete(DeleteBehavior.Restrict);
         builder.HasOne(entry => entry.ReversalOfEntry).WithMany()
             .HasForeignKey(entry => new { entry.ReversalOfEntryId, entry.CustomerId, entry.BranchId })
             .HasPrincipalKey(entry => new { entry.Id, entry.CustomerId, entry.BranchId }).OnDelete(DeleteBehavior.Restrict);

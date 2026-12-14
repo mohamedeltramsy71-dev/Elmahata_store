@@ -1,6 +1,7 @@
 using Elmahata.Domain.Common;
 using Elmahata.Domain.Identity;
 using Elmahata.Domain.Sales;
+using Elmahata.Domain.Shipping;
 
 namespace Elmahata.Domain.Customers;
 
@@ -42,6 +43,9 @@ public class CustomerEntry : IBranchOwned, IAppendOnly
     public long? CancellationId { get; init; }
 
     public SaleCancellation? Cancellation { get; init; }
+
+    public long? ShippingEffectId { get; init; }
+    public ShippingCustomerEffect? ShippingEffect { get; init; }
 
     public long? ReversalOfEntryId { get; init; }
 

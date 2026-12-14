@@ -7,4 +7,7 @@ public enum CustomerEntryKind
     Return = 3,
     Refund = 4,
     Reversal = 5,
+    CodAssigned = 6,
+    CodReleased = 7,
+    RefusalCharge = 8,
 }

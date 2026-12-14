@@ -120,7 +120,7 @@ public class AuditInterceptorTests
             "Branch", "Brand", "Category", "Customer", "CustomerAccount", "CustomerPayment",
             "Exchange", "ImportBatch", "PaymentMethod", "PrintProfile", "Product", "ProductUnit",
             "ProductVariant", "PurchaseInvoice", "PurchaseReturn", "SaleInvoice", "SaleReturn",
-            "Shift", "StockCount", "Supplier", "SupplierIdentity", "SupplierPayment", "Terminal",
+            "Shift", "ShippingCompany", "StockCount", "Supplier", "SupplierIdentity", "SupplierPayment", "Terminal",
             "User", "VariantAttribute", "VariantAttributeValue",
         });
     }

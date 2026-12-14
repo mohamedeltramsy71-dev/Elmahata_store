@@ -781,6 +781,9 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                     b.Property<long?>("SaleReturnId")
                         .HasColumnType("bigint");
 
+                    b.Property<long?>("ShippingEffectId")
+                        .HasColumnType("bigint");
+
                     b.Property<decimal>("SignedAmount")
                         .HasPrecision(18, 2)
                         .HasColumnType("decimal(18,2)");
@@ -809,6 +812,10 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                         .IsUnique()
                         .HasFilter("[SaleReturnId] IS NOT NULL");
 
+                    b.HasIndex("ShippingEffectId")
+                        .IsUnique()
+                        .HasFilter("[ShippingEffectId] IS NOT NULL");
+
                     b.HasIndex("CancellationId", "BranchId");
 
                     b.HasIndex("CustomerId", "BranchId");
@@ -821,11 +828,13 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("ReversalOfEntryId", "CustomerId", "BranchId");
 
+                    b.HasIndex("ShippingEffectId", "CustomerId", "BranchId");
+
                     b.HasIndex("BranchId", "CustomerId", "OccurredAtUtc", "Id");
 
                     b.ToTable("CustomerEntries", t =>
                         {
-                            t.HasCheckConstraint("CK_CustomerEntries_Source", "([Kind] = 1 AND [SignedAmount] > 0 AND [SaleInvoiceId] IS NOT NULL\n    AND [SaleReturnId] IS NULL AND [PaymentId] IS NULL AND [CancellationId] IS NULL AND [ReversalOfEntryId] IS NULL)\nOR ([Kind] = 3 AND [SignedAmount] < 0 AND [SaleReturnId] IS NOT NULL\n    AND [SaleInvoiceId] IS NULL AND [PaymentId] IS NULL AND [CancellationId] IS NULL AND [ReversalOfEntryId] IS NULL)\nOR (([Kind] = 2 AND [SignedAmount] < 0 OR [Kind] = 4 AND [SignedAmount] > 0)\n    AND [PaymentId] IS NOT NULL AND [SaleInvoiceId] IS NULL AND [SaleReturnId] IS NULL\n    AND [CancellationId] IS NULL AND [ReversalOfEntryId] IS NULL)\nOR ([Kind] = 5 AND [SignedAmount] <> 0 AND [ReversalOfEntryId] IS NOT NULL\n    AND [ReversalOfEntryId] <> [Id] AND [SaleInvoiceId] IS NULL AND [SaleReturnId] IS NULL\n    AND (([PaymentId] IS NULL AND [CancellationId] IS NOT NULL)\n      OR ([PaymentId] IS NOT NULL AND [CancellationId] IS NULL)))");
+                            t.HasCheckConstraint("CK_CustomerEntries_Source", "([ShippingEffectId] IS NULL AND (\n    ([Kind] = 1 AND [SignedAmount] > 0 AND [SaleInvoiceId] IS NOT NULL\n        AND [SaleReturnId] IS NULL AND [PaymentId] IS NULL AND [CancellationId] IS NULL AND [ReversalOfEntryId] IS NULL)\n    OR ([Kind] = 3 AND [SignedAmount] < 0 AND [SaleReturnId] IS NOT NULL\n        AND [SaleInvoiceId] IS NULL AND [PaymentId] IS NULL AND [CancellationId] IS NULL AND [ReversalOfEntryId] IS NULL)\n    OR (([Kind] = 2 AND [SignedAmount] < 0 OR [Kind] = 4 AND [SignedAmount] > 0)\n        AND [PaymentId] IS NOT NULL AND [SaleInvoiceId] IS NULL AND [SaleReturnId] IS NULL\n        AND [CancellationId] IS NULL AND [ReversalOfEntryId] IS NULL)\n    OR ([Kind] = 5 AND [SignedAmount] <> 0 AND [ReversalOfEntryId] IS NOT NULL\n        AND [ReversalOfEntryId] <> [Id] AND [SaleInvoiceId] IS NULL AND [SaleReturnId] IS NULL\n        AND (([PaymentId] IS NULL AND [CancellationId] IS NOT NULL)\n          OR ([PaymentId] IS NOT NULL AND [CancellationId] IS NULL)))\n))\nOR ([ShippingEffectId] IS NOT NULL AND [SaleInvoiceId] IS NULL AND [SaleReturnId] IS NULL\n    AND [PaymentId] IS NULL AND [CancellationId] IS NULL AND [ReversalOfEntryId] IS NULL\n    AND (([Kind] = 6 AND [SignedAmount] < 0) OR ([Kind] IN (7, 8) AND [SignedAmount] > 0)))");
                         });
                 });
 
@@ -1436,11 +1445,11 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
 
                     b.ToTable("MoneyTransactions", t =>
                         {
-                            t.HasCheckConstraint("CK_MoneyTransactions_Kind", "[Kind] BETWEEN 1 AND 12");
+                            t.HasCheckConstraint("CK_MoneyTransactions_Kind", "[Kind] BETWEEN 1 AND 13");
 
                             t.HasCheckConstraint("CK_MoneyTransactions_Number", "[Number] IS NULL OR LEN([Number]) > 0");
 
-                            t.HasCheckConstraint("CK_MoneyTransactions_Reversal", "[ReversalOfId] IS NULL OR ([ReversalOfId] <> [Id] AND [Kind] IN (5, 6, 11))");
+                            t.HasCheckConstraint("CK_MoneyTransactions_Reversal", "[ReversalOfId] IS NULL OR ([ReversalOfId] <> [Id] AND [Kind] IN (5, 6, 11, 13))");
 
                             t.HasCheckConstraint("CK_MoneyTransactions_Source", "([Kind] = 5 AND [CustomerPaymentId] IS NOT NULL AND [SupplierPaymentId] IS NULL AND [SourceEvent] IS NULL)\nOR ([Kind] = 6 AND [CustomerPaymentId] IS NULL AND [SupplierPaymentId] IS NOT NULL AND [SourceEvent] IS NOT NULL AND [SourceEvent] IN (1, 2))\nOR ([Kind] NOT IN (5, 6) AND [CustomerPaymentId] IS NULL AND [SupplierPaymentId] IS NULL AND [SourceEvent] IS NULL)");
                         });
@@ -4619,6 +4628,816 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                     b.ToTable("Shifts");
                 });
 
+            modelBuilder.Entity("Elmahata.Domain.Shipping.CarrierBranchBalance", b =>
+                {
+                    b.Property<int>("CompanyId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("Balance")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("CompanyId", "BranchId");
+
+                    b.HasIndex("BranchId");
+
+                    b.ToTable("CarrierBranchBalances");
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Shipping.CarrierEntry", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("ActorId")
+                        .HasColumnType("int");
+
+                    b.Property<long?>("AllocationId")
+                        .HasColumnType("bigint");
+
+                    b.Property<decimal>("BalanceAfter")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("CompanyId")
+                        .HasColumnType("int");
+
+                    b.Property<byte>("Kind")
+                        .HasColumnType("tinyint");
+
+                    b.Property<DateTime>("OccurredAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<long?>("ReversalOfId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long?>("ShippingEventId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("ShippingOrderId")
+                        .HasColumnType("bigint");
+
+                    b.Property<decimal>("SignedAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ActorId");
+
+                    b.HasIndex("AllocationId")
+                        .IsUnique()
+                        .HasFilter("[AllocationId] IS NOT NULL");
+
+                    b.HasIndex("ReversalOfId")
+                        .IsUnique()
+                        .HasFilter("[ReversalOfId] IS NOT NULL");
+
+                    b.HasIndex("AllocationId", "ShippingOrderId");
+
+                    b.HasIndex("CompanyId", "BranchId");
+
+                    b.HasIndex("ReversalOfId", "ShippingOrderId");
+
+                    b.HasIndex("ShippingEventId", "Kind")
+                        .IsUnique()
+                        .HasFilter("[ShippingEventId] IS NOT NULL");
+
+                    b.HasIndex("ShippingOrderId", "Id");
+
+                    b.HasIndex("ShippingEventId", "ShippingOrderId", "BranchId");
+
+                    b.HasIndex("ShippingOrderId", "BranchId", "CompanyId");
+
+                    b.HasIndex("BranchId", "CompanyId", "OccurredAtUtc", "Id");
+
+                    b.ToTable("CarrierEntries", t =>
+                        {
+                            t.HasCheckConstraint("CK_CarrierEntries_Source", "(([Kind] = 1 AND [SignedAmount] > 0 OR [Kind] IN (2, 3) AND [SignedAmount] < 0)\n    AND [ShippingEventId] IS NOT NULL AND [AllocationId] IS NULL AND [ReversalOfId] IS NULL)\nOR ([Kind] IN (4, 5) AND [SignedAmount] <> 0 AND [ShippingEventId] IS NULL AND [AllocationId] IS NOT NULL\n    AND (([Kind] = 4 AND [ReversalOfId] IS NULL)\n        OR ([Kind] = 5 AND [ReversalOfId] IS NOT NULL AND [ReversalOfId] <> [Id])))");
+                        });
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Shipping.CarrierSettlement", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("ClientSettlementKey")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int>("CompanyId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("ExternalReference")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<long?>("MoneyTransactionId")
+                        .HasColumnType("bigint");
+
+                    b.Property<decimal>("NetAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<string>("Number")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<DateTime>("PostedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("PostedById")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<long?>("ReversalOfId")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("MoneyTransactionId")
+                        .IsUnique()
+                        .HasFilter("[MoneyTransactionId] IS NOT NULL");
+
+                    b.HasIndex("PostedById");
+
+                    b.HasIndex("ReversalOfId")
+                        .IsUnique()
+                        .HasFilter("[ReversalOfId] IS NOT NULL");
+
+                    b.HasIndex("BranchId", "ClientSettlementKey")
+                        .IsUnique();
+
+                    b.HasIndex("BranchId", "MoneyTransactionId");
+
+                    b.HasIndex("BranchId", "Number")
+                        .IsUnique();
+
+                    b.HasIndex("CompanyId", "BranchId");
+
+                    b.HasIndex("ReversalOfId", "BranchId", "CompanyId");
+
+                    b.HasIndex("BranchId", "CompanyId", "PostedAtUtc", "Id");
+
+                    b.ToTable("CarrierSettlements", t =>
+                        {
+                            t.HasCheckConstraint("CK_CarrierSettlements_Document", "LEN([Number]) > 0 AND [ClientSettlementKey] <> '00000000-0000-0000-0000-000000000000'\nAND ([ReversalOfId] IS NULL OR ([ReversalOfId] <> [Id] AND [Reason] IS NOT NULL AND LEN([Reason]) > 0))");
+
+                            t.HasCheckConstraint("CK_CarrierSettlements_Money", "([NetAmount] = 0 AND [MoneyTransactionId] IS NULL) OR ([NetAmount] <> 0 AND [MoneyTransactionId] IS NOT NULL)");
+                        });
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Shipping.CarrierSettlementAllocation", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<decimal>("AppliedAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("CompanyId")
+                        .HasColumnType("int");
+
+                    b.Property<long?>("OriginalAllocationId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("SettlementId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("ShippingOrderId")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("OriginalAllocationId")
+                        .IsUnique()
+                        .HasFilter("[OriginalAllocationId] IS NOT NULL");
+
+                    b.HasIndex("OriginalAllocationId", "ShippingOrderId");
+
+                    b.HasIndex("SettlementId", "ShippingOrderId")
+                        .IsUnique();
+
+                    b.HasIndex("SettlementId", "BranchId", "CompanyId");
+
+                    b.HasIndex("ShippingOrderId", "BranchId", "CompanyId");
+
+                    b.ToTable("CarrierAllocations", t =>
+                        {
+                            t.HasCheckConstraint("CK_CarrierAllocations_Amount", "[AppliedAmount] <> 0 AND ([OriginalAllocationId] IS NULL OR [OriginalAllocationId] <> [Id])");
+                        });
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Shipping.Governorate", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Code")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("NameAr")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Code")
+                        .IsUnique();
+
+                    b.ToTable("Governorates", t =>
+                        {
+                            t.HasCheckConstraint("CK_Governorates_Name", "LEN([Code]) > 0 AND LEN([NameAr]) > 0");
+                        });
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Shipping.ShipmentReturn", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("CostsConfirmedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("DecidedById")
+                        .HasColumnType("int");
+
+                    b.Property<byte?>("LossBearer")
+                        .HasColumnType("tinyint");
+
+                    b.Property<decimal?>("OutboundActual")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<DateTime?>("ReceivedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("ReceivedById")
+                        .HasColumnType("int");
+
+                    b.Property<long>("RefusalEventId")
+                        .HasColumnType("bigint");
+
+                    b.Property<decimal?>("ReturnActual")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<long?>("SaleReturnId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("ShippingOrderId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("WebCorrectionKey")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DecidedById");
+
+                    b.HasIndex("ReceivedById");
+
+                    b.HasIndex("SaleReturnId")
+                        .IsUnique()
+                        .HasFilter("[SaleReturnId] IS NOT NULL");
+
+                    b.HasIndex("ShippingOrderId")
+                        .IsUnique();
+
+                    b.HasIndex("SaleReturnId", "BranchId");
+
+                    b.HasIndex("ShippingOrderId", "BranchId");
+
+                    b.HasIndex("RefusalEventId", "ShippingOrderId", "BranchId");
+
+                    b.ToTable("ShipmentReturns", t =>
+                        {
+                            t.HasCheckConstraint("CK_ShipmentReturns_Correction", "LEN([Reason]) > 0 AND ([WebCorrectionKey] IS NULL OR LEN([WebCorrectionKey]) > 0)\nAND (([SaleReturnId] IS NULL AND [WebCorrectionKey] IS NULL)\n    OR (([SaleReturnId] IS NULL OR [WebCorrectionKey] IS NULL)\n    AND [ReceivedAtUtc] IS NOT NULL AND [CostsConfirmedAtUtc] IS NOT NULL AND [LossBearer] IS NOT NULL))");
+
+                            t.HasCheckConstraint("CK_ShipmentReturns_Costs", "([OutboundActual] IS NULL OR [OutboundActual] >= 0) AND ([ReturnActual] IS NULL OR [ReturnActual] >= 0)\nAND ([CostsConfirmedAtUtc] IS NULL OR ([OutboundActual] IS NOT NULL AND [ReturnActual] IS NOT NULL\n    AND [OutboundActual] + [ReturnActual] <= 9999999999999999.99))");
+
+                            t.HasCheckConstraint("CK_ShipmentReturns_Decision", "(([LossBearer] IS NULL AND [DecidedById] IS NULL)\n OR ([LossBearer] IS NOT NULL AND [LossBearer] IN (1, 2) AND [DecidedById] IS NOT NULL))\nAND (([ReceivedAtUtc] IS NULL AND [ReceivedById] IS NULL)\n  OR ([ReceivedAtUtc] IS NOT NULL AND [ReceivedById] IS NOT NULL))");
+                        });
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Shipping.ShipmentReturnLine", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("Disposition")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<long?>("PriceLineId")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("Quantity")
+                        .HasColumnType("int");
+
+                    b.Property<long>("ReturnId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long?>("SaleInvoiceLineId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long?>("SaleReturnLineId")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("SourceLineNo")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PriceLineId");
+
+                    b.HasIndex("SaleInvoiceLineId");
+
+                    b.HasIndex("SaleReturnLineId")
+                        .IsUnique()
+                        .HasFilter("[SaleReturnLineId] IS NOT NULL");
+
+                    b.HasIndex("ReturnId", "BranchId");
+
+                    b.HasIndex("SaleReturnLineId", "SaleInvoiceLineId");
+
+                    b.HasIndex("ReturnId", "SourceLineNo", "Disposition")
+                        .IsUnique();
+
+                    b.ToTable("ShipmentReturnLines", t =>
+                        {
+                            t.HasCheckConstraint("CK_ShipmentReturnLines_Source", "[SourceLineNo] > 0 AND [Quantity] > 0 AND [Disposition] IN (1, 2)\nAND (([SaleInvoiceLineId] IS NOT NULL AND [PriceLineId] IS NULL)\n    OR ([SaleInvoiceLineId] IS NULL AND [PriceLineId] IS NOT NULL AND [SaleReturnLineId] IS NULL))");
+                        });
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Shipping.ShippingCompany", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("ContactName")
+                        .HasMaxLength(160)
+                        .HasColumnType("nvarchar(160)");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("CreatedById")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("nvarchar(160)");
+
+                    b.Property<string>("NormalizedName")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("nvarchar(160)");
+
+                    b.Property<string>("Phone")
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<DateTime?>("UpdatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("UpdatedById")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("NormalizedName")
+                        .IsUnique();
+
+                    b.ToTable("ShippingCompanies", t =>
+                        {
+                            t.HasCheckConstraint("CK_ShippingCompanies_Name", "LEN([Name]) > 0 AND LEN([NormalizedName]) > 0");
+                        });
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Shipping.ShippingCustomerEffect", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("CreatedById")
+                        .HasColumnType("int");
+
+                    b.Property<int>("CustomerId")
+                        .HasColumnType("int");
+
+                    b.Property<long>("EventId")
+                        .HasColumnType("bigint");
+
+                    b.Property<byte>("Kind")
+                        .HasColumnType("tinyint");
+
+                    b.Property<long>("ShippingOrderId")
+                        .HasColumnType("bigint");
+
+                    b.Property<decimal>("SignedAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreatedById");
+
+                    b.HasIndex("ShippingOrderId", "Kind")
+                        .IsUnique();
+
+                    b.HasIndex("EventId", "ShippingOrderId", "BranchId");
+
+                    b.HasIndex("ShippingOrderId", "BranchId", "CustomerId");
+
+                    b.ToTable("ShippingCustomerEffects", t =>
+                        {
+                            t.HasCheckConstraint("CK_ShippingCustomerEffects_Kind", "([Kind] = 1 AND [SignedAmount] < 0) OR ([Kind] IN (2, 3) AND [SignedAmount] > 0)");
+                        });
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Shipping.ShippingEvent", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("ActorId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("EventKey")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<byte>("EventType")
+                        .HasColumnType("tinyint");
+
+                    b.Property<string>("ExternalReference")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<byte>("FromStatus")
+                        .HasColumnType("tinyint");
+
+                    b.Property<DateTime>("OccurredAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<long>("ShippingOrderId")
+                        .HasColumnType("bigint");
+
+                    b.Property<byte>("ToStatus")
+                        .HasColumnType("tinyint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ActorId");
+
+                    b.HasIndex("ShippingOrderId", "BranchId");
+
+                    b.HasIndex("ShippingOrderId", "EventKey")
+                        .IsUnique();
+
+                    b.HasIndex("ShippingOrderId", "EventType")
+                        .IsUnique()
+                        .HasFilter("[EventType] <> 8");
+
+                    b.ToTable("ShippingEvents", t =>
+                        {
+                            t.HasCheckConstraint("CK_ShippingEvents_Transition", "LEN([EventKey]) > 0 AND\n(([EventType] = 1 AND [FromStatus] = 0 AND [ToStatus] = 1)\n OR ([EventType] = 2 AND [FromStatus] = 1 AND [ToStatus] = 2)\n OR ([EventType] = 3 AND [FromStatus] = 1 AND [ToStatus] = 7)\n OR ([EventType] = 4 AND [FromStatus] = 2 AND [ToStatus] = 3)\n OR ([EventType] = 5 AND [FromStatus] = 2 AND [ToStatus] = 4)\n OR ([EventType] = 6 AND [FromStatus] = 4 AND [ToStatus] = 5)\n OR ([EventType] = 7 AND [FromStatus] = 5 AND [ToStatus] = 6)\n OR ([EventType] = 8 AND [FromStatus] = 2 AND [ToStatus] = 2)\n OR ([EventType] = 9 AND [FromStatus] IN (4, 5) AND [FromStatus] = [ToStatus]))");
+                        });
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Shipping.ShippingOrder", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("Address")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<int>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("City")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("nvarchar(120)");
+
+                    b.Property<decimal?>("CodCollected")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal>("CodExpected")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("CompanyId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("CompanyNameSnapshot")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("nvarchar(160)");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("CreatedById")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("CreditOffset")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("CustomerId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("DeliveredAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<decimal>("DeliveryFee")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTime?>("DispatchedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<decimal>("GoodsNet")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("GovernorateId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("GovernorateSnapshot")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<DateTime>("LastEventAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Number")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<decimal>("PaidAtDispatch")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<string>("PostalCode")
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<long?>("PriceDocumentId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("RateId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("RecipientName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<string>("RecipientPhone")
+                        .IsRequired()
+                        .HasMaxLength(30)
+                        .HasColumnType("nvarchar(30)");
+
+                    b.Property<DateTime?>("RefusedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("ReturnedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<long?>("SaleInvoiceId")
+                        .HasColumnType("bigint");
+
+                    b.Property<byte>("SourceKind")
+                        .HasColumnType("tinyint");
+
+                    b.Property<byte>("Status")
+                        .HasColumnType("tinyint");
+
+                    b.Property<decimal>("Total")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<string>("TrackingNo")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<Guid?>("WebOrderKey")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreatedById");
+
+                    b.HasIndex("CustomerId");
+
+                    b.HasIndex("PriceDocumentId")
+                        .IsUnique()
+                        .HasFilter("[PriceDocumentId] IS NOT NULL");
+
+                    b.HasIndex("SaleInvoiceId")
+                        .IsUnique()
+                        .HasFilter("[SaleInvoiceId] IS NOT NULL");
+
+                    b.HasIndex("WebOrderKey")
+                        .IsUnique()
+                        .HasFilter("[WebOrderKey] IS NOT NULL");
+
+                    b.HasIndex("BranchId", "Number")
+                        .IsUnique();
+
+                    b.HasIndex("CompanyId", "TrackingNo")
+                        .IsUnique()
+                        .HasFilter("[TrackingNo] IS NOT NULL");
+
+                    b.HasIndex("PriceDocumentId", "BranchId");
+
+                    b.HasIndex("SaleInvoiceId", "BranchId");
+
+                    b.HasIndex("RateId", "CompanyId", "GovernorateId");
+
+                    b.HasIndex("BranchId", "CompanyId", "Status", "CreatedAtUtc");
+
+                    b.ToTable("ShippingOrders", t =>
+                        {
+                            t.HasCheckConstraint("CK_ShippingOrders_Amounts", "[GoodsNet] >= 0 AND [DeliveryFee] >= 0 AND [PaidAtDispatch] >= 0 AND [CreditOffset] >= 0\nAND [Total] = [GoodsNet] + [DeliveryFee] AND [CodExpected] >= 0\nAND [CodExpected] = [Total] - [PaidAtDispatch] - [CreditOffset]");
+
+                            t.HasCheckConstraint("CK_ShippingOrders_Receipt", "LEN([Number]) > 0 AND LEN([RecipientName]) > 0 AND LEN([RecipientPhone]) > 0\nAND LEN([Address]) > 0 AND LEN([City]) > 0 AND LEN([GovernorateSnapshot]) > 0\nAND LEN([CompanyNameSnapshot]) > 0 AND ([TrackingNo] IS NULL OR LEN([TrackingNo]) > 0)");
+
+                            t.HasCheckConstraint("CK_ShippingOrders_Source", "([SourceKind] = 1 AND [SaleInvoiceId] IS NOT NULL AND [WebOrderKey] IS NULL AND [PriceDocumentId] IS NULL)\nOR ([SourceKind] = 2 AND [SaleInvoiceId] IS NULL AND [WebOrderKey] IS NOT NULL\n    AND [WebOrderKey] <> '00000000-0000-0000-0000-000000000000' AND [PriceDocumentId] IS NOT NULL)");
+
+                            t.HasCheckConstraint("CK_ShippingOrders_Status", "[Status] BETWEEN 1 AND 7\nAND (([Status] = 3 AND [DeliveredAtUtc] IS NOT NULL AND [CodCollected] IS NOT NULL\n        AND [CodCollected] = [CodExpected])\n    OR ([Status] <> 3 AND [DeliveredAtUtc] IS NULL AND [CodCollected] IS NULL))");
+                        });
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Shipping.ShippingRate", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("CompanyId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("CreatedById")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("EffectiveFromUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime?>("EffectiveToUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("GovernorateId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreatedById");
+
+                    b.HasIndex("GovernorateId");
+
+                    b.HasIndex("CompanyId", "GovernorateId")
+                        .IsUnique()
+                        .HasFilter("[EffectiveToUtc] IS NULL");
+
+                    b.HasIndex("CompanyId", "GovernorateId", "EffectiveFromUtc")
+                        .IsUnique();
+
+                    b.ToTable("ShippingRates", t =>
+                        {
+                            t.HasCheckConstraint("CK_ShippingRates_AmountPeriod", "[Amount] >= 0 AND ([EffectiveToUtc] IS NULL OR [EffectiveToUtc] > [EffectiveFromUtc])");
+                        });
+                });
+
             modelBuilder.Entity("Elmahata.Domain.Suppliers.Supplier", b =>
                 {
                     b.Property<int>("Id")
@@ -5074,6 +5893,12 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                         .HasPrincipalKey("Id", "CustomerId", "BranchId")
                         .OnDelete(DeleteBehavior.Restrict);
 
+                    b.HasOne("Elmahata.Domain.Shipping.ShippingCustomerEffect", "ShippingEffect")
+                        .WithMany()
+                        .HasForeignKey("ShippingEffectId", "CustomerId", "BranchId")
+                        .HasPrincipalKey("Id", "CustomerId", "BranchId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.Navigation("BranchBalance");
 
                     b.Navigation("Cancellation");
@@ -5087,6 +5912,8 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                     b.Navigation("SaleInvoice");
 
                     b.Navigation("SaleReturn");
+
+                    b.Navigation("ShippingEffect");
                 });
 
             modelBuilder.Entity("Elmahata.Domain.Customers.CustomerPasswordReset", b =>
@@ -6596,6 +7423,270 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                     b.Navigation("ClosedBy");
 
                     b.Navigation("Terminal");
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Shipping.CarrierBranchBalance", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Branches.Branch", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Shipping.ShippingCompany", null)
+                        .WithMany()
+                        .HasForeignKey("CompanyId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Shipping.CarrierEntry", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Identity.User", null)
+                        .WithMany()
+                        .HasForeignKey("ActorId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Shipping.CarrierSettlementAllocation", null)
+                        .WithMany()
+                        .HasForeignKey("AllocationId", "ShippingOrderId")
+                        .HasPrincipalKey("Id", "ShippingOrderId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Elmahata.Domain.Shipping.CarrierBranchBalance", null)
+                        .WithMany()
+                        .HasForeignKey("CompanyId", "BranchId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Shipping.CarrierEntry", null)
+                        .WithMany()
+                        .HasForeignKey("ReversalOfId", "ShippingOrderId")
+                        .HasPrincipalKey("Id", "ShippingOrderId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Elmahata.Domain.Shipping.ShippingEvent", null)
+                        .WithMany()
+                        .HasForeignKey("ShippingEventId", "ShippingOrderId", "BranchId")
+                        .HasPrincipalKey("Id", "ShippingOrderId", "BranchId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Elmahata.Domain.Shipping.ShippingOrder", null)
+                        .WithMany()
+                        .HasForeignKey("ShippingOrderId", "BranchId", "CompanyId")
+                        .HasPrincipalKey("Id", "BranchId", "CompanyId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Shipping.CarrierSettlement", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Identity.User", null)
+                        .WithMany()
+                        .HasForeignKey("PostedById")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Finance.MoneyTransaction", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId", "MoneyTransactionId")
+                        .HasPrincipalKey("BranchId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Elmahata.Domain.Shipping.CarrierBranchBalance", null)
+                        .WithMany()
+                        .HasForeignKey("CompanyId", "BranchId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Shipping.CarrierSettlement", null)
+                        .WithMany()
+                        .HasForeignKey("ReversalOfId", "BranchId", "CompanyId")
+                        .HasPrincipalKey("Id", "BranchId", "CompanyId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Shipping.CarrierSettlementAllocation", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Shipping.CarrierSettlementAllocation", null)
+                        .WithMany()
+                        .HasForeignKey("OriginalAllocationId", "ShippingOrderId")
+                        .HasPrincipalKey("Id", "ShippingOrderId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Elmahata.Domain.Shipping.CarrierSettlement", null)
+                        .WithMany()
+                        .HasForeignKey("SettlementId", "BranchId", "CompanyId")
+                        .HasPrincipalKey("Id", "BranchId", "CompanyId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Shipping.ShippingOrder", null)
+                        .WithMany()
+                        .HasForeignKey("ShippingOrderId", "BranchId", "CompanyId")
+                        .HasPrincipalKey("Id", "BranchId", "CompanyId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Shipping.ShipmentReturn", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Identity.User", null)
+                        .WithMany()
+                        .HasForeignKey("DecidedById")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Elmahata.Domain.Identity.User", null)
+                        .WithMany()
+                        .HasForeignKey("ReceivedById")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Elmahata.Domain.Sales.SaleReturn", null)
+                        .WithMany()
+                        .HasForeignKey("SaleReturnId", "BranchId")
+                        .HasPrincipalKey("Id", "BranchId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Elmahata.Domain.Shipping.ShippingOrder", null)
+                        .WithMany()
+                        .HasForeignKey("ShippingOrderId", "BranchId")
+                        .HasPrincipalKey("Id", "BranchId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Shipping.ShippingEvent", null)
+                        .WithMany()
+                        .HasForeignKey("RefusalEventId", "ShippingOrderId", "BranchId")
+                        .HasPrincipalKey("Id", "ShippingOrderId", "BranchId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Shipping.ShipmentReturnLine", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Promotions.PriceLine", null)
+                        .WithMany()
+                        .HasForeignKey("PriceLineId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Elmahata.Domain.Sales.SaleInvoiceLine", null)
+                        .WithMany()
+                        .HasForeignKey("SaleInvoiceLineId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Elmahata.Domain.Shipping.ShipmentReturn", null)
+                        .WithMany()
+                        .HasForeignKey("ReturnId", "BranchId")
+                        .HasPrincipalKey("Id", "BranchId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Sales.SaleReturnLine", null)
+                        .WithMany()
+                        .HasForeignKey("SaleReturnLineId", "SaleInvoiceLineId")
+                        .HasPrincipalKey("Id", "OriginalSaleLineId")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Shipping.ShippingCustomerEffect", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Identity.User", null)
+                        .WithMany()
+                        .HasForeignKey("CreatedById")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Shipping.ShippingEvent", null)
+                        .WithMany()
+                        .HasForeignKey("EventId", "ShippingOrderId", "BranchId")
+                        .HasPrincipalKey("Id", "ShippingOrderId", "BranchId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Shipping.ShippingOrder", null)
+                        .WithMany()
+                        .HasForeignKey("ShippingOrderId", "BranchId", "CustomerId")
+                        .HasPrincipalKey("Id", "BranchId", "CustomerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Shipping.ShippingEvent", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Identity.User", null)
+                        .WithMany()
+                        .HasForeignKey("ActorId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Shipping.ShippingOrder", null)
+                        .WithMany()
+                        .HasForeignKey("ShippingOrderId", "BranchId")
+                        .HasPrincipalKey("Id", "BranchId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Shipping.ShippingOrder", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Branches.Branch", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Identity.User", null)
+                        .WithMany()
+                        .HasForeignKey("CreatedById")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Customers.Customer", null)
+                        .WithMany()
+                        .HasForeignKey("CustomerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Promotions.PriceDocument", null)
+                        .WithMany()
+                        .HasForeignKey("PriceDocumentId", "BranchId")
+                        .HasPrincipalKey("Id", "BranchId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Elmahata.Domain.Sales.SaleInvoice", null)
+                        .WithMany()
+                        .HasForeignKey("SaleInvoiceId", "BranchId")
+                        .HasPrincipalKey("Id", "BranchId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Elmahata.Domain.Shipping.ShippingRate", null)
+                        .WithMany()
+                        .HasForeignKey("RateId", "CompanyId", "GovernorateId")
+                        .HasPrincipalKey("Id", "CompanyId", "GovernorateId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Shipping.ShippingRate", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Shipping.ShippingCompany", null)
+                        .WithMany()
+                        .HasForeignKey("CompanyId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Identity.User", null)
+                        .WithMany()
+                        .HasForeignKey("CreatedById")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Shipping.Governorate", null)
+                        .WithMany()
+                        .HasForeignKey("GovernorateId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Elmahata.Domain.Suppliers.SupplierBranchBalance", b =>
