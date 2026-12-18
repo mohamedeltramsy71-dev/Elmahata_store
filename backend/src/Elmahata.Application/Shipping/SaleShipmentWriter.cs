@@ -11,11 +11,11 @@ namespace Elmahata.Application.Shipping;
 
 public sealed record SaleShipment(long Id, string Number, ShippingStatus Status,
     decimal PaidAtDispatch, decimal CreditOffset, decimal CodExpected,
-    string? TrackingNo = null, DateTime? DispatchedAtUtc = null)
+    string? TrackingNo = null, DateTime? DispatchedAtUtc = null, DateTime? DeliveredAtUtc = null, decimal? CodCollected = null)
 {
     internal static SaleShipment FromOrder(ShippingOrder order) =>
         new(order.Id, order.Number, order.Status, order.PaidAtDispatch, order.CreditOffset,
-            order.CodExpected, order.TrackingNo, order.DispatchedAtUtc);
+            order.CodExpected, order.TrackingNo, order.DispatchedAtUtc, order.DeliveredAtUtc, order.CodCollected);
 }
 
 /// <summary>Creates the shipment and delegates COD inside the caller's sale transaction.</summary>
@@ -108,6 +108,6 @@ public sealed class SaleShipmentWriter(IAppDbContext db, CustomerLedgerWriter le
         db.ShippingOrders.AsNoTracking()
             .Where(order => order.BranchId == invoice.BranchId && order.SaleInvoiceId == invoice.Id)
             .Select(order => new SaleShipment(order.Id, order.Number, order.Status,
-                order.PaidAtDispatch, order.CreditOffset, order.CodExpected, order.TrackingNo, order.DispatchedAtUtc))
+                order.PaidAtDispatch, order.CreditOffset, order.CodExpected, order.TrackingNo, order.DispatchedAtUtc, order.DeliveredAtUtc, order.CodCollected))
             .SingleOrDefaultAsync(token);
 }

@@ -839,6 +839,79 @@ public sealed class SalePostingTests : CatalogTestBase
         (await db.StockMovements.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(2);
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(125)]
+    public async Task Delivery_reviews_mismatched_cod_then_posts_the_company_balance_once(int prepaid)
+    {
+        using var client = await OwnerClientAsync();
+        var setup = await ArrangeAsync();
+        var selection = await AddShippingPairAsync(client, "Delivery carrier");
+        var rate = await PublishShippingRateAsync(client, selection, 25m);
+        var request = ShippingSale(setup, selection, rate.Id, prepaid == 0 ? [] :
+            [new PostSalePaymentRequest { PaymentMethodId = setup.Cash, Amount = prepaid }]);
+        using var sale = await PostAsync(client, request, "to-be-delivered");
+        sale.StatusCode.ShouldBe(HttpStatusCode.Created);
+        long id = (await BodyAsync(sale)).GetProperty("shipment").GetProperty("id").GetInt64();
+        var path = $"/api/v1/shipping-orders/{id}/deliver?branchId={setup.BranchId}";
+        decimal expected = 125m - prepaid;
+
+        async Task<HttpResponseMessage> Deliver(decimal amount, string key)
+        {
+            using var message = new HttpRequestMessage(HttpMethod.Post, path)
+            {
+                Content = JsonContent.Create(new { codCollected = amount }),
+            };
+            message.Headers.Add("Idempotency-Key", key);
+            return await client.SendAsync(message, Token);
+        }
+
+        using var beforeDispatch = await Deliver(expected, "before-dispatch");
+        beforeDispatch.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        (await CodeAsync(beforeDispatch)).ShouldBe("shipping_delivery_unavailable");
+        using var dispatch = await client.PostAsJsonAsync(
+            $"/api/v1/shipping-orders/{id}/dispatch?branchId={setup.BranchId}", new { }, Token);
+        dispatch.StatusCode.ShouldBe(HttpStatusCode.OK);
+
+        using var mismatch = await Deliver(expected + 1m, "wrong-amount");
+        mismatch.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        (await CodeAsync(mismatch)).ShouldBe("shipping_cod_review_required");
+        using var mismatchRetry = await Deliver(expected + 1m, "wrong-amount");
+        (await CodeAsync(mismatchRetry)).ShouldBe("shipping_cod_review_required");
+        using var changedKey = await Deliver(expected, "wrong-amount");
+        (await CodeAsync(changedKey)).ShouldBe("shipping_delivery_key_conflict");
+
+        await using var scope = CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        (await db.CarrierEntries.IgnoreQueryFilters().AnyAsync(Token)).ShouldBeFalse();
+        (await db.ShippingOrders.IgnoreQueryFilters().SingleAsync(Token)).Status.ShouldBe(ShippingStatus.Dispatched);
+
+        var attempts = await Task.WhenAll(Deliver(expected, "delivery"), Deliver(expected, "delivery"));
+        using var delivered = attempts[0];
+        using var replay = attempts[1];
+        delivered.StatusCode.ShouldBe(HttpStatusCode.OK);
+        replay.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var body = await BodyAsync(delivered);
+        body.GetProperty("codCollected").GetDecimal().ShouldBe(expected);
+        body.GetProperty("deliveredAtUtc").GetDateTime()
+            .ShouldBe((await BodyAsync(replay)).GetProperty("deliveredAtUtc").GetDateTime());
+
+        db.ChangeTracker.Clear();
+        (await db.ShippingOrders.IgnoreQueryFilters().SingleAsync(Token)).Status.ShouldBe(ShippingStatus.Delivered);
+        var events = await db.ShippingEvents.IgnoreQueryFilters().ToListAsync(Token);
+        events.Count(row => row.EventType == ShippingEventKind.DeliveryReview).ShouldBe(1);
+        var deliveredEvent = events.Single(row => row.EventType == ShippingEventKind.Delivered);
+        var entries = await db.CarrierEntries.IgnoreQueryFilters().OrderBy(row => row.Id).ToListAsync(Token);
+        entries.Select(row => row.SignedAmount).ShouldBe(expected == 0m ? [-25m] : [expected, -25m]);
+        entries.ShouldAllBe(row => row.ShippingEventId == deliveredEvent.Id);
+        entries[^1].BalanceAfter.ShouldBe(expected - 25m);
+        (await db.CarrierBranchBalances.IgnoreQueryFilters().SingleAsync(Token)).Balance.ShouldBe(expected - 25m);
+        (await db.CarrierSettlements.IgnoreQueryFilters().AnyAsync(Token)).ShouldBeFalse();
+        (await db.MoneyEntries.IgnoreQueryFilters().AnyAsync(Token)).ShouldBeFalse();
+        (await db.CustomerPayments.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(prepaid == 0 ? 0 : 1);
+        (await db.CustomerBranchBalances.IgnoreQueryFilters().SingleAsync(Token)).Balance.ShouldBe(0m);
+    }
+
     private static PostSaleRequest ShippingSale(Checkout setup, ShippingRateSelection selection, long rateId,
         IReadOnlyList<PostSalePaymentRequest> payments) => new()
     {
