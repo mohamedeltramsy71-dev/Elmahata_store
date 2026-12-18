@@ -46,14 +46,19 @@ public sealed class MoneyPostingService(
     }
 
     internal async Task<Result<MoneyTransaction>> PostCarrierSettlementAsync(int branchId, AccountRoute route,
-        decimal netAmount, string reason, CancellationToken token)
+        decimal netAmount, string reason, CancellationToken token, MoneyEntry? original = null)
     {
         LockedBatch batch;
         PostingPlan plan;
         try
         {
-            batch = await PrepareAsync(branchId, "CarrierSettlements.Create", [route], token);
-            plan = FinanceRules.Movement(branchId, batch.Target(route), netAmount);
+            batch = await PrepareAsync(branchId, original is null ? "CarrierSettlements.Create" : "CarrierSettlements.Reverse",
+                [route], token);
+            plan = original is null
+                ? FinanceRules.Movement(branchId, batch.Target(route), netAmount)
+                : FinanceRules.Reverse(PostingPlan.FromRecordedEntries(branchId,
+                    [new PlannedEntry(original.AccountId, original.ShiftId, original.Role, original.SignedAmount, original.BalanceAfter)]),
+                    batch.Target(route));
         }
         catch (UnauthorizedAccessException)
         {
@@ -65,7 +70,7 @@ public sealed class MoneyPostingService(
                 "راجع تفعيل المالية والحساب والوردية والرصيد المتاح.", "carrier_settlement_account_unavailable"));
         }
 
-        var header = await WriteAsync(batch, plan, MoneyTransactionKind.CarrierSettlement, reason, token);
+        var header = await WriteAsync(batch, plan, MoneyTransactionKind.CarrierSettlement, reason, token, original?.TransactionId);
         return Result<MoneyTransaction>.Success(header);
     }
 

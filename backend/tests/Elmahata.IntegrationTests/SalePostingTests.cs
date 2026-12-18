@@ -1073,7 +1073,7 @@ public sealed class SalePostingTests : CatalogTestBase
     }
 
     [Fact]
-    public async Task Carrier_settlements_post_offsets_partial_remittances_and_payouts_once()
+    public async Task Carrier_settlements_post_and_reverse_offsets_partial_remittances_and_payouts_once()
     {
         using var client = await OwnerClientAsync();
         var setup = await ArrangeAsync(quantity: 4);
@@ -1175,6 +1175,141 @@ public sealed class SalePostingTests : CatalogTestBase
         (await db.CarrierAllocations.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(6);
         (await db.CarrierBranchBalances.IgnoreQueryFilters().SingleAsync(Token)).Balance.ShouldBe(50m);
         (await db.CustomerPayments.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(2);
+
+        async Task<HttpResponseMessage> Reverse(long id, string key, Guid documentKey)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"{path}/{id}/reverse")
+            {
+                Content = JsonContent.Create(new ReverseCarrierSettlementRequest
+                {
+                    BranchId = setup.BranchId, ClientSettlementKey = documentKey, Reason = "Carrier statement correction",
+                }),
+            };
+            request.Headers.Add("Idempotency-Key", key);
+            return await client.SendAsync(request, Token);
+        }
+
+        long receiptId = receiptBody.GetProperty("id").GetInt64();
+        long payoutId = (await BodyAsync(payout)).GetProperty("id").GetInt64();
+        long raceId = (await BodyAsync(left.StatusCode == HttpStatusCode.Created ? left : right)).GetProperty("id").GetInt64();
+        using var conflicting = await Reverse(receiptId, "reverse-too-early", Guid.NewGuid());
+        conflicting.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        (await CodeAsync(conflicting)).ShouldBe("carrier_settlement_reversal_unavailable");
+
+        var reversalKey = Guid.NewGuid();
+        var reversalRace = await Task.WhenAll(Reverse(raceId, "reverse-a", reversalKey), Reverse(raceId, "reverse-b", reversalKey));
+        using var reversalA = reversalRace[0];
+        using var reversalB = reversalRace[1];
+        reversalA.StatusCode.ShouldBe(HttpStatusCode.Created);
+        reversalB.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var reversed = await BodyAsync(reversalA);
+        long reversalId = reversed.GetProperty("id").GetInt64();
+        (await BodyAsync(reversalB)).GetProperty("id").GetInt64().ShouldBe(reversalId);
+        reversed.GetProperty("reversalOfId").GetInt64().ShouldBe(raceId);
+        reversed.GetProperty("netAmount").GetDecimal().ShouldBe(-35m);
+
+        using var repeated = await Reverse(raceId, "already-reversed", Guid.NewGuid());
+        repeated.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        using var reversalOfReversal = await Reverse(reversalId, "reverse-reversal", Guid.NewGuid());
+        reversalOfReversal.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        using var reversePayout = await Reverse(payoutId, "reverse-payout", Guid.NewGuid());
+        reversePayout.StatusCode.ShouldBe(HttpStatusCode.Created);
+        using var reverseReceipt = await Reverse(receiptId, "reverse-receipt", Guid.NewGuid());
+        reverseReceipt.StatusCode.ShouldBe(HttpStatusCode.Created);
+        using var reverseOffset = await Reverse(offsetBody.GetProperty("id").GetInt64(), "reverse-offset", Guid.NewGuid());
+        reverseOffset.StatusCode.ShouldBe(HttpStatusCode.Created);
+        (await BodyAsync(reverseOffset)).GetProperty("moneyTransactionId").GetRawText().ShouldBe("null");
+
+        db.ChangeTracker.Clear();
+        (await db.MoneyAccounts.IgnoreQueryFilters().SingleAsync(Token)).Balance.ShouldBe(0m);
+        (await db.CarrierBranchBalances.IgnoreQueryFilters().SingleAsync(Token)).Balance.ShouldBe(150m);
+        (await db.CarrierSettlements.IgnoreQueryFilters().CountAsync(row => row.ReversalOfId != null, Token)).ShouldBe(4);
+        (await db.CarrierAllocations.IgnoreQueryFilters().CountAsync(row => row.OriginalAllocationId != null, Token)).ShouldBe(6);
+        (await db.MoneyTransactions.IgnoreQueryFilters().CountAsync(row => row.ReversalOfId != null, Token)).ShouldBe(3);
+        (await db.CarrierEntries.IgnoreQueryFilters().CountAsync(row =>
+            row.Kind == CarrierEntryKind.SettlementReversal && row.ReversalOfId != null, Token)).ShouldBe(6);
+        var reversedMoney = await db.MoneyEntries.IgnoreQueryFilters().Where(row => row.Role == EntryRole.Reversal)
+            .OrderBy(row => row.Id).Select(row => row.SignedAmount).ToListAsync(Token);
+        reversedMoney.ShouldBe(new[] { -35m, 25m, -90m });
+        (await db.CustomerPayments.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(2);
+    }
+
+    [Fact]
+    public async Task Carrier_drawer_reversal_uses_the_current_shift_and_preserves_the_closed_snapshot()
+    {
+        using var client = await OwnerClientAsync();
+        var setup = await ArrangeAsync();
+        var pair = await AddShippingPairAsync(client, "Drawer carrier");
+        var rate = await PublishShippingRateAsync(client, pair, 25m);
+        using var sale = await PostAsync(client, ShippingSale(setup, pair, rate.Id, []), "drawer-shipment");
+        sale.StatusCode.ShouldBe(HttpStatusCode.Created);
+        long shipmentId = (await BodyAsync(sale)).GetProperty("shipment").GetProperty("id").GetInt64();
+        string orderPath = $"/api/v1/shipping-orders/{shipmentId}";
+        using var dispatch = await client.PostAsJsonAsync(orderPath + "/dispatch", new { }, Token);
+        dispatch.StatusCode.ShouldBe(HttpStatusCode.OK);
+        using var delivered = await client.PostAsJsonAsync(orderPath + "/deliver", new { codCollected = 125m }, Token);
+        delivered.StatusCode.ShouldBe(HttpStatusCode.OK);
+
+        await using var scope = CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var originalShift = await db.Shifts.IgnoreQueryFilters().SingleAsync(row => row.Id == setup.ShiftId, Token);
+        var at = Factory.Clock.UtcNow;
+        db.FinanceActivations.Add(new FinanceActivation
+        {
+            BranchId = setup.BranchId, ActivatedById = originalShift.CashierId, StartedAtUtc = at, Reason = "Drawer test",
+        });
+        var drawer = new MoneyAccount
+        {
+            BranchId = setup.BranchId, Kind = AccountKind.Drawer, TerminalId = originalShift.TerminalId, Name = "Carrier drawer",
+        };
+        db.MoneyAccounts.Add(drawer);
+        await db.SaveChangesAsync(Token);
+
+        async Task<HttpResponseMessage> Send(string path, object payload, string key)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = JsonContent.Create(payload) };
+            request.Headers.Add("Idempotency-Key", key);
+            return await client.SendAsync(request, Token);
+        }
+
+        const string path = "/api/v1/shipping-settlements";
+        using var receipt = await Send(path, new PostCarrierSettlementRequest
+        {
+            BranchId = setup.BranchId, CompanyId = pair.CompanyId, ClientSettlementKey = Guid.NewGuid(),
+            AccountId = drawer.Id, ShiftId = originalShift.Id, Lines = [new(shipmentId, 100m)],
+        }, "drawer-receipt");
+        receipt.StatusCode.ShouldBe(HttpStatusCode.Created);
+        long id = (await BodyAsync(receipt)).GetProperty("id").GetInt64();
+
+        originalShift.Close(originalShift.CashierId, at, 100m, 100m);
+        await db.SaveChangesAsync(Token);
+        var nextShift = Shift.Open(setup.BranchId, originalShift.TerminalId, originalShift.CashierId, at.AddSeconds(1), 100m);
+        db.Shifts.Add(nextShift);
+        await db.SaveChangesAsync(Token);
+        var key = Guid.NewGuid();
+
+        using var blocked = await Send($"{path}/{id}/reverse", new ReverseCarrierSettlementRequest
+        {
+            BranchId = setup.BranchId, ClientSettlementKey = key, ShiftId = originalShift.Id, Reason = "Drawer correction",
+        }, "closed-shift-reversal");
+        blocked.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        using var reversal = await Send($"{path}/{id}/reverse", new ReverseCarrierSettlementRequest
+        {
+            BranchId = setup.BranchId, ClientSettlementKey = key, ShiftId = nextShift.Id, Reason = "Drawer correction",
+        }, "current-shift-reversal");
+        reversal.StatusCode.ShouldBe(HttpStatusCode.Created);
+
+        db.ChangeTracker.Clear();
+        var rows = await db.MoneyEntries.IgnoreQueryFilters().OrderBy(row => row.Id).ToArrayAsync(Token);
+        rows.Length.ShouldBe(2);
+        rows[0].ShiftId.ShouldBe(originalShift.Id);
+        rows[1].ShiftId.ShouldBe(nextShift.Id);
+        rows[1].AccountId.ShouldBe(drawer.Id);
+        rows[1].SignedAmount.ShouldBe(-100m);
+        var closed = await db.Shifts.IgnoreQueryFilters().SingleAsync(row => row.Id == originalShift.Id, Token);
+        closed.ExpectedCash.ShouldBe(100m);
+        closed.ActualCash.ShouldBe(100m);
+        closed.ClosedAtUtc.ShouldBe(at);
     }
 
     private static PostSaleRequest ShippingSale(Checkout setup, ShippingRateSelection selection, long rateId,
