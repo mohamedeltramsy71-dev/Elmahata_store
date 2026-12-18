@@ -7,7 +7,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace Elmahata.API.Controllers;
 
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-public sealed class ShippingCompaniesController(ShippingDirectory directory) : ApiControllerBase
+public sealed class ShippingCompaniesController(ShippingDirectory directory, CarrierStatementReader statements) : ApiControllerBase
 {
     [HttpGet]
     [HasPermission("ShippingCompanies.View")]
@@ -20,6 +20,15 @@ public sealed class ShippingCompaniesController(ShippingDirectory directory) : A
     public async Task<ActionResult<ShippingCompanyDetails>> GetShippingCompany(int id, CancellationToken token)
     {
         var result = await directory.GetCompanyAsync(id, token);
+        return result.IsSuccess ? Ok(result.Value) : result.Error.ToResponse();
+    }
+
+    [HttpGet("{id:int}/statement")]
+    [HasPermission("CarrierStatements.View")]
+    public async Task<ActionResult<CarrierStatement>> Statement(int id, [FromQuery] CarrierStatementQuery query,
+        CancellationToken token)
+    {
+        var result = await statements.GetAsync(id, query, token);
         return result.IsSuccess ? Ok(result.Value) : result.Error.ToResponse();
     }
 
