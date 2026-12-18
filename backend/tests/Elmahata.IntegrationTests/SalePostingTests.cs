@@ -1312,6 +1312,86 @@ public sealed class SalePostingTests : CatalogTestBase
         closed.ClosedAtUtc.ShouldBe(at);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Refusal_recognizes_only_confirmed_carrier_costs_and_leaves_stock_unchanged(bool costsKnown)
+    {
+        using var client = await OwnerClientAsync();
+        var setup = await ArrangeAsync();
+        var pair = await AddShippingPairAsync(client, "Refusal carrier");
+        var rate = await PublishShippingRateAsync(client, pair, 25m);
+        using var sale = await PostAsync(client, ShippingSale(setup, pair, rate.Id, []), "refused-sale");
+        sale.StatusCode.ShouldBe(HttpStatusCode.Created);
+        long id = (await BodyAsync(sale)).GetProperty("shipment").GetProperty("id").GetInt64();
+        string path = $"/api/v1/shipping-orders/{id}";
+        using var dispatch = await client.PostAsJsonAsync(path + "/dispatch", new { }, Token);
+        dispatch.StatusCode.ShouldBe(HttpStatusCode.OK);
+
+        async Task<HttpResponseMessage> Send(string action, object body, string key)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, path + "/" + action) { Content = JsonContent.Create(body) };
+            request.Headers.Add("Idempotency-Key", key);
+            return await client.SendAsync(request, Token);
+        }
+
+        decimal returnFee = costsKnown ? 8m : 0m;
+        var refusal = new RefuseShippingOrderRequest
+        {
+            Reason = "Recipient refused delivery", OutboundActual = 20m, ReturnActual = costsKnown ? returnFee : null,
+        };
+        using var rejected = await Send("refuse", refusal, "report-refusal");
+        rejected.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var result = await BodyAsync(rejected);
+        result.GetProperty("shipment").GetProperty("status").GetString().ShouldBe("ReturnInTransit");
+        result.GetProperty("shipment").GetProperty("codCollected").GetRawText().ShouldBe("null");
+        using var replay = await Send("refuse", refusal, "report-refusal");
+        (await BodyAsync(replay)).GetProperty("returnId").GetInt64().ShouldBe(result.GetProperty("returnId").GetInt64());
+
+        await using var scope = CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        if (!costsKnown)
+        {
+            result.GetProperty("costsConfirmedAtUtc").GetRawText().ShouldBe("null");
+            (await db.CarrierEntries.IgnoreQueryFilters().AnyAsync(Token)).ShouldBeFalse();
+            (await db.CarrierBranchBalances.IgnoreQueryFilters().AnyAsync(Token)).ShouldBeFalse();
+            using var missing = await Send("confirm-refusal-costs", new { outboundActual = 20m }, "missing-return-cost");
+            missing.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        }
+
+        var costs = new ShippingRefusalCostsRequest { OutboundActual = 20m, ReturnActual = returnFee };
+        var attempts = await Task.WhenAll(
+            Send("confirm-refusal-costs", costs, "confirm-costs-a"),
+            Send("confirm-refusal-costs", costs, "confirm-costs-b"));
+        using var first = attempts[0];
+        using var second = attempts[1];
+        first.StatusCode.ShouldBe(HttpStatusCode.OK);
+        second.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await BodyAsync(first)).GetProperty("returnActual").GetDecimal().ShouldBe(returnFee);
+        using var changed = await Send("confirm-refusal-costs", new { outboundActual = 21m, returnActual = returnFee }, "edited-costs");
+        changed.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        using var delivery = await client.PostAsJsonAsync(path + "/deliver", new { codCollected = 125m }, Token);
+        delivery.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+
+        var shipment = await db.ShipmentReturns.IgnoreQueryFilters().SingleAsync(Token);
+        shipment.CostsConfirmedAtUtc.ShouldNotBeNull();
+        shipment.LossBearer.ShouldBeNull();
+        shipment.ReceivedAtUtc.ShouldBeNull();
+        shipment.SaleReturnId.ShouldBeNull();
+        var events = await db.ShippingEvents.IgnoreQueryFilters().ToListAsync(Token);
+        var costsEvent = events.Single(row => row.EventType == ShippingEventKind.RefusalCostsConfirmed);
+        events.Single(row => row.EventType == ShippingEventKind.Refused).Id.ShouldBe(shipment.RefusalEventId);
+        var entries = await db.CarrierEntries.IgnoreQueryFilters().OrderBy(row => row.Id).ToListAsync(Token);
+        entries.Select(row => row.SignedAmount).ShouldBe(costsKnown ? [-20m, -8m] : [-20m]);
+        entries.ShouldAllBe(row => row.ShippingEventId == costsEvent.Id);
+        (await db.CarrierBranchBalances.IgnoreQueryFilters().SingleAsync(Token)).Balance.ShouldBe(-20m - returnFee);
+        (await db.StockLevels.IgnoreQueryFilters().SingleAsync(Token)).Quantity.ShouldBe(1);
+        (await db.StockMovements.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(1);
+        (await db.ShippingCustomerEffects.IgnoreQueryFilters().SingleAsync(Token)).Kind.ShouldBe(ShippingCustomerEffectKind.CodAssigned);
+        (await db.CustomerPayments.IgnoreQueryFilters().AnyAsync(Token)).ShouldBeFalse();
+        (await db.MoneyEntries.IgnoreQueryFilters().AnyAsync(Token)).ShouldBeFalse();
+    }
+
     private static PostSaleRequest ShippingSale(Checkout setup, ShippingRateSelection selection, long rateId,
         IReadOnlyList<PostSalePaymentRequest> payments) => new()
     {
