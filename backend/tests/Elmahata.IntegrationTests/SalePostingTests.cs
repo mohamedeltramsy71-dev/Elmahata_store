@@ -991,6 +991,87 @@ public sealed class SalePostingTests : CatalogTestBase
         (await db.CarrierBranchBalances.IgnoreQueryFilters().SingleAsync(Token)).Balance.ShouldBe(100m);
     }
 
+    [Fact]
+    public async Task Carrier_statement_separates_period_movements_from_current_invoice_balances()
+    {
+        using var client = await OwnerClientAsync();
+        var setup = await ArrangeAsync();
+        var pair = await AddShippingPairAsync(client, "Statement carrier");
+        var rate = await PublishShippingRateAsync(client, pair, 25m);
+        var request = ShippingSale(setup, pair, rate.Id, []);
+        using var first = await PostAsync(client, request, "statement-delivered");
+        using var second = await PostAsync(client, request, "statement-pending");
+        first.StatusCode.ShouldBe(HttpStatusCode.Created);
+        second.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var posted = await BodyAsync(first);
+        long shipmentId = posted.GetProperty("shipment").GetProperty("id").GetInt64();
+        long invoiceId = posted.GetProperty("id").GetInt64();
+        string? invoiceNumber = posted.GetProperty("number").GetString();
+
+        string shipping = $"/api/v1/shipping-orders/{shipmentId}";
+        using var dispatch = await client.PostAsJsonAsync($"{shipping}/dispatch", new { trackingNo = "ST-1" }, Token);
+        dispatch.StatusCode.ShouldBe(HttpStatusCode.OK);
+        using var delivered = await client.PostAsJsonAsync($"{shipping}/deliver", new { codCollected = 125m }, Token);
+        delivered.StatusCode.ShouldBe(HttpStatusCode.OK);
+
+        await using var scope = CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var other = new Branch { Name = "Other statement branch" };
+        db.Branches.Add(other);
+        var carrier = await db.ShippingCompanies.SingleAsync(row => row.Id == pair.CompanyId, Token);
+        carrier.IsActive = false;
+        await db.SaveChangesAsync(Token);
+        string path = $"/api/v1/shipping-companies/{pair.CompanyId}/statement";
+        async Task<CarrierStatement> Statement(string query)
+        {
+            using var response = await client.GetAsync(path + query, Token);
+            response.StatusCode.ShouldBe(HttpStatusCode.OK);
+            return (await response.Content.ReadFromJsonAsync<CarrierStatement>(new System.Text.Json.JsonSerializerOptions(
+                System.Text.Json.JsonSerializerDefaults.Web)
+            {
+                Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() },
+            }, Token)).ShouldNotBeNull();
+        }
+
+        var current = await Statement($"?branchId={setup.BranchId}&pageSize=1");
+        current.IsActive.ShouldBeFalse();
+        current.Totals.OpeningBalance.ShouldBe(0m);
+        current.Totals.CurrentBalance.ShouldBe(100m);
+        current.Totals.ClosingBalance.ShouldBe(100m);
+        current.Totals.CodCollected.ShouldBe(125m);
+        current.Totals.OutboundFees.ShouldBe(25m);
+        current.Totals.CashReceived.ShouldBe(0m);
+        current.Entries.TotalCount.ShouldBe(2);
+        current.Entries.Items.ShouldHaveSingleItem().Kind.ShouldBe(CarrierEntryKind.CodCollected);
+        current.Shipments.TotalCount.ShouldBe(2);
+        var invoice = current.Shipments.Items[0];
+        invoice.ShippingOrderId.ShouldBe(shipmentId);
+        invoice.SaleInvoiceId.ShouldBe(invoiceId);
+        invoice.SaleInvoiceNumber.ShouldBe(invoiceNumber);
+        invoice.OpenBalance.ShouldBe(100m);
+        var pending = current.Shipments.Items[1];
+        pending.CodExpected.ShouldBe(125m);
+        pending.CodCollected.ShouldBeNull();
+        pending.OpenBalance.ShouldBe(0m);
+
+        var next = await Statement($"?branchId={setup.BranchId}&page=2&pageSize=1&onlyOutstanding=true");
+        next.Entries.Items.ShouldHaveSingleItem().SignedAmount.ShouldBe(-25m);
+        next.Shipments.Items.ShouldHaveSingleItem().ShippingOrderId.ShouldBe(shipmentId);
+
+        var futureDate = Factory.Clock.UtcNow.AddDays(2).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        var future = await Statement($"?branchId={setup.BranchId}&fromDate={futureDate}&toDate={futureDate}");
+        future.Totals.OpeningBalance.ShouldBe(100m);
+        future.Totals.ClosingBalance.ShouldBe(100m);
+        future.Totals.CodCollected.ShouldBe(0m);
+        future.Entries.TotalCount.ShouldBe(0);
+        future.Shipments.TotalCount.ShouldBe(2);
+
+        var empty = await Statement($"?branchId={other.Id}");
+        empty.Totals.CurrentBalance.ShouldBe(0m);
+        empty.Entries.TotalCount.ShouldBe(0);
+        empty.Shipments.TotalCount.ShouldBe(0);
+    }
+
     private static PostSaleRequest ShippingSale(Checkout setup, ShippingRateSelection selection, long rateId,
         IReadOnlyList<PostSalePaymentRequest> payments) => new()
     {
