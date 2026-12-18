@@ -41,6 +41,7 @@ public sealed class SalePostingService
     private readonly IDocumentNumberService _numbers;
     private readonly CashierPromotionPricing _pricing;
     private readonly ShippingQuoteService _shipping;
+    private readonly SaleShipmentWriter _shipments;
 
     public SalePostingService(
         IAppDbContext context,
@@ -54,7 +55,7 @@ public sealed class SalePostingService
         IStockService stock,
         SalePostingPayments payments,
         SaleRefundWriter refunds,
-        IDocumentNumberService numbers, CashierPromotionPricing pricing, ShippingQuoteService shipping)
+        IDocumentNumberService numbers, CashierPromotionPricing pricing, ShippingQuoteService shipping, SaleShipmentWriter shipments)
     {
         _context = context;
         _user = user;
@@ -70,6 +71,7 @@ public sealed class SalePostingService
         _numbers = numbers;
         _pricing = pricing;
         _shipping = shipping;
+        _shipments = shipments;
     }
 
     public Task<Result<SalePostingResult>> PostAsync(PostSaleRequest request, CancellationToken cancellationToken) =>
@@ -96,6 +98,8 @@ public sealed class SalePostingService
         }
 
         if (request.Delivery is { } delivery && (request.CustomerId is null
+            || string.IsNullOrWhiteSpace(delivery.RecipientName) || string.IsNullOrWhiteSpace(delivery.City)
+            || string.IsNullOrWhiteSpace(delivery.Address)
             || !EgyptianPhone.TryNormalize(delivery.RecipientPhone, out _)))
         {
             return Fail(Error.Validation("التوصيل يحتاج إلى عميل معروف ورقم هاتف صحيح للمستلم."));
@@ -237,7 +241,7 @@ public sealed class SalePostingService
         }
 
         if (exchange is not null && SaleRefundWriter.CheckRefund(exchange.Return.TotalCredit, offset,
-            customer is null ? null : opening + pricing.Total - settlement.Paid,
+            customer is null ? null : opening + pricing.Total - settlement.Paid - (shipping is null ? 0m : settlement.Due),
             exchange.Refund?.Request.Amount ?? 0m) is { } refundError)
         {
             return Fail(refundError);
@@ -289,8 +293,15 @@ public sealed class SalePostingService
 
         // Numbering is acquired last. Failure at any stage rolls back stock, documents and the key.
         invoice.Number = (await _numbers.NextAsync(shift.BranchId, DocumentType.SaleInvoice, cancellationToken)).Text;
+        if (exchange is not null)
+        {
+            exchange.Return.Number = (await _numbers.NextAsync(shift.BranchId, DocumentType.SaleReturn, cancellationToken)).Text;
+        }
+
+        var shippingNumber = shipping is null ? null
+            : (await _numbers.NextAsync(shift.BranchId, DocumentType.ShippingOrder, cancellationToken)).Text;
         var linked = exchange is null ? null : await LinkExchangeAsync(exchange, invoice, cancellationToken);
-        var payments = await _payments.WriteAsync(invoice, receipts.Value, balance, postings.Value, cancellationToken, linked?.Id);
+        var written = await _payments.WriteAsync(invoice, receipts.Value, balance, postings.Value, cancellationToken, linked?.Id);
         CustomerPayment? refund = null;
         if (linked is not null && exchange is { Refund: not null })
         {
@@ -298,6 +309,9 @@ public sealed class SalePostingService
             refund = await _refunds.WriteAsync(exchange.Return, exchange.Refund, refundBalance, linked.Id,
                 postings.Value[^1], cancellationToken);
         }
+        var shipment = shipping is null ? null
+            : await _shipments.CreateAsync(invoice, shipping, shippingNumber!, written.Balance, cancellationToken);
+
         _activity.Add(new ActivityEntry(
             ActivityActions.SaleInvoicePosted, ActivityEntityTypes.SaleInvoice, invoice.Id.ToString(CultureInfo.InvariantCulture))
         {
@@ -315,7 +329,7 @@ public sealed class SalePostingService
         });
         await _context.SaveChangesAsync(cancellationToken);
 
-        return Result<SalePostingResult>.Success(SalePostingResult.Created(ToPostedSale(invoice, payments),
+        return Result<SalePostingResult>.Success(SalePostingResult.Created(ToPostedSale(invoice, written.Receipts, shipment),
             linked is null ? null : SaleReturnService.ToExchange(linked, invoice, refund?.Amount ?? 0m)));
     }
 
@@ -323,7 +337,6 @@ public sealed class SalePostingService
         ExchangePosting posting, SaleInvoice replacement, CancellationToken cancellationToken)
     {
         var ret = posting.Return;
-        ret.Number = (await _numbers.NextAsync(ret.BranchId, DocumentType.SaleReturn, cancellationToken)).Text;
         var exchange = new Exchange
         {
             Number = (await _numbers.NextAsync(ret.BranchId, DocumentType.Exchange, cancellationToken)).Text,
@@ -359,7 +372,8 @@ public sealed class SalePostingService
         var receipts = await _context.CustomerPayments.AsNoTracking()
             .Where(item => item.InvoiceId == id && item.Direction == CustomerPaymentDirection.Receipt)
             .OrderBy(item => item.Id).ToListAsync(cancellationToken);
-        return Result<PostedSale>.Success(ToPostedSale(invoice, receipts));
+        var shipment = await _shipments.ReadAsync(invoice, cancellationToken);
+        return Result<PostedSale>.Success(ToPostedSale(invoice, receipts, shipment));
     }
 
     private async Task<Result<IReadOnlyList<PreparedLine>>> BuildLinesAsync(
@@ -546,12 +560,13 @@ public sealed class SalePostingService
         }
     }
 
-    private static PostedSale ToPostedSale(SaleInvoice invoice, IReadOnlyList<CustomerPayment> receipts) => new(
+    private static PostedSale ToPostedSale(SaleInvoice invoice, IReadOnlyList<CustomerPayment> receipts,
+        SaleShipment? shipment) => new(
         invoice.Id, invoice.Number, invoice.BranchId, invoice.ShiftId, invoice.CustomerId, invoice.PostedAtUtc,
         invoice.Status, invoice.GoodsNet, invoice.DeliveryFee, invoice.Total, invoice.PaidAtPosting, invoice.DueAtPosting,
         invoice.UsedAccountCreditAtPosting, receipts.Select(receipt => new PostedSalePayment(
             receipt.Id, receipt.Number, receipt.PaymentMethodId, receipt.PaymentMethodNameSnapshot,
-            receipt.PaymentMethodKindSnapshot, receipt.Amount)).ToArray(), invoice.ShippingRateId);
+            receipt.PaymentMethodKindSnapshot, receipt.Amount)).ToArray(), invoice.ShippingRateId, shipment);
 
     private static string? Clean(string? text) => string.IsNullOrWhiteSpace(text) ? null : text.Trim();
 

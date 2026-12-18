@@ -29,7 +29,8 @@ public sealed record CustomerStatementItem(
     long? SaleReturnId,
     long? PaymentId,
     long? CancellationId,
-    long? ReversalOfEntryId);
+    long? ReversalOfEntryId,
+    long? ShippingEffectId = null);
 
 public sealed record CustomerStatement(
     int CustomerId,
@@ -109,7 +110,7 @@ public sealed class CustomerStatementReader
             .Select(entry => new CustomerStatementItem(
                 entry.Id, entry.BranchId, entry.Kind, entry.SignedAmount, entry.BalanceAfter,
                 entry.OccurredAtUtc, entry.CreatedById, entry.SaleInvoiceId, entry.SaleReturnId,
-                entry.PaymentId, entry.CancellationId, entry.ReversalOfEntryId))
+                entry.PaymentId, entry.CancellationId, entry.ReversalOfEntryId, entry.ShippingEffectId))
             .ToListAsync(cancellationToken);
 
         await transaction.CommitAsync(cancellationToken);

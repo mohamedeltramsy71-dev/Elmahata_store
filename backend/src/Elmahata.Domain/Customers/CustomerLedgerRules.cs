@@ -12,8 +12,9 @@ public static class CustomerLedgerRules
 
         return kind switch
         {
-            CustomerEntryKind.Sale or CustomerEntryKind.Refund => amount,
-            CustomerEntryKind.Receipt or CustomerEntryKind.Return => -amount,
+            CustomerEntryKind.Sale or CustomerEntryKind.Refund
+                or CustomerEntryKind.CodReleased or CustomerEntryKind.RefusalCharge => amount,
+            CustomerEntryKind.Receipt or CustomerEntryKind.Return or CustomerEntryKind.CodAssigned => -amount,
             _ => throw new ArgumentOutOfRangeException(nameof(kind), "Use Reverse for an existing entry."),
         };
     }

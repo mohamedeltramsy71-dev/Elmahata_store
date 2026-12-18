@@ -19,7 +19,8 @@ public sealed record PostedSale(
     decimal Due,
     decimal UsedAccountCredit,
     IReadOnlyList<PostedSalePayment> Payments,
-    long? ShippingRateId = null);
+    long? ShippingRateId = null,
+    SaleShipment? Shipment = null);
 
 public sealed record PostedSalePayment(
     long Id, string Number, int PaymentMethodId, string PaymentMethodName, PaymentMethodKind Kind, decimal Amount);
