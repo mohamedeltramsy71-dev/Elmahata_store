@@ -1072,6 +1072,111 @@ public sealed class SalePostingTests : CatalogTestBase
         empty.Shipments.TotalCount.ShouldBe(0);
     }
 
+    [Fact]
+    public async Task Carrier_settlements_post_offsets_partial_remittances_and_payouts_once()
+    {
+        using var client = await OwnerClientAsync();
+        var setup = await ArrangeAsync(quantity: 4);
+        var pair = await AddShippingPairAsync(client, "Settlement carrier");
+        var rate = await PublishShippingRateAsync(client, pair, 25m);
+        async Task<long> Deliver(string key, int prepaid)
+        {
+            var request = ShippingSale(setup, pair, rate.Id, prepaid == 0 ? [] :
+                [new PostSalePaymentRequest { PaymentMethodId = setup.Cash, Amount = prepaid }]);
+            using var sale = await PostAsync(client, request, key);
+            sale.StatusCode.ShouldBe(HttpStatusCode.Created);
+            long id = (await BodyAsync(sale)).GetProperty("shipment").GetProperty("id").GetInt64();
+            using var dispatch = await client.PostAsJsonAsync($"/api/v1/shipping-orders/{id}/dispatch", new { }, Token);
+            dispatch.StatusCode.ShouldBe(HttpStatusCode.OK);
+            using var delivery = await client.PostAsJsonAsync($"/api/v1/shipping-orders/{id}/deliver",
+                new { codCollected = 125m - prepaid }, Token);
+            delivery.StatusCode.ShouldBe(HttpStatusCode.OK);
+            return id;
+        }
+
+        long first = await Deliver("settlement-first", 0);
+        long second = await Deliver("settlement-second", 0);
+        long offsetFee = await Deliver("settlement-offset-fee", 125);
+        long payableFee = await Deliver("settlement-payable-fee", 125);
+        const string path = "/api/v1/shipping-settlements";
+
+        async Task<HttpResponseMessage> Settle(string key, Guid documentKey, long? accountId, params CarrierSettlementLine[] lines)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, path)
+            {
+                Content = JsonContent.Create(new PostCarrierSettlementRequest
+                {
+                    BranchId = setup.BranchId, CompanyId = pair.CompanyId, ClientSettlementKey = documentKey,
+                    AccountId = accountId, Lines = lines,
+                }),
+            };
+            request.Headers.Add("Idempotency-Key", key);
+            return await client.SendAsync(request, Token);
+        }
+
+        var offsetLines = new CarrierSettlementLine[] { new(first, 25m), new(offsetFee, -25m) };
+        using var offset = await Settle("offset", Guid.NewGuid(), null, offsetLines);
+        offset.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var offsetBody = await BodyAsync(offset);
+        offsetBody.GetProperty("netAmount").GetDecimal().ShouldBe(0m);
+        offsetBody.GetProperty("moneyTransactionId").GetRawText().ShouldBe("null");
+
+        await using var scope = CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        (await db.MoneyTransactions.IgnoreQueryFilters().AnyAsync(Token)).ShouldBeFalse();
+        int ownerId = await db.Users.Where(row => row.UserType == UserType.Owner).Select(row => row.Id).SingleAsync(Token);
+        db.FinanceActivations.Add(new FinanceActivation
+        {
+            BranchId = setup.BranchId, ActivatedById = ownerId, StartedAtUtc = Factory.Clock.UtcNow, Reason = "Carrier settlement test",
+        });
+        var wallet = new MoneyAccount
+        {
+            BranchId = setup.BranchId, Kind = AccountKind.Wallet, PaymentMethodId = setup.Wallet,
+            Name = "Settlement wallet", WalletKey = "settlement-wallet",
+        };
+        db.MoneyAccounts.Add(wallet);
+        await db.SaveChangesAsync(Token);
+
+        using var unfunded = await Settle("unfunded", Guid.NewGuid(), wallet.Id, new CarrierSettlementLine(payableFee, -25m));
+        unfunded.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+
+        var partial = new CarrierSettlementLine[] { new(first, 40m), new(second, 50m) };
+        using var preview = await client.PostAsJsonAsync(path + "/preview", new CarrierSettlementPreviewRequest
+        {
+            BranchId = setup.BranchId, CompanyId = pair.CompanyId, Lines = partial,
+        }, Token);
+        preview.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await BodyAsync(preview)).GetProperty("netAmount").GetDecimal().ShouldBe(90m);
+
+        var documentKey = Guid.NewGuid();
+        using var receipt = await Settle("partial", documentKey, wallet.Id, partial);
+        receipt.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var receiptBody = await BodyAsync(receipt);
+        using var replay = await Settle("partial-retry", documentKey, wallet.Id, partial.Reverse().ToArray());
+        replay.StatusCode.ShouldBe(HttpStatusCode.Created);
+        (await BodyAsync(replay)).GetProperty("id").GetInt64().ShouldBe(receiptBody.GetProperty("id").GetInt64());
+
+        var race = await Task.WhenAll(
+            Settle("remaining-a", Guid.NewGuid(), wallet.Id, new CarrierSettlementLine(first, 35m)),
+            Settle("remaining-b", Guid.NewGuid(), wallet.Id, new CarrierSettlementLine(first, 35m)));
+        using var left = race[0];
+        using var right = race[1];
+        race.Count(response => response.StatusCode == HttpStatusCode.Created).ShouldBe(1);
+        race.Count(response => response.StatusCode == HttpStatusCode.Conflict).ShouldBe(1);
+
+        using var payout = await Settle("payout", Guid.NewGuid(), wallet.Id, new CarrierSettlementLine(payableFee, -25m));
+        payout.StatusCode.ShouldBe(HttpStatusCode.Created);
+
+        db.ChangeTracker.Clear();
+        (await db.MoneyAccounts.IgnoreQueryFilters().SingleAsync(Token)).Balance.ShouldBe(100m);
+        var money = await db.MoneyEntries.IgnoreQueryFilters().OrderBy(row => row.Id).Select(row => row.SignedAmount).ToListAsync(Token);
+        money.ShouldBe(new[] { 90m, 35m, -25m });
+        (await db.CarrierSettlements.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(4);
+        (await db.CarrierAllocations.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(6);
+        (await db.CarrierBranchBalances.IgnoreQueryFilters().SingleAsync(Token)).Balance.ShouldBe(50m);
+        (await db.CustomerPayments.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(2);
+    }
+
     private static PostSaleRequest ShippingSale(Checkout setup, ShippingRateSelection selection, long rateId,
         IReadOnlyList<PostSalePaymentRequest> payments) => new()
     {

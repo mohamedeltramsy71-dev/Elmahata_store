@@ -80,6 +80,7 @@ public static class ActivityActions
     public const string PaymentMethodCreated = "PaymentMethod.Created";
     public const string PaymentMethodUpdated = "PaymentMethod.Updated";
     public const string ShippingOrderCreated = "ShippingOrder.Created";
+    public const string CarrierSettlementPosted = "CarrierSettlement.Posted";
     public const string ShippingOrderDispatched = "ShippingOrder.Dispatched";
     public const string ShippingOrderDelivered = "ShippingOrder.Delivered";
     public const string ShippingDeliveryReviewed = "ShippingOrder.DeliveryReview";
