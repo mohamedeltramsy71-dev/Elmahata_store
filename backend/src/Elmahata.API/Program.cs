@@ -61,6 +61,8 @@ builder.Services.AddScoped<SaleShipmentWriter>();
 builder.Services.AddScoped<ShippingOrderLocks>();
 builder.Services.AddScoped<ShippingDispatchService>();
 builder.Services.AddScoped<ShippingDeliveryService>();
+builder.Services.AddScoped<ShippingRefusalService>();
+builder.Services.AddScoped<CarrierEventLedger>();
 builder.Services.AddScoped<ShippingDirectory>();
 builder.Services.AddScoped<CarrierStatementReader>();
 builder.Services.AddScoped<CarrierSettlementService>();

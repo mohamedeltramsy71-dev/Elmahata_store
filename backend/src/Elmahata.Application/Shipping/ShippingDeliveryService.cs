@@ -16,7 +16,7 @@ public sealed class ConfirmShippingDeliveryRequest
     public decimal? CodCollected { get; init; }
 }
 
-public sealed class ShippingDeliveryService(IAppDbContext db, StockBranchResolver branches, ShippingOrderLocks orders, IShippingRowLocks locks,
+public sealed class ShippingDeliveryService(IAppDbContext db, StockBranchResolver branches, ShippingOrderLocks orders, CarrierEventLedger carrierLedger,
     ICurrentUser user, IClock clock, IActivityLogger activity)
 {
     private static readonly Error NotFound = Error.NotFound("الشحنة غير موجودة.", "shipping_order_not_found");
@@ -128,59 +128,10 @@ public sealed class ShippingDeliveryService(IAppDbContext db, StockBranchResolve
         RecordActivity(ActivityActions.ShippingOrderDelivered, order, actorId,
             new { order.Number, order.Status, amounts.CodCollected, amounts.CarrierFee });
         await db.SaveChangesAsync(token);
-        await PostCarrierEntriesAsync(order, shippingEvent, amounts, token);
+        await carrierLedger.PostAsync(order, shippingEvent, token,
+            (CarrierEntryKind.CodCollected, amounts.CodCollected), (CarrierEntryKind.OutboundFee, -amounts.CarrierFee));
         await tx.CommitAsync(token);
         return Result<SaleShipment>.Success(SaleShipment.FromOrder(order));
-    }
-
-    private async Task PostCarrierEntriesAsync(ShippingOrder order, ShippingEvent source, DeliveryAmounts amounts,
-        CancellationToken token)
-    {
-        if (amounts.CodCollected == 0m && amounts.CarrierFee == 0m)
-        {
-            return;
-        }
-
-        await locks.CarrierBalanceAsync(order.CompanyId, order.BranchId, token);
-        var balance = await db.CarrierBranchBalances.SingleOrDefaultAsync(row =>
-            row.CompanyId == order.CompanyId && row.BranchId == order.BranchId, token);
-        if (balance is null)
-        {
-            balance = new CarrierBranchBalance { CompanyId = order.CompanyId, BranchId = order.BranchId };
-            db.CarrierBranchBalances.Add(balance);
-        }
-
-        await AppendAsync(CarrierEntryKind.CodCollected, amounts.CodCollected);
-        await AppendAsync(CarrierEntryKind.OutboundFee, -amounts.CarrierFee);
-
-        async Task AppendAsync(CarrierEntryKind kind, decimal amount)
-        {
-            if (amount == 0m)
-            {
-                return;
-            }
-
-            balance.Balance += amount;
-            if (balance.UpdatedAtUtc < source.OccurredAtUtc)
-            {
-                balance.UpdatedAtUtc = source.OccurredAtUtc;
-            }
-
-            db.CarrierEntries.Add(new CarrierEntry
-            {
-                BranchId = order.BranchId,
-                CompanyId = order.CompanyId,
-                ShippingOrderId = order.Id,
-                ShippingEventId = source.Id,
-                Kind = kind,
-                SignedAmount = amount,
-                BalanceAfter = balance.Balance,
-                OccurredAtUtc = source.OccurredAtUtc,
-                ActorId = source.ActorId,
-            });
-            // Persist each row in the same order as the running balance.
-            await db.SaveChangesAsync(token);
-        }
     }
 
     private void RecordActivity(string action, ShippingOrder order, int actorId, object values) =>
