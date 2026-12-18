@@ -773,6 +773,72 @@ public sealed class SalePostingTests : CatalogTestBase
             && sequence.DocType == DocumentType.SaleInvoice, Token)).LastNumber.ShouldBe(0);
     }
 
+    [Fact]
+    public async Task Dispatch_is_atomic_and_tracking_is_unique_within_the_company()
+    {
+        using var client = await OwnerClientAsync();
+        var setup = await ArrangeAsync(quantity: 3);
+        var selection = await AddShippingPairAsync(client, "Dispatch carrier");
+        var rate = await PublishShippingRateAsync(client, selection, 25m);
+        var request = ShippingSale(setup, selection, rate.Id, []);
+        using var first = await PostAsync(client, request, "dispatch-first");
+        using var second = await PostAsync(client, request, "dispatch-second");
+        first.StatusCode.ShouldBe(HttpStatusCode.Created);
+        second.StatusCode.ShouldBe(HttpStatusCode.Created);
+        long firstId = (await BodyAsync(first)).GetProperty("shipment").GetProperty("id").GetInt64();
+        long secondId = (await BodyAsync(second)).GetProperty("shipment").GetProperty("id").GetInt64();
+        string DispatchPath(long id) => $"/api/v1/shipping-orders/{id}/dispatch?branchId={setup.BranchId}";
+
+        using var invalid = await client.PostAsJsonAsync(DispatchPath(firstId), new { trackingNo = new string('x', 101) }, Token);
+        invalid.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+
+        var attempts = await Task.WhenAll(
+            client.PostAsJsonAsync(DispatchPath(firstId), new { trackingNo = "  Parcel-1  " }, Token),
+            client.PostAsJsonAsync(DispatchPath(firstId), new { trackingNo = "Parcel-1" }, Token));
+        using var dispatched = attempts[0];
+        using var retry = attempts[1];
+        dispatched.StatusCode.ShouldBe(HttpStatusCode.OK);
+        retry.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var sent = await BodyAsync(dispatched);
+        sent.GetProperty("trackingNo").GetString().ShouldBe("Parcel-1");
+        sent.GetProperty("dispatchedAtUtc").GetDateTime().ShouldBe((await BodyAsync(retry)).GetProperty("dispatchedAtUtc").GetDateTime());
+
+        using var changed = await client.PostAsJsonAsync(DispatchPath(firstId), new { trackingNo = "Parcel-2" }, Token);
+        changed.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        (await CodeAsync(changed)).ShouldBe("shipping_dispatch_unavailable");
+
+        using var duplicate = await client.PostAsJsonAsync(DispatchPath(secondId), new { trackingNo = "Parcel-1" }, Token);
+        duplicate.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        (await CodeAsync(duplicate)).ShouldBe("shipping_tracking_taken");
+
+        await using var scope = CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        (await db.ShippingOrders.IgnoreQueryFilters().SingleAsync(order => order.Id == secondId, Token)).Status.ShouldBe(ShippingStatus.Ready);
+
+        using var noTracking = await client.PostAsJsonAsync(DispatchPath(secondId), new { trackingNo = "   " }, Token);
+        noTracking.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await BodyAsync(noTracking)).GetProperty("trackingNo").GetString().ShouldBeNull();
+
+        using var read = await client.GetAsync(first.Headers.Location, Token);
+        read.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await BodyAsync(read)).GetProperty("shipment").GetProperty("trackingNo").GetString().ShouldBe("Parcel-1");
+
+        var events = await db.ShippingEvents.IgnoreQueryFilters()
+            .Where(row => row.EventType == ShippingEventKind.Dispatched).ToListAsync(Token);
+        events.Count.ShouldBe(2);
+        var dispatch = events.Single(row => row.ShippingOrderId == firstId);
+        dispatch.FromStatus.ShouldBe(ShippingStatus.Ready);
+        dispatch.ToStatus.ShouldBe(ShippingStatus.Dispatched);
+        dispatch.ExternalReference.ShouldBe("Parcel-1");
+        (await db.ShippingOrders.IgnoreQueryFilters().CountAsync(order =>
+            order.Status == ShippingStatus.Dispatched && order.CodCollected == null, Token)).ShouldBe(2);
+        (await db.ShippingCustomerEffects.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(2);
+        (await db.CarrierEntries.IgnoreQueryFilters().AnyAsync(Token)).ShouldBeFalse();
+        (await db.CustomerPayments.IgnoreQueryFilters().AnyAsync(Token)).ShouldBeFalse();
+        (await db.MoneyEntries.IgnoreQueryFilters().AnyAsync(Token)).ShouldBeFalse();
+        (await db.StockMovements.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(2);
+    }
+
     private static PostSaleRequest ShippingSale(Checkout setup, ShippingRateSelection selection, long rateId,
         IReadOnlyList<PostSalePaymentRequest> payments) => new()
     {

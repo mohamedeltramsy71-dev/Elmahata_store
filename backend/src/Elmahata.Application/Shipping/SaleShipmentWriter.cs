@@ -10,7 +10,13 @@ using Microsoft.EntityFrameworkCore;
 namespace Elmahata.Application.Shipping;
 
 public sealed record SaleShipment(long Id, string Number, ShippingStatus Status,
-    decimal PaidAtDispatch, decimal CreditOffset, decimal CodExpected);
+    decimal PaidAtDispatch, decimal CreditOffset, decimal CodExpected,
+    string? TrackingNo = null, DateTime? DispatchedAtUtc = null)
+{
+    internal static SaleShipment FromOrder(ShippingOrder order) =>
+        new(order.Id, order.Number, order.Status, order.PaidAtDispatch, order.CreditOffset,
+            order.CodExpected, order.TrackingNo, order.DispatchedAtUtc);
+}
 
 /// <summary>Creates the shipment and delegates COD inside the caller's sale transaction.</summary>
 public sealed class SaleShipmentWriter(IAppDbContext db, CustomerLedgerWriter ledger, IActivityLogger activity, IClock clock)
@@ -95,13 +101,13 @@ public sealed class SaleShipmentWriter(IAppDbContext db, CustomerLedgerWriter le
             NewValues = new { order.Number, order.SaleInvoiceId, order.RateId, order.PaidAtDispatch, order.CreditOffset, order.CodExpected },
         });
         await db.SaveChangesAsync(token);
-        return new SaleShipment(order.Id, order.Number, order.Status, order.PaidAtDispatch, order.CreditOffset, order.CodExpected);
+        return SaleShipment.FromOrder(order);
     }
 
     internal Task<SaleShipment?> ReadAsync(SaleInvoice invoice, CancellationToken token) =>
         db.ShippingOrders.AsNoTracking()
             .Where(order => order.BranchId == invoice.BranchId && order.SaleInvoiceId == invoice.Id)
             .Select(order => new SaleShipment(order.Id, order.Number, order.Status,
-                order.PaidAtDispatch, order.CreditOffset, order.CodExpected))
+                order.PaidAtDispatch, order.CreditOffset, order.CodExpected, order.TrackingNo, order.DispatchedAtUtc))
             .SingleOrDefaultAsync(token);
 }
