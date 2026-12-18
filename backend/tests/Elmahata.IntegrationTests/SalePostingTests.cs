@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using Elmahata.Domain.Promotions;
 using ClosedXML.Excel;
 using Elmahata.Application.Sales;
+using Elmahata.Application.Shipping;
 using Elmahata.Application.Time;
 using Elmahata.Domain.Branches;
 using Elmahata.Domain.Catalog;
@@ -284,6 +285,8 @@ public sealed class SalePostingTests : CatalogTestBase
     {
         using var client = await OwnerClientAsync();
         var setup = await ArrangeAsync(serialTracked: true);
+        var selection = await AddShippingPairAsync(client, "Serial carrier");
+        var rate = await PublishShippingRateAsync(client, selection, 25m);
         using var inventory = await client.GetAsync("/api/v1/reports/finance/inventory", Token);
         inventory.StatusCode.ShouldBe(HttpStatusCode.OK);
         var goods = (await BodyAsync(inventory)).GetProperty("goods");
@@ -298,7 +301,11 @@ public sealed class SalePostingTests : CatalogTestBase
             Delivery = new PostSaleDeliveryRequest
             {
                 RecipientName = "Buyer", RecipientPhone = "01012345678", City = "Nasr City",
-                Governorate = "Cairo", Address = "Delivery Address", Fee = 25m,
+                Address = "Delivery Address",
+                Shipping = new SaleShippingRateSelection
+                {
+                    CompanyId = selection.CompanyId, GovernorateId = selection.GovernorateId, ExpectedRateId = rate.Id,
+                },
             },
             Lines = [new PostSaleLineRequest
             {
@@ -317,6 +324,7 @@ public sealed class SalePostingTests : CatalogTestBase
         var unit = await context.ProductUnits.IgnoreQueryFilters().SingleAsync(Token);
 
         invoice.DeliveryFee.ShouldBe(25m);
+        invoice.ShippingRateId.ShouldBe(rate.Id);
         invoice.DueAtPosting.ShouldBe(125m);
         invoice.Address.ShouldBe("Delivery Address");
         invoice.CustomerPhoneSnapshot.ShouldBe("01012345678");
@@ -332,6 +340,78 @@ public sealed class SalePostingTests : CatalogTestBase
         var totals = await BodyAsync(profit);
         totals.GetProperty("netGoodsSales").GetDecimal().ShouldBe(100m);
         totals.GetProperty("netDeliveryFees").GetDecimal().ShouldBe(25m);
+    }
+
+    [Fact]
+    public async Task Shipping_is_requoted_at_posting_and_prior_invoice_keeps_its_rate()
+    {
+        using var client = await OwnerClientAsync();
+        var setup = await ArrangeAsync();
+        var pair = await AddShippingPairAsync(client, "Primary carrier");
+        var other = await AddShippingPairAsync(client, "Other carrier");
+        var firstRate = await PublishShippingRateAsync(client, pair, 25m);
+
+        using var missing = await client.PostAsJsonAsync("/api/v1/shipping-rates/quote",
+            new QuoteShippingRateRequest { BranchId = setup.BranchId, CompanyId = other.CompanyId, GovernorateId = pair.GovernorateId }, Token);
+        missing.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        (await CodeAsync(missing)).ShouldBe("shipping_rate_unavailable");
+
+        var otherRate = await PublishShippingRateAsync(client, other, 49m);
+        using var quoted = await client.PostAsJsonAsync("/api/v1/shipping-rates/quote",
+            new QuoteShippingRateRequest { BranchId = setup.BranchId, CompanyId = other.CompanyId, GovernorateId = pair.GovernorateId }, Token);
+        quoted.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var otherQuote = (await quoted.Content.ReadFromJsonAsync<ShippingQuote>(Token)).ShouldNotBeNull();
+        otherQuote.RateId.ShouldBe(otherRate.Id);
+        otherQuote.BranchId.ShouldBe(setup.BranchId);
+
+        using var draft = await client.PostAsJsonAsync(Sales + "/preview", new SalePreviewRequest
+        {
+            BranchId = setup.BranchId, CustomerId = setup.CustomerId, IsDelivery = true,
+            Shipping = pair, DeliveryFee = 0.01m,
+            Lines = [new SalePreviewLineRequest { VariantId = setup.VariantId, Quantity = 1 }],
+        }, Token);
+        draft.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var preview = await BodyAsync(draft);
+        preview.GetProperty("deliveryFee").GetDecimal().ShouldBe(25m);
+        preview.GetProperty("shipping").GetProperty("rateId").GetInt64().ShouldBe(firstRate.Id);
+
+        using var posted = await PostAsync(client, Delivery(firstRate.Id, 125m), "shipping-first");
+        posted.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var matchingPriceVersion = await PublishShippingRateAsync(client, pair, 25m);
+        using var stale = await PostAsync(client, Delivery(firstRate.Id, 125m), "shipping-stale");
+        stale.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        var repriced = await BodyAsync(stale);
+        repriced.GetProperty("shipping").GetProperty("rateId").GetInt64().ShouldBe(matchingPriceVersion.Id);
+        repriced.GetProperty("pricing").GetProperty("total").GetDecimal().ShouldBe(125m);
+
+        var newRate = await PublishShippingRateAsync(client, pair, 35m);
+        using var changed = await PostAsync(client, Delivery(matchingPriceVersion.Id, 125m), "shipping-price-changed");
+        changed.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        (await BodyAsync(changed)).GetProperty("pricing").GetProperty("total").GetDecimal().ShouldBe(135m);
+
+        using var confirmed = await PostAsync(client, Delivery(newRate.Id, 135m), "shipping-accepted");
+        confirmed.StatusCode.ShouldBe(HttpStatusCode.Created);
+        await using var scope = CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var invoices = await db.SaleInvoices.IgnoreQueryFilters().OrderBy(invoice => invoice.Id).ToListAsync(Token);
+        invoices.Select(invoice => invoice.DeliveryFee).ShouldBe(new[] { 25m, 35m });
+        invoices.Select(invoice => invoice.ShippingRateId).ShouldBe(new long?[] { firstRate.Id, newRate.Id });
+        invoices.ShouldAllBe(invoice => invoice.Governorate == otherQuote.GovernorateName);
+
+        PostSaleRequest Delivery(long expectedRateId, decimal expectedTotal) => new()
+        {
+            MachineKey = setup.MachineKey, CustomerId = setup.CustomerId, ExpectedTotal = expectedTotal,
+            Lines = [Line(setup, 100m)],
+            Delivery = new PostSaleDeliveryRequest
+            {
+                RecipientName = "Buyer", RecipientPhone = "01012345678", City = "Cairo",
+                Address = "Delivery address", Governorate = "Untrusted", Fee = 0.01m,
+                Shipping = new SaleShippingRateSelection
+                {
+                    CompanyId = pair.CompanyId, GovernorateId = pair.GovernorateId, ExpectedRateId = expectedRateId,
+                },
+            },
+        };
     }
 
     [Fact]
@@ -566,6 +646,30 @@ public sealed class SalePostingTests : CatalogTestBase
         var sheet = workbook.Worksheet(1);
         sheet.LastRowUsed()!.RowNumber().ShouldBe(2);
         sheet.Cell(2, 1).GetString().ShouldBe(first);
+    }
+
+    private static async Task<ShippingRateSelection> AddShippingPairAsync(HttpClient client, string name)
+    {
+        using var created = await client.PostAsJsonAsync("/api/v1/shipping-companies", new { name }, Token);
+        created.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var company = (await created.Content.ReadFromJsonAsync<ShippingCompanyDetails>(Token)).ShouldNotBeNull();
+        var governorates = (await client.GetFromJsonAsync<GovernorateDetails[]>("/api/v1/governorates", Token)).ShouldNotBeNull();
+        return new ShippingRateSelection
+        {
+            CompanyId = company.Id,
+            GovernorateId = governorates.Single(row => row.Code == "CAIRO").Id,
+        };
+    }
+
+    private static async Task<ShippingRateDetails> PublishShippingRateAsync(
+        HttpClient client, ShippingRateSelection selection, decimal amount)
+    {
+        using var response = await client.PostAsJsonAsync("/api/v1/shipping-rates", new PublishShippingRateRequest
+        {
+            CompanyId = selection.CompanyId, GovernorateId = selection.GovernorateId, Amount = amount,
+        }, Token);
+        response.StatusCode.ShouldBe(HttpStatusCode.Created);
+        return (await response.Content.ReadFromJsonAsync<ShippingRateDetails>(Token)).ShouldNotBeNull();
     }
 
     private async Task<Checkout> ArrangeAsync(decimal price = 100m, int quantity = 2, int reserved = 0, bool serialTracked = false)

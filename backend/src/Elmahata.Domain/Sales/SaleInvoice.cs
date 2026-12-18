@@ -65,6 +65,7 @@ public class SaleInvoice : AuditableEntity, IBranchOwned
 
     public string? DiscountReason { get; init; }
 
+    public long? ShippingRateId { get; init; }
     public bool IsDelivery { get; init; }
 
     public string? RecipientName { get; init; }

@@ -7,13 +7,21 @@ using Microsoft.AspNetCore.Mvc;
 namespace Elmahata.API.Controllers;
 
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-public sealed class ShippingRatesController(ShippingRateService rates) : ApiControllerBase
+public sealed class ShippingRatesController(ShippingRateService rates, ShippingQuoteService quotes) : ApiControllerBase
 {
     [HttpGet]
     [HasPermission("ShippingRates.View")]
     public async Task<ActionResult<PagedResult<ShippingRateDetails>>> List(
         [FromQuery] ShippingRateListQuery query, CancellationToken token) =>
         await rates.ListAsync(query, token);
+
+    [HttpPost("quote")]
+    [HasPermission("Sales.Create")]
+    public async Task<ActionResult<ShippingQuote>> Quote(QuoteShippingRateRequest request, CancellationToken token)
+    {
+        var result = await quotes.QuoteAsync(request, token);
+        return result.IsSuccess ? Ok(result.Value) : result.Error.ToResponse();
+    }
 
     [HttpGet("{id:long}", Name = nameof(GetShippingRate))]
     [HasPermission("ShippingRates.View")]

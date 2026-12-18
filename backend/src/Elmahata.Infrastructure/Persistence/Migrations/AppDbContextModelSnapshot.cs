@@ -4126,6 +4126,9 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                     b.Property<long>("ShiftId")
                         .HasColumnType("bigint");
 
+                    b.Property<long?>("ShippingRateId")
+                        .HasColumnType("bigint");
+
                     b.Property<int>("Status")
                         .HasColumnType("int");
 
@@ -4147,6 +4150,8 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("PostedById");
 
+                    b.HasIndex("ShippingRateId");
+
                     b.HasIndex("BranchId", "Number")
                         .IsUnique();
 
@@ -4164,7 +4169,7 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
 
                             t.HasCheckConstraint("CK_SaleInvoices_Customer", "[CustomerId] IS NOT NULL OR ([IsDelivery] = 0 AND [DueAtPosting] = 0 AND [UsedAccountCreditAtPosting] = 0)");
 
-                            t.HasCheckConstraint("CK_SaleInvoices_Delivery", "[IsDelivery] = 1 OR [DeliveryFee] = 0");
+                            t.HasCheckConstraint("CK_SaleInvoices_Delivery", "[IsDelivery] = 1 OR ([DeliveryFee] = 0 AND [ShippingRateId] IS NULL)");
 
                             t.HasCheckConstraint("CK_SaleInvoices_Discount", "([DiscountSource] IS NULL AND [DiscountMode] IS NULL AND [DiscountInput] IS NULL AND [InvoiceDiscountTotal] = 0)\nOR ([DiscountSource] IS NOT NULL AND [DiscountSource] IN (1, 2)\n    AND [DiscountMode] IS NOT NULL AND [DiscountMode] IN (1, 2)\n    AND [DiscountInput] IS NOT NULL AND [DiscountInput] >= 0\n    AND ([DiscountMode] = 1 OR [DiscountInput] <= 100))");
 
@@ -7242,6 +7247,11 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                         .HasForeignKey("PostedById")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Shipping.ShippingRate", null)
+                        .WithMany()
+                        .HasForeignKey("ShippingRateId")
+                        .OnDelete(DeleteBehavior.Restrict);
 
                     b.HasOne("Elmahata.Domain.Shifts.Shift", "Shift")
                         .WithMany()

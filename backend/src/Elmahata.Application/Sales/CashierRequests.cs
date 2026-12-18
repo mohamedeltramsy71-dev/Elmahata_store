@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using Elmahata.Application.Common;
+using Elmahata.Application.Shipping;
 using Elmahata.Domain.Sales;
 
 namespace Elmahata.Application.Sales;
@@ -48,6 +49,7 @@ public sealed class SalePreviewRequest
     public decimal DiscountInput { get; init; }
 
     public bool IsDelivery { get; init; }
+    public ShippingRateSelection? Shipping { get; init; }
 
     [CashAmount(ErrorMessage = ValidationMessages.CashAmount)]
     public decimal DeliveryFee { get; init; }

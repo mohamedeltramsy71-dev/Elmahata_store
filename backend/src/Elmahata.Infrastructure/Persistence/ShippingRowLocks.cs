@@ -19,6 +19,18 @@ public sealed class ShippingRowLocks(AppDbContext context) : IShippingRowLocks
             """, cancellationToken);
     }
 
+    public async Task DirectoryAsync(int companyId, int governorateId, CancellationToken cancellationToken)
+    {
+        RequireTransaction();
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(companyId);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(governorateId);
+        // Keep activation and address labels stable between the price check and the invoice insert.
+        await context.Database.ExecuteSqlAsync(
+            $"SELECT 1 FROM [dbo].[ShippingCompanies] WITH (HOLDLOCK, INDEX([PK_ShippingCompanies])) WHERE [Id] = {companyId}", cancellationToken);
+        await context.Database.ExecuteSqlAsync(
+            $"SELECT 1 FROM [dbo].[Governorates] WITH (HOLDLOCK, INDEX([PK_Governorates])) WHERE [Id] = {governorateId}", cancellationToken);
+    }
+
     public async Task OrdersAsync(int branchId, IEnumerable<long> orderIds, CancellationToken cancellationToken)
     {
         RequireTransaction();

@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using Elmahata.Application.Common;
+using Elmahata.Application.Shipping;
 using Elmahata.Domain.Customers;
 using Elmahata.Domain.Sales;
 
@@ -87,6 +88,8 @@ public sealed class PostSalePaymentRequest
 
 public sealed class PostSaleDeliveryRequest
 {
+    public SaleShippingRateSelection? Shipping { get; init; }
+
     [CashAmount(ErrorMessage = ValidationMessages.CashAmount)]
     public decimal Fee { get; init; }
 
@@ -98,9 +101,9 @@ public sealed class PostSaleDeliveryRequest
     [MaxLength(EgyptianPhone.MaxInputLength, ErrorMessage = ValidationMessages.MaxLength)]
     public string RecipientPhone { get; init; } = string.Empty;
 
-    [Required(ErrorMessage = ValidationMessages.Required)]
+    // Kept for older clients; the approved governorate name comes from Shipping.
     [MaxLength(100, ErrorMessage = ValidationMessages.MaxLength)]
-    public string Governorate { get; init; } = string.Empty;
+    public string? Governorate { get; init; }
 
     [Required(ErrorMessage = ValidationMessages.Required)]
     [MaxLength(100, ErrorMessage = ValidationMessages.MaxLength)]
