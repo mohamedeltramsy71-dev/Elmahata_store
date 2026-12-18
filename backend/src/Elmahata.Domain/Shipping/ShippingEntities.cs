@@ -114,6 +114,7 @@ public sealed class ShipmentReturn : IBranchOwned
     public string Reason { get; set; } = string.Empty;
     public DateTime? ReceivedAtUtc { get; set; }
     public int? ReceivedById { get; set; }
+    public DateTime? InspectedAtUtc { get; set; }
     public long? SaleReturnId { get; set; }
     public string? WebCorrectionKey { get; set; }
 }
@@ -129,6 +130,7 @@ public sealed class ShipmentReturnLine : IBranchOwned
     public int Quantity { get; set; }
     public SaleReturnDisposition Disposition { get; set; }
     public long? SaleReturnLineId { get; set; }
+    public long[] ProductUnitIds { get; set; } = [];
     public string? Notes { get; set; }
 }
 

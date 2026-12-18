@@ -10,7 +10,7 @@ namespace Elmahata.API.Controllers;
 
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class ShippingOrdersController(ShippingDispatchService dispatch, ShippingDeliveryService delivery,
-    ShippingRefusalService refusals) : ApiControllerBase
+    ShippingRefusalService refusals, ShippingReturnInspectionService inspections) : ApiControllerBase
 {
     [HttpPost("{id:long}/dispatch")]
     [HasPermission("ShippingOrders.Update")]
@@ -50,6 +50,43 @@ public sealed class ShippingOrdersController(ShippingDispatchService dispatch, S
         ShippingRefusalCostsRequest request, CancellationToken token)
     {
         var result = await refusals.ConfirmCostsAsync(id, branchId, request, token);
+        return result.IsSuccess ? Ok(result.Value) : result.Error.ToResponse();
+    }
+
+    [HttpGet("{id:long}/return-inspection")]
+    [HasPermission("ShippingOrders.View")]
+    public async Task<ActionResult<ShippingReturnInspection>> ReturnInspection(long id, [FromQuery] int? branchId, CancellationToken token)
+    {
+        var result = await inspections.GetAsync(id, branchId, token);
+        return result.IsSuccess ? Ok(result.Value) : result.Error.ToResponse();
+    }
+
+    [HttpPost("{id:long}/receive-return")]
+    [HasPermission("ShippingOrders.Approve")]
+    [Idempotent]
+    public async Task<ActionResult<ShippingReturnInspection>> ReceiveReturn(long id, [FromQuery] int? branchId, CancellationToken token)
+    {
+        var result = await inspections.ReceiveAsync(id, branchId, token);
+        return result.IsSuccess ? Ok(result.Value) : result.Error.ToResponse();
+    }
+
+    [HttpPost("{id:long}/inspect-return")]
+    [HasPermission("ShippingOrders.Approve")]
+    [Idempotent]
+    public async Task<ActionResult<ShippingReturnInspection>> InspectReturn(long id, [FromQuery] int? branchId,
+        InspectShippingReturnRequest request, CancellationToken token)
+    {
+        var result = await inspections.InspectAsync(id, branchId, request, token);
+        return result.IsSuccess ? Ok(result.Value) : result.Error.ToResponse();
+    }
+
+    [HttpPost("{id:long}/assign-refusal-loss")]
+    [HasPermission("ShippingOrders.AssignRefusalLoss")]
+    [Idempotent]
+    public async Task<ActionResult<ShippingReturnInspection>> AssignRefusalLoss(long id, [FromQuery] int? branchId,
+        AssignShippingRefusalLossRequest request, CancellationToken token)
+    {
+        var result = await inspections.AssignLossAsync(id, branchId, request, token);
         return result.IsSuccess ? Ok(result.Value) : result.Error.ToResponse();
     }
 }

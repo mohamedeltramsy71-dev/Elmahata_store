@@ -68,7 +68,7 @@
 |---|---|---|
 | الشركات والتعريفة | `/shipping-companies`، `/shipping-rates`، `POST /shipping-rates/quote` | بحث وتفعيل وأسعار المحافظات وتاريخ السريان ورقم نسخة السعر |
 | البيع | تمديد `POST /sale-invoices/preview` و`POST /sale-invoices` | الإجمالي والمقدم ورسوم الشحن والمتبقي للمندوب، مع رقم الشحنة في الاعتماد |
-| الشحنات | `GET /shipping-orders` و`GET /shipping-orders/{id}`، وإجراءات `dispatch` و`deliver` و`refuse` و`confirm-refusal-costs` و`receive-return` و`confirm-return` و`cancel` | البحث برقم الشحنة أو الفاتورة أو التتبع أو الهاتف. فلاتر الشركة والمحافظة والفترة وحالة الشحنة والتسوية |
+| الشحنات | `GET /shipping-orders` و`GET /shipping-orders/{id}`، وإجراءات `dispatch` و`deliver` و`refuse` و`confirm-refusal-costs` و`receive-return` و`inspect-return` و`assign-refusal-loss` و`confirm-return` و`cancel` | البحث برقم الشحنة أو الفاتورة أو التتبع أو الهاتف. فلاتر الشركة والمحافظة والفترة وحالة الشحنة والتسوية |
 | كشف الشركة | `GET /shipping-companies/{id}/statement`، `POST /shipping-settlements/preview` و`POST /shipping-settlements` و`POST /shipping-settlements/{id}/reverse` | رصيد افتتاحي، مستحقات وتكلفة وتوريدات ومدفوعات ومقاصات، والباقي لكل فاتورة. المبلغ المقترح قابل للمراجعة قبل الاعتماد |
 | التقارير | `GET /reports/shipping` مع `/export/xlsx` و`/export/pdf` و`/print` | قيد النقل، مسلّم غير مسوّى، مرفوض ينتظر العودة، خسائر وصافي حركة كل شركة. الإيصال الموجه للعميل يخفي بيانات التسوية الداخلية |
 
