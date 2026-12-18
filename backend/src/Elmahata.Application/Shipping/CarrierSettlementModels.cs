@@ -41,4 +41,19 @@ public sealed record CarrierSettlementPreview(int CompanyId, int BranchId, decim
     bool MovesMoney, IReadOnlyList<CarrierAllocation> Allocations);
 
 public sealed record PostedCarrierSettlement(long Id, string Number, int CompanyId, int BranchId, decimal NetAmount,
-    DateTime PostedAtUtc, long? MoneyTransactionId, IReadOnlyList<CarrierSettlementLine> Lines);
+    DateTime PostedAtUtc, long? MoneyTransactionId, IReadOnlyList<CarrierSettlementLine> Lines, long? ReversalOfId = null);
+
+public sealed class ReverseCarrierSettlementRequest
+{
+    [Range(1, int.MaxValue, ErrorMessage = ValidationMessages.Range)]
+    public int? BranchId { get; init; }
+
+    public Guid ClientSettlementKey { get; init; }
+
+    [Range(1, long.MaxValue, ErrorMessage = ValidationMessages.Range)]
+    public long? ShiftId { get; init; }
+
+    [Required(ErrorMessage = ValidationMessages.Required)]
+    [MaxLength(300, ErrorMessage = ValidationMessages.MaxLength)]
+    public string Reason { get; init; } = string.Empty;
+}

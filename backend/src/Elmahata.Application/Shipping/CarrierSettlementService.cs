@@ -11,9 +11,9 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Elmahata.Application.Shipping;
 
-public sealed class CarrierSettlementService(IAppDbContext db, StockBranchResolver branches, IShippingRowLocks locks,
+public sealed partial class CarrierSettlementService(IAppDbContext db, StockBranchResolver branches, IShippingRowLocks locks,
     ISaleInvoiceLock invoices, IShiftRowLock shifts, MoneyPostingService money, IDocumentNumberService numbers,
-    IClock clock, ICurrentUser user, IActivityLogger activity, ISaveConflictDetector conflicts)
+    IClock clock, ICurrentUser user, IActivityLogger activity, ISaveConflictDetector conflicts, IFinanceRowLocks financeLocks)
 {
     private static readonly Error InvalidAllocation = Error.Conflict(
         "التخصيص لا يطابق الرصيد المتاح للشحنة. حدّث المعاينة وراجع المبلغ.", "carrier_allocation_unavailable");
@@ -57,20 +57,7 @@ public sealed class CarrierSettlementService(IAppDbContext db, StockBranchResolv
 
         int branchId = branch.Value;
         var ids = request.Lines.Select(line => line.ShippingOrderId).Order().ToArray();
-        if (request.ShiftId is long shiftId)
-        {
-            await shifts.AcquireAsync(shiftId, token);
-        }
-
-        var invoiceIds = await db.ShippingOrders.AsNoTracking().Where(row => row.BranchId == branchId &&
-                row.CompanyId == request.CompanyId && ids.Contains(row.Id) && row.SaleInvoiceId != null)
-            .Select(row => row.SaleInvoiceId!.Value).Distinct().OrderBy(id => id).ToArrayAsync(token);
-        foreach (long invoiceId in invoiceIds)
-        {
-            await invoices.AcquireAsync(invoiceId, branchId, token);
-        }
-
-        await locks.OrdersAsync(branchId, ids, token);
+        await LockShipmentsAsync(branchId, request.CompanyId, ids, request.ShiftId, token);
         await locks.CarrierBalanceAsync(request.CompanyId, branchId, token);
 
         var existing = await db.CarrierSettlements.AsNoTracking().SingleOrDefaultAsync(
@@ -110,12 +97,10 @@ public sealed class CarrierSettlementService(IAppDbContext db, StockBranchResolv
             at = posted.Value.OccurredAtUtc;
         }
 
-        var number = await numbers.NextAsync(branchId, DocumentType.CarrierSettlement, token);
         var header = new CarrierSettlement
         {
             BranchId = branchId,
             CompanyId = request.CompanyId,
-            Number = number.Text,
             PostedAtUtc = at,
             PostedById = actorId,
             NetAmount = plan.Value.NetAmount,
@@ -124,6 +109,13 @@ public sealed class CarrierSettlementService(IAppDbContext db, StockBranchResolv
             ExternalReference = Clean(request.ExternalReference),
             Reason = reason,
         };
+        return await PersistAsync(header, balance, plan.Value.Allocations, null, token);
+    }
+
+    private async Task<Result<PostedCarrierSettlement>> PersistAsync(CarrierSettlement header, CarrierBranchBalance balance,
+        IReadOnlyList<CarrierAllocation> planned, IReadOnlyDictionary<long, long>? originalEntries, CancellationToken token)
+    {
+        header.Number = (await numbers.NextAsync(header.BranchId, DocumentType.CarrierSettlement, token)).Text;
         db.CarrierSettlements.Add(header);
         try
         {
@@ -134,41 +126,66 @@ public sealed class CarrierSettlementService(IAppDbContext db, StockBranchResolv
             return Result<PostedCarrierSettlement>.Failure(KeyConflict);
         }
 
-        var lines = plan.Value.Allocations.OrderBy(line => line.ShippingOrderId)
-            .Select(line => new CarrierSettlementLine(line.ShippingOrderId, line.AppliedAmount)).ToArray();
-        foreach (var line in lines)
+        var ordered = planned.OrderBy(line => line.ShippingOrderId).ToArray();
+        foreach (var line in ordered)
         {
             var allocation = new CarrierSettlementAllocation
             {
-                BranchId = branchId, CompanyId = request.CompanyId, SettlementId = header.Id,
+                BranchId = header.BranchId, CompanyId = header.CompanyId, SettlementId = header.Id,
                 ShippingOrderId = line.ShippingOrderId, AppliedAmount = line.AppliedAmount,
+                OriginalAllocationId = line.OriginalAllocationId,
             };
             db.CarrierAllocations.Add(allocation);
             await db.SaveChangesAsync(token);
 
-            balance.Balance -= line.AppliedAmount;
-            if (balance.UpdatedAtUtc < at)
+            balance.Balance += line.CarrierLedgerAmount;
+            if (balance.UpdatedAtUtc < header.PostedAtUtc)
             {
-                balance.UpdatedAtUtc = at;
+                balance.UpdatedAtUtc = header.PostedAtUtc;
             }
 
             db.CarrierEntries.Add(new CarrierEntry
             {
-                BranchId = branchId, CompanyId = request.CompanyId, ShippingOrderId = line.ShippingOrderId,
-                Kind = CarrierEntryKind.Settlement, SignedAmount = -line.AppliedAmount, BalanceAfter = balance.Balance,
-                AllocationId = allocation.Id, OccurredAtUtc = at, ActorId = actorId,
+                BranchId = header.BranchId, CompanyId = header.CompanyId, ShippingOrderId = line.ShippingOrderId,
+                Kind = originalEntries is null ? CarrierEntryKind.Settlement : CarrierEntryKind.SettlementReversal,
+                SignedAmount = line.CarrierLedgerAmount, BalanceAfter = balance.Balance,
+                AllocationId = allocation.Id, OccurredAtUtc = header.PostedAtUtc, ActorId = header.PostedById,
+                ReversalOfId = originalEntries?[line.OriginalAllocationId!.Value],
+                Reason = header.ReversalOfId is not null ? header.Reason : null,
             });
             await db.SaveChangesAsync(token);
         }
 
-        activity.Add(new ActivityEntry(ActivityActions.CarrierSettlementPosted, ActivityEntityTypes.CarrierSettlement,
+        var action = header.ReversalOfId is null ? ActivityActions.CarrierSettlementPosted : ActivityActions.CarrierSettlementReversed;
+        activity.Add(new ActivityEntry(action, ActivityEntityTypes.CarrierSettlement,
             header.Id.ToString(CultureInfo.InvariantCulture))
         {
-            Actor = new ActivityActor(actorId, branchId),
-            NewValues = new { header.Number, header.CompanyId, header.NetAmount, header.MoneyTransactionId, AllocationCount = lines.Length },
+            Actor = new ActivityActor(header.PostedById, header.BranchId),
+            NewValues = new { header.Number, header.CompanyId, header.NetAmount, header.MoneyTransactionId,
+                header.ReversalOfId, AllocationCount = ordered.Length },
+            Reason = header.ReversalOfId is not null ? header.Reason : null,
         });
         await db.SaveChangesAsync(token);
-        return Result<PostedCarrierSettlement>.Success(ToPosted(header, lines));
+        return Result<PostedCarrierSettlement>.Success(ToPosted(header,
+            ordered.Select(line => new CarrierSettlementLine(line.ShippingOrderId, line.AppliedAmount)).ToArray()));
+    }
+
+    private async Task LockShipmentsAsync(int branchId, int companyId, long[] ids, long? requestedShiftId, CancellationToken token)
+    {
+        if (requestedShiftId is long shiftId)
+        {
+            await shifts.AcquireAsync(shiftId, token);
+        }
+
+        var invoiceIds = await db.ShippingOrders.AsNoTracking().Where(row => row.BranchId == branchId &&
+                row.CompanyId == companyId && ids.Contains(row.Id) && row.SaleInvoiceId != null)
+            .Select(row => row.SaleInvoiceId!.Value).Distinct().OrderBy(id => id).ToArrayAsync(token);
+        foreach (long invoiceId in invoiceIds)
+        {
+            await invoices.AcquireAsync(invoiceId, branchId, token);
+        }
+
+        await locks.OrdersAsync(branchId, ids, token);
     }
 
     private async Task<Result<int>> ResolveBranchAsync(CarrierSettlementPreviewRequest request, CancellationToken token)
@@ -245,7 +262,7 @@ public sealed class CarrierSettlementService(IAppDbContext db, StockBranchResolv
 
     private static PostedCarrierSettlement ToPosted(CarrierSettlement header, IReadOnlyList<CarrierSettlementLine> lines) =>
         new(header.Id, header.Number, header.CompanyId, header.BranchId, header.NetAmount,
-            header.PostedAtUtc, header.MoneyTransactionId, lines);
+            header.PostedAtUtc, header.MoneyTransactionId, lines, header.ReversalOfId);
 
     private static string? Clean(string? text) => string.IsNullOrWhiteSpace(text) ? null : text.Trim();
 }
