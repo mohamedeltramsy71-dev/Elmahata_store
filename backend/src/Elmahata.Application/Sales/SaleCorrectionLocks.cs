@@ -13,13 +13,15 @@ public sealed class SaleCorrectionLocks
     private readonly ISerialLock _serials;
     private readonly IStockRowLock _stock;
     private readonly ISaleInvoiceLock _invoices;
+    private readonly IShippingRowLocks _shipping;
 
-    public SaleCorrectionLocks(IAppDbContext context, ISerialLock serials, IStockRowLock stock, ISaleInvoiceLock invoices)
+    public SaleCorrectionLocks(IAppDbContext context, ISerialLock serials, IStockRowLock stock, ISaleInvoiceLock invoices, IShippingRowLocks shipping)
     {
         _context = context;
         _serials = serials;
         _stock = stock;
         _invoices = invoices;
+        _shipping = shipping;
     }
 
     internal async Task<Result<SaleInvoice>> AcquireAsync(
@@ -59,9 +61,12 @@ public sealed class SaleCorrectionLocks
         await _invoices.AcquireAsync(id, branchId, cancellationToken);
 
         var invoice = await ReadAsync(id, branchId, tracked: true, cancellationToken);
-        if (invoice is not null && await _context.ShippingOrders.AnyAsync(order =>
-            order.BranchId == branchId && order.SaleInvoiceId == id, cancellationToken))
+        var shipmentId = await _context.ShippingOrders.AsNoTracking()
+            .Where(order => order.BranchId == branchId && order.SaleInvoiceId == id)
+            .Select(order => (long?)order.Id).SingleOrDefaultAsync(cancellationToken);
+        if (shipmentId is long orderId)
         {
+            await _shipping.OrdersAsync(branchId, [orderId], cancellationToken);
             return Result<SaleInvoice>.Failure(Error.Conflict(
                 "هذه الفاتورة مرتبطة بشحنة. استخدم إجراءات الشحنة لتصحيحها.", "sale_shipping_correction_required"));
         }

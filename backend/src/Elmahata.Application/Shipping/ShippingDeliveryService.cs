@@ -16,7 +16,7 @@ public sealed class ConfirmShippingDeliveryRequest
     public decimal? CodCollected { get; init; }
 }
 
-public sealed class ShippingDeliveryService(IAppDbContext db, StockBranchResolver branches, IShippingRowLocks locks,
+public sealed class ShippingDeliveryService(IAppDbContext db, StockBranchResolver branches, ShippingOrderLocks orders, IShippingRowLocks locks,
     ICurrentUser user, IClock clock, IActivityLogger activity)
 {
     private static readonly Error NotFound = Error.NotFound("الشحنة غير موجودة.", "shipping_order_not_found");
@@ -49,12 +49,13 @@ public sealed class ShippingDeliveryService(IAppDbContext db, StockBranchResolve
         }
 
         await using var tx = await db.Database.BeginTransactionAsync(token);
-        await locks.OrdersAsync(branch.Value, [id], token);
-        var order = await db.ShippingOrders.SingleOrDefaultAsync(row => row.BranchId == branch.Value && row.Id == id, token);
-        if (order is null)
+        var locked = await orders.AcquireAsync(branch.Value, id, token);
+        if (locked.IsFailure)
         {
-            return Result<SaleShipment>.Failure(NotFound);
+            return Result<SaleShipment>.Failure(locked.Error);
         }
+
+        var order = locked.Value;
 
         var amountText = collected.ToString("F2", CultureInfo.InvariantCulture);
         bool needsReview = collected != order.CodExpected;
