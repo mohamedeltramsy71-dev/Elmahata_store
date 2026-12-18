@@ -15,7 +15,7 @@ namespace Elmahata.Application.Sales;
 
 internal sealed record ExchangePosting(SaleReturn Return, decimal BalanceBeforeReturn, SaleReceiptDraft? Refund, IReadOnlySet<long> LockedCampaignIds, ShippingQuote? Shipping);
 
-public sealed class SaleReturnService
+public sealed partial class SaleReturnService
 {
     private readonly IAppDbContext _context;
     private readonly ICurrentUser _user;
@@ -237,6 +237,12 @@ public sealed class SaleReturnService
             return Result<ReturnWork>.Failure(Error.Conflict("رصيد العميل بعد العملية يتجاوز الحد المسموح."));
         }
 
+        var ret = CreateReturn(invoice, shift, prepared, posted, request.Reason.Trim());
+        return Result<ReturnWork>.Success(new(invoice, ret, prepared, balance, opening, receipts.Value.SingleOrDefault(), shift, campaignIds, shipping.Value.Quote));
+    }
+
+    private SaleReturn CreateReturn(SaleInvoice invoice, Shift shift, PreparedReturn prepared, DateTime posted, string reason)
+    {
         var ret = new SaleReturn
         {
             Number = $"TMP-{Guid.NewGuid():N}"[..20],
@@ -250,14 +256,14 @@ public sealed class SaleReturnService
             TotalCredit = prepared.Total,
             DeliveryFeeRefund = prepared.Delivery,
             DeliveryRefundReason = prepared.DeliveryReason,
-            Reason = request.Reason.Trim(),
+            Reason = reason,
         };
         foreach (var line in prepared.Lines)
         {
             ret.Lines.Add(line.Entity);
         }
 
-        return Result<ReturnWork>.Success(new(invoice, ret, prepared, balance, opening, receipts.Value.SingleOrDefault(), shift, campaignIds, shipping.Value.Quote));
+        return ret;
     }
 
     private async Task<Result> RestoreAsync(ReturnWork work, CancellationToken cancellationToken)
