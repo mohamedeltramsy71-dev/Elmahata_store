@@ -59,6 +59,7 @@ builder.Services.AddScoped<ShippingRateService>();
 builder.Services.AddScoped<ShippingQuoteService>();
 builder.Services.AddScoped<SaleShipmentWriter>();
 builder.Services.AddScoped<ShippingDispatchService>();
+builder.Services.AddScoped<ShippingDeliveryService>();
 builder.Services.AddScoped<ShippingDirectory>();
 builder.Services.AddScoped<CampaignCatalog>();
 builder.Services.AddScoped<PromotionCampaignService>();
