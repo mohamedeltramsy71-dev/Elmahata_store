@@ -13,6 +13,7 @@ using Elmahata.Domain.Identity;
 using Elmahata.Domain.Inventory;
 using Elmahata.Domain.Numbering;
 using Elmahata.Domain.Payments;
+using Elmahata.Domain.Sales;
 using Elmahata.Domain.Shipping;
 using Elmahata.Domain.Shifts;
 using Elmahata.Domain.Suppliers;
@@ -910,6 +911,84 @@ public sealed class SalePostingTests : CatalogTestBase
         (await db.MoneyEntries.IgnoreQueryFilters().AnyAsync(Token)).ShouldBeFalse();
         (await db.CustomerPayments.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(prepaid == 0 ? 0 : 1);
         (await db.CustomerBranchBalances.IgnoreQueryFilters().SingleAsync(Token)).Balance.ShouldBe(0m);
+    }
+
+    [Fact]
+    public async Task Concurrent_sale_correction_and_collection_cannot_undo_or_double_collect_shipping()
+    {
+        using var client = await OwnerClientAsync();
+        var setup = await ArrangeAsync();
+        var selection = await AddShippingPairAsync(client, "Concurrent carrier");
+        var rate = await PublishShippingRateAsync(client, selection, 25m);
+        using var regular = await PostAsync(client, new PostSaleRequest
+        {
+            MachineKey = setup.MachineKey, CustomerId = setup.CustomerId,
+            ExpectedTotal = 100m, Lines = [Line(setup, 100m)],
+        }, "collectible-debt");
+        regular.StatusCode.ShouldBe(HttpStatusCode.Created);
+        using var sale = await PostAsync(client, ShippingSale(setup, selection, rate.Id, []), "delegated-debt");
+        sale.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var posted = await BodyAsync(sale);
+        long invoiceId = posted.GetProperty("id").GetInt64();
+        long shippingId = posted.GetProperty("shipment").GetProperty("id").GetInt64();
+        var shipping = $"/api/v1/shipping-orders/{shippingId}";
+
+        async Task<HttpResponseMessage> Send(string path, object payload, string key)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = JsonContent.Create(payload) };
+            request.Headers.Add("Idempotency-Key", key);
+            return await client.SendAsync(request, Token);
+        }
+
+        Task<HttpResponseMessage> Cancel(string key) =>
+            Send($"{Sales}/{invoiceId}/cancel", new { machineKey = setup.MachineKey, reason = "Changed" }, key);
+        Task<HttpResponseMessage> Collect(decimal amount, string key) =>
+            Send("/api/v1/customer-payments", new
+            {
+                machineKey = setup.MachineKey, customerId = setup.CustomerId, paymentMethodId = setup.Cash, amount,
+            }, key);
+
+        var handoff = await Task.WhenAll(
+            Send($"{shipping}/dispatch", new { trackingNo = "PARCEL" }, "dispatch"),
+            Cancel("cancel-during-dispatch"));
+        using var dispatch = handoff[0];
+        using var dispatchCancellation = handoff[1];
+        dispatch.StatusCode.ShouldBe(HttpStatusCode.OK);
+        dispatchCancellation.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        (await CodeAsync(dispatchCancellation)).ShouldBe("sale_shipping_correction_required");
+
+        using var overpayment = await Collect(101m, "include-delegated-cod");
+        overpayment.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        (await CodeAsync(overpayment)).ShouldBe("customer_payment_exceeds_debt");
+
+        var attempts = await Task.WhenAll(
+            Send($"{shipping}/deliver", new { codCollected = 125m }, "first-delivery"),
+            Send($"{shipping}/deliver", new { codCollected = 125m }, "second-delivery"),
+            Cancel("cancel-during-delivery"),
+            Collect(100m, "collect-regular-debt"));
+        using var firstDelivery = attempts[0];
+        using var secondDelivery = attempts[1];
+        using var deliveryCancellation = attempts[2];
+        using var regularPayment = attempts[3];
+        firstDelivery.StatusCode.ShouldBe(HttpStatusCode.OK);
+        secondDelivery.StatusCode.ShouldBe(HttpStatusCode.OK);
+        deliveryCancellation.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        (await CodeAsync(deliveryCancellation)).ShouldBe("sale_shipping_correction_required");
+        regularPayment.StatusCode.ShouldBe(HttpStatusCode.Created);
+
+        await using var scope = CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        (await db.SaleInvoices.IgnoreQueryFilters().SingleAsync(row => row.Id == invoiceId, Token))
+            .Status.ShouldBe(SaleInvoiceStatus.Posted);
+        (await db.StockLevels.IgnoreQueryFilters().SingleAsync(Token)).Quantity.ShouldBe(0);
+        (await db.CustomerBranchBalances.IgnoreQueryFilters().SingleAsync(Token)).Balance.ShouldBe(0m);
+        var payment = await db.CustomerPayments.IgnoreQueryFilters().SingleAsync(Token);
+        payment.Amount.ShouldBe(100m);
+        payment.InvoiceId.ShouldBeNull();
+        (await db.ShippingEvents.IgnoreQueryFilters().CountAsync(row => row.EventType == ShippingEventKind.Delivered, Token))
+            .ShouldBe(1);
+        (await db.CarrierEntries.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(2);
+        (await db.CarrierBranchBalances.IgnoreQueryFilters().SingleAsync(Token)).Balance.ShouldBe(100m);
     }
 
     private static PostSaleRequest ShippingSale(Checkout setup, ShippingRateSelection selection, long rateId,

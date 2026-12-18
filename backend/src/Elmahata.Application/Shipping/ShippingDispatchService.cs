@@ -15,7 +15,7 @@ public sealed class DispatchShippingOrderRequest
     public string? TrackingNo { get; init; }
 }
 
-public sealed class ShippingDispatchService(IAppDbContext db, StockBranchResolver branches, IShippingRowLocks locks,
+public sealed class ShippingDispatchService(IAppDbContext db, StockBranchResolver branches, ShippingOrderLocks orders,
     ICurrentUser user, IClock clock, IActivityLogger activity, ISaveConflictDetector conflicts)
 {
     public async Task<Result<SaleShipment>> DispatchAsync(long id, int? branchId, DispatchShippingOrderRequest request,
@@ -39,12 +39,13 @@ public sealed class ShippingDispatchService(IAppDbContext db, StockBranchResolve
 
         var trackingNo = string.IsNullOrWhiteSpace(request.TrackingNo) ? null : request.TrackingNo.Trim();
         await using var tx = await db.Database.BeginTransactionAsync(token);
-        await locks.OrdersAsync(branch.Value, [id], token);
-        var order = await db.ShippingOrders.SingleOrDefaultAsync(row => row.Id == id && row.BranchId == branch.Value, token);
-        if (order is null)
+        var locked = await orders.AcquireAsync(branch.Value, id, token);
+        if (locked.IsFailure)
         {
-            return Result<SaleShipment>.Failure(Error.NotFound("الشحنة غير موجودة.", "shipping_order_not_found"));
+            return Result<SaleShipment>.Failure(locked.Error);
         }
+
+        var order = locked.Value;
 
         if (order.Status != ShippingStatus.Ready)
         {

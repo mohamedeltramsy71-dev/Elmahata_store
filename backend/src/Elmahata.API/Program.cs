@@ -58,6 +58,7 @@ builder.Services.AddSales();
 builder.Services.AddScoped<ShippingRateService>();
 builder.Services.AddScoped<ShippingQuoteService>();
 builder.Services.AddScoped<SaleShipmentWriter>();
+builder.Services.AddScoped<ShippingOrderLocks>();
 builder.Services.AddScoped<ShippingDispatchService>();
 builder.Services.AddScoped<ShippingDeliveryService>();
 builder.Services.AddScoped<ShippingDirectory>();
