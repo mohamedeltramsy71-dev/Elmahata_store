@@ -29,6 +29,7 @@ public static class ActivityEntityTypes
     public const string ImportBatch = "ImportBatch";
     public const string PaymentMethod = "PaymentMethod";
     public const string ShippingOrder = "ShippingOrder";
+    public const string CarrierSettlement = "CarrierSettlement";
     public const string ShippingRate = "ShippingRate";
     public const string ShippingCompany = "ShippingCompany";
     public const string Supplier = "Supplier";
