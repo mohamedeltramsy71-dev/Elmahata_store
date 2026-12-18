@@ -4921,6 +4921,9 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                     b.Property<int?>("DecidedById")
                         .HasColumnType("int");
 
+                    b.Property<DateTime?>("InspectedAtUtc")
+                        .HasColumnType("datetime2");
+
                     b.Property<byte?>("LossBearer")
                         .HasColumnType("tinyint");
 
@@ -4982,6 +4985,8 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                             t.HasCheckConstraint("CK_ShipmentReturns_Costs", "([OutboundActual] IS NULL OR [OutboundActual] >= 0) AND ([ReturnActual] IS NULL OR [ReturnActual] >= 0)\nAND ([CostsConfirmedAtUtc] IS NULL OR ([OutboundActual] IS NOT NULL AND [ReturnActual] IS NOT NULL\n    AND [OutboundActual] + [ReturnActual] <= 9999999999999999.99))");
 
                             t.HasCheckConstraint("CK_ShipmentReturns_Decision", "(([LossBearer] IS NULL AND [DecidedById] IS NULL)\n OR ([LossBearer] IS NOT NULL AND [LossBearer] IN (1, 2) AND [DecidedById] IS NOT NULL))\nAND (([ReceivedAtUtc] IS NULL AND [ReceivedById] IS NULL)\n  OR ([ReceivedAtUtc] IS NOT NULL AND [ReceivedById] IS NOT NULL))");
+
+                            t.HasCheckConstraint("CK_ShipmentReturns_Inspection", "[InspectedAtUtc] IS NULL OR ([ReceivedAtUtc] IS NOT NULL AND [InspectedAtUtc] >= [ReceivedAtUtc])");
                         });
                 });
 
@@ -5005,6 +5010,12 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
 
                     b.Property<long?>("PriceLineId")
                         .HasColumnType("bigint");
+
+                    b.Property<string>("ProductUnitIds")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("nvarchar(max)")
+                        .HasDefaultValueSql("N'[]'");
 
                     b.Property<int>("Quantity")
                         .HasColumnType("int");

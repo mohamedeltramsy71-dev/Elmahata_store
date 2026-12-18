@@ -1392,6 +1392,118 @@ public sealed class SalePostingTests : CatalogTestBase
         (await db.MoneyEntries.IgnoreQueryFilters().AnyAsync(Token)).ShouldBeFalse();
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Returned_shipment_inspection_requires_matching_quantities_and_serials(bool serialized)
+    {
+        using var client = await OwnerClientAsync();
+        var setup = await ArrangeAsync(serialTracked: serialized);
+        var pair = await AddShippingPairAsync(client, "Inspection carrier");
+        var rate = await PublishShippingRateAsync(client, pair, 25m);
+        int shipped = serialized ? 1 : 2;
+        var shipping = ShippingSale(setup, pair, rate.Id, []);
+        var request = new PostSaleRequest
+        {
+            MachineKey = setup.MachineKey, CustomerId = setup.CustomerId, ExpectedTotal = shipped * 100m + 25m,
+            Delivery = shipping.Delivery,
+            Lines = [new PostSaleLineRequest
+            {
+                VariantId = setup.VariantId, Quantity = shipped, ExpectedCatalogUnitPrice = 100m,
+                ProductUnitIds = setup.UnitId is long unitId ? [unitId] : [],
+            }],
+        };
+        using var sale = await PostAsync(client, request, "inspection-sale");
+        sale.StatusCode.ShouldBe(HttpStatusCode.Created);
+        long id = (await BodyAsync(sale)).GetProperty("shipment").GetProperty("id").GetInt64();
+        string path = $"/api/v1/shipping-orders/{id}";
+        using var dispatch = await client.PostAsJsonAsync(path + "/dispatch", new { }, Token);
+        dispatch.StatusCode.ShouldBe(HttpStatusCode.OK);
+
+        async Task<HttpResponseMessage> Send(string action, object payload, string key)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, path + "/" + action) { Content = JsonContent.Create(payload) };
+            request.Headers.Add("Idempotency-Key", key);
+            return await client.SendAsync(request, Token);
+        }
+
+        using var refused = await Send("refuse", new { reason = "Rejected", outboundActual = 20m, returnActual = 0m }, "inspect-refused");
+        refused.StatusCode.ShouldBe(HttpStatusCode.OK);
+        using var beforeReceipt = await Send("inspect-return", new InspectShippingReturnRequest { Lines = [] }, "before-return-receipt");
+        beforeReceipt.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+
+        var receipts = await Task.WhenAll(Send("receive-return", new { }, "receive-return-a"),
+            Send("receive-return", new { }, "receive-return-b"));
+        using var receiptA = receipts[0];
+        using var receiptB = receipts[1];
+        receiptA.StatusCode.ShouldBe(HttpStatusCode.OK);
+        receiptB.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var received = await BodyAsync(receiptA);
+        received.GetProperty("shipment").GetProperty("status").GetString().ShouldBe("Inspecting");
+        received.GetProperty("receivedAtUtc").GetDateTime()
+            .ShouldBe((await BodyAsync(receiptB)).GetProperty("receivedAtUtc").GetDateTime());
+
+        ShippingReturnInspectionLineRequest Line(SaleReturnDisposition disposition, int quantity, string? serial = null) =>
+            new()
+            {
+                SourceLineNo = 1, Disposition = disposition, Quantity = quantity,
+                Units = serial is not null ? [new InspectedShippingUnit { Serial1 = serial }] : [],
+            };
+
+        using var partial = await Send("inspect-return", new InspectShippingReturnRequest
+        {
+            Lines = serialized ? [] : [Line(SaleReturnDisposition.Sellable, 1)],
+        }, "partial-count");
+        partial.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await BodyAsync(partial)).GetProperty("inspectedAtUtc").GetRawText().ShouldBe("null");
+
+        using var wrong = await Send("inspect-return", new InspectShippingReturnRequest
+        {
+            Lines = serialized ? [Line(SaleReturnDisposition.Damaged, 1, "WRONG")] : [Line(SaleReturnDisposition.Sellable, 3)],
+        }, "wrong-parcel");
+        wrong.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        (await CodeAsync(wrong)).ShouldBe("shipping_return_inspection_mismatch");
+
+        using var inspection = await Send("inspect-return", new InspectShippingReturnRequest
+        {
+            Lines = serialized ? [Line(SaleReturnDisposition.Damaged, 1, "SALE-SERIAL-1")] :
+                [Line(SaleReturnDisposition.Sellable, 1), Line(SaleReturnDisposition.Damaged, 1)],
+        }, "matched-parcel");
+        inspection.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await BodyAsync(inspection)).GetProperty("inspectedAtUtc").GetDateTime()
+            .ShouldBeGreaterThanOrEqualTo(received.GetProperty("receivedAtUtc").GetDateTime());
+
+        using var assignment = await Send("assign-refusal-loss", new AssignShippingRefusalLossRequest
+        {
+            LossBearer = RefusalLossBearer.Customer,
+        }, "owner-loss-decision");
+        assignment.StatusCode.ShouldBe(HttpStatusCode.OK);
+        using var read = await client.GetAsync(path + "/return-inspection", Token);
+        read.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await BodyAsync(read)).GetProperty("lossBearer").GetString().ShouldBe("Customer");
+
+        await using var scope = CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var stored = await db.ShipmentReturns.IgnoreQueryFilters().SingleAsync(Token);
+        stored.InspectedAtUtc.ShouldNotBeNull();
+        stored.DecidedById.ShouldBe(stored.ReceivedById);
+        stored.SaleReturnId.ShouldBeNull();
+        var lines = await db.ShipmentReturnLines.IgnoreQueryFilters().ToListAsync(Token);
+        lines.Sum(row => row.Quantity).ShouldBe(shipped);
+        var damaged = lines.Single(row => row.Disposition == SaleReturnDisposition.Damaged);
+        if (serialized)
+        {
+            damaged.ProductUnitIds.ShouldHaveSingleItem().ShouldBe(setup.UnitId!.Value);
+            (await db.ProductUnits.IgnoreQueryFilters().SingleAsync(Token)).Status.ShouldBe(ProductUnitStatus.Sold);
+        }
+
+        (await db.StockLevels.IgnoreQueryFilters().SingleAsync(Token)).Quantity.ShouldBe(0);
+        (await db.StockMovements.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(1);
+        (await db.ShippingEvents.IgnoreQueryFilters().CountAsync(row => row.EventType == ShippingEventKind.ReturnReceived, Token))
+            .ShouldBe(1);
+        (await db.ShippingCustomerEffects.IgnoreQueryFilters().SingleAsync(Token)).Kind.ShouldBe(ShippingCustomerEffectKind.CodAssigned);
+    }
+
     private static PostSaleRequest ShippingSale(Checkout setup, ShippingRateSelection selection, long rateId,
         IReadOnlyList<PostSalePaymentRequest> payments) => new()
     {

@@ -135,6 +135,8 @@ internal sealed class ShippingConfigurations :
     {
         builder.ToTable(table =>
         {
+            table.HasCheckConstraint("CK_ShipmentReturns_Inspection",
+                "[InspectedAtUtc] IS NULL OR ([ReceivedAtUtc] IS NOT NULL AND [InspectedAtUtc] >= [ReceivedAtUtc])");
             table.HasCheckConstraint("CK_ShipmentReturns_Costs", """
                 ([OutboundActual] IS NULL OR [OutboundActual] >= 0) AND ([ReturnActual] IS NULL OR [ReturnActual] >= 0)
                 AND ([CostsConfirmedAtUtc] IS NULL OR ([OutboundActual] IS NOT NULL AND [ReturnActual] IS NOT NULL
@@ -175,6 +177,7 @@ internal sealed class ShippingConfigurations :
                 OR ([SaleInvoiceLineId] IS NULL AND [PriceLineId] IS NOT NULL AND [SaleReturnLineId] IS NULL))
             """));
         builder.Property(x => x.Notes).HasMaxLength(500);
+        builder.PrimitiveCollection(x => x.ProductUnitIds).HasDefaultValueSql("N'[]'");
         builder.HasIndex(x => new { x.ReturnId, x.SourceLineNo, x.Disposition }).IsUnique();
         builder.HasIndex(x => x.SaleReturnLineId).IsUnique().HasFilter("[SaleReturnLineId] IS NOT NULL");
         builder.HasOne<ShipmentReturn>().WithMany().HasForeignKey(x => new { x.ReturnId, x.BranchId })
