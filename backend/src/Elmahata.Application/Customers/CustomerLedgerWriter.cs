@@ -1,6 +1,7 @@
 using Elmahata.Application.Abstractions;
 using Elmahata.Domain.Customers;
 using Elmahata.Domain.Sales;
+using Elmahata.Domain.Shipping;
 using Microsoft.EntityFrameworkCore;
 
 namespace Elmahata.Application.Customers;
@@ -65,6 +66,24 @@ public sealed class CustomerLedgerWriter
         Append(balance, kind, signed, payment.PostedAtUtc, payment.PostedById, null, payment, original?.Id);
     }
 
+    internal void AppendShippingEffect(CustomerBranchBalance balance, ShippingCustomerEffect effect)
+    {
+        var kind = effect.Kind switch
+        {
+            ShippingCustomerEffectKind.CodAssigned => CustomerEntryKind.CodAssigned,
+            ShippingCustomerEffectKind.CodReleased => CustomerEntryKind.CodReleased,
+            ShippingCustomerEffectKind.RefusalCharge => CustomerEntryKind.RefusalCharge,
+            _ => throw new ArgumentOutOfRangeException(nameof(effect)),
+        };
+        var signed = CustomerLedgerRules.SignedAmount(kind, Math.Abs(effect.SignedAmount));
+        if (effect.CustomerId != balance.CustomerId || effect.BranchId != balance.BranchId || effect.SignedAmount != signed)
+        {
+            throw new InvalidOperationException("The shipping effect must match the customer balance and its direction.");
+        }
+
+        Append(balance, kind, signed, effect.CreatedAtUtc, effect.CreatedById, null, null, null, shippingEffect: effect);
+    }
+
     private void Append(
         CustomerBranchBalance balance,
         CustomerEntryKind kind,
@@ -75,7 +94,8 @@ public sealed class CustomerLedgerWriter
         CustomerPayment? payment,
         long? originalEntryId,
         long? returnId = null,
-        long? cancellationId = null)
+        long? cancellationId = null,
+        ShippingCustomerEffect? shippingEffect = null)
     {
         balance.Balance = CustomerLedgerRules.NextBalance(balance.Balance, signed);
         balance.UpdatedAtUtc = postedAtUtc;
@@ -93,6 +113,7 @@ public sealed class CustomerLedgerWriter
             SaleInvoiceId = invoiceId,
             SaleReturnId = returnId,
             CancellationId = cancellationId,
+            ShippingEffect = shippingEffect,
             Payment = payment,
             ReversalOfEntryId = originalEntryId,
         });

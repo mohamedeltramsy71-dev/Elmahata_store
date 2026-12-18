@@ -57,6 +57,7 @@ builder.Services.AddPurchasing();
 builder.Services.AddSales();
 builder.Services.AddScoped<ShippingRateService>();
 builder.Services.AddScoped<ShippingQuoteService>();
+builder.Services.AddScoped<SaleShipmentWriter>();
 builder.Services.AddScoped<ShippingDirectory>();
 builder.Services.AddScoped<CampaignCatalog>();
 builder.Services.AddScoped<PromotionCampaignService>();

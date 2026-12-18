@@ -59,6 +59,13 @@ public sealed class SaleCorrectionLocks
         await _invoices.AcquireAsync(id, branchId, cancellationToken);
 
         var invoice = await ReadAsync(id, branchId, tracked: true, cancellationToken);
+        if (invoice is not null && await _context.ShippingOrders.AnyAsync(order =>
+            order.BranchId == branchId && order.SaleInvoiceId == id, cancellationToken))
+        {
+            return Result<SaleInvoice>.Failure(Error.Conflict(
+                "هذه الفاتورة مرتبطة بشحنة. استخدم إجراءات الشحنة لتصحيحها.", "sale_shipping_correction_required"));
+        }
+
         return invoice is { Status: SaleInvoiceStatus.Posted }
             ? Result<SaleInvoice>.Success(invoice)
             : Result<SaleInvoice>.Failure(Error.Conflict("الفاتورة الأصلية ملغاة أو غير متاحة.", "sale_correction_unavailable"));

@@ -8,10 +8,12 @@ using Elmahata.Application.Time;
 using Elmahata.Domain.Branches;
 using Elmahata.Domain.Catalog;
 using Elmahata.Domain.Customers;
+using Elmahata.Domain.Finance;
 using Elmahata.Domain.Identity;
 using Elmahata.Domain.Inventory;
 using Elmahata.Domain.Numbering;
 using Elmahata.Domain.Payments;
+using Elmahata.Domain.Shipping;
 using Elmahata.Domain.Shifts;
 using Elmahata.Domain.Suppliers;
 using Elmahata.Domain.Terminals;
@@ -647,6 +649,144 @@ public sealed class SalePostingTests : CatalogTestBase
         sheet.LastRowUsed()!.RowNumber().ShouldBe(2);
         sheet.Cell(2, 1).GetString().ShouldBe(first);
     }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(25)]
+    [InlineData(75)]
+    [InlineData(125)]
+    public async Task Shipping_wallet_prepayment_and_cod_keep_the_previous_debt(int prepaid)
+    {
+        using var client = await OwnerClientAsync();
+        var setup = await ArrangeAsync();
+        var selection = await AddShippingPairAsync(client, "Wallet carrier");
+        var rate = await PublishShippingRateAsync(client, selection, 25m);
+
+        using var previous = await PostAsync(client, new PostSaleRequest
+        {
+            MachineKey = setup.MachineKey, CustomerId = setup.CustomerId,
+            ExpectedTotal = 100m, Lines = [Line(setup, 100m)],
+        }, "old-collectible-debt");
+        previous.StatusCode.ShouldBe(HttpStatusCode.Created);
+
+        await using var scope = CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        int ownerId = await db.Users.Where(user => user.UserType == UserType.Owner).Select(user => user.Id).SingleAsync(Token);
+        db.FinanceActivations.Add(new FinanceActivation
+        {
+            BranchId = setup.BranchId, ActivatedById = ownerId, StartedAtUtc = Factory.Clock.UtcNow, Reason = "Shipping test",
+        });
+        var wallet = new MoneyAccount
+        {
+            BranchId = setup.BranchId, Kind = AccountKind.Wallet, PaymentMethodId = setup.Wallet,
+            Name = "Shipping wallet", WalletKey = "shipping-wallet",
+        };
+        db.MoneyAccounts.Add(wallet);
+        await db.SaveChangesAsync(Token);
+
+        decimal expectedCod = 125m - prepaid;
+        var request = ShippingSale(setup, selection, rate.Id, prepaid == 0 ? [] :
+            [new PostSalePaymentRequest { PaymentMethodId = setup.Wallet, Amount = prepaid, WalletAccountId = wallet.Id }]);
+        using var created = await PostAsync(client, request, "shipping-sale");
+        created.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var posted = await BodyAsync(created);
+        long invoiceId = posted.GetProperty("id").GetInt64();
+        var shipment = posted.GetProperty("shipment");
+        long shippingId = shipment.GetProperty("id").GetInt64();
+        posted.GetProperty("due").GetDecimal().ShouldBe(expectedCod);
+        shipment.GetProperty("codExpected").GetDecimal().ShouldBe(expectedCod);
+        shipment.GetProperty("paidAtDispatch").GetDecimal().ShouldBe((decimal)prepaid);
+        shipment.GetProperty("number").GetString()!.ShouldStartWith("SH-");
+
+        using var replay = await PostAsync(client, request, "shipping-sale");
+        replay.StatusCode.ShouldBe(HttpStatusCode.Created);
+        (await BodyAsync(replay)).GetProperty("shipment").GetProperty("id").GetInt64().ShouldBe(shippingId);
+
+        using var correction = new HttpRequestMessage(HttpMethod.Post, $"{Sales}/{invoiceId}/cancel")
+        {
+            Content = JsonContent.Create(new { machineKey = setup.MachineKey, reason = "Changed" }),
+        };
+        correction.Headers.Add("Idempotency-Key", "regular-cancel");
+        using var blocked = await client.SendAsync(correction, Token);
+        blocked.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        (await CodeAsync(blocked)).ShouldBe("sale_shipping_correction_required");
+
+        db.ChangeTracker.Clear();
+        var order = await db.ShippingOrders.IgnoreQueryFilters().SingleAsync(Token);
+        order.Id.ShouldBe(shippingId);
+        order.SaleInvoiceId.ShouldBe(invoiceId);
+        order.RateId.ShouldBe(rate.Id);
+        order.Status.ShouldBe(ShippingStatus.Ready);
+        var createdEvent = await db.ShippingEvents.IgnoreQueryFilters().SingleAsync(Token);
+        createdEvent.ShippingOrderId.ShouldBe(shippingId);
+        createdEvent.EventType.ShouldBe(ShippingEventKind.Created);
+
+        var codEntries = await db.CustomerEntries.IgnoreQueryFilters().Where(entry => entry.Kind == CustomerEntryKind.CodAssigned)
+            .ToListAsync(Token);
+        var effects = await db.ShippingCustomerEffects.IgnoreQueryFilters().ToListAsync(Token);
+        if (expectedCod > 0m)
+        {
+            var effect = effects.ShouldHaveSingleItem();
+            effect.EventId.ShouldBe(createdEvent.Id);
+            var codEntry = codEntries.ShouldHaveSingleItem();
+            codEntry.ShippingEffectId.ShouldBe(effect.Id);
+            codEntry.SignedAmount.ShouldBe(-expectedCod);
+            codEntry.PaymentId.ShouldBeNull();
+        }
+        else
+        {
+            codEntries.ShouldBeEmpty();
+            effects.ShouldBeEmpty();
+        }
+
+        (await db.CustomerBranchBalances.IgnoreQueryFilters().SingleAsync(Token)).Balance.ShouldBe(100m);
+        (await db.MoneyAccounts.IgnoreQueryFilters().SingleAsync(Token)).Balance.ShouldBe((decimal)prepaid);
+        (await db.CustomerPayments.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(prepaid == 0 ? 0 : 1);
+        (await db.MoneyEntries.IgnoreQueryFilters().SumAsync(entry => entry.SignedAmount, Token)).ShouldBe((decimal)prepaid);
+        (await db.CarrierEntries.IgnoreQueryFilters().AnyAsync(Token)).ShouldBeFalse();
+        (await db.StockMovements.IgnoreQueryFilters().CountAsync(move => move.SourceId == invoiceId, Token)).ShouldBe(1);
+
+        using var readBack = await client.GetAsync(created.Headers.Location, Token);
+        readBack.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await BodyAsync(readBack)).GetProperty("shipment").GetProperty("id").GetInt64().ShouldBe(shippingId);
+    }
+
+    [Fact]
+    public async Task Failure_allocating_a_shipping_number_rolls_back_the_sale()
+    {
+        using var client = await OwnerClientAsync();
+        var setup = await ArrangeAsync();
+        var selection = await AddShippingPairAsync(client, "Rollback carrier");
+        var rate = await PublishShippingRateAsync(client, selection, 25m);
+        await using var scope = CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        await db.DocumentSequences.Where(sequence => sequence.BranchId == setup.BranchId
+            && sequence.DocType == DocumentType.ShippingOrder).ExecuteDeleteAsync(Token);
+
+        using var failed = await PostAsync(client, ShippingSale(setup, selection, rate.Id, []), "shipping-rollback");
+        failed.StatusCode.ShouldBe(HttpStatusCode.InternalServerError);
+        (await db.SaleInvoices.IgnoreQueryFilters().AnyAsync(Token)).ShouldBeFalse();
+        (await db.StockMovements.IgnoreQueryFilters().AnyAsync(Token)).ShouldBeFalse();
+        (await db.CustomerEntries.IgnoreQueryFilters().AnyAsync(Token)).ShouldBeFalse();
+        (await db.ShippingOrders.IgnoreQueryFilters().AnyAsync(Token)).ShouldBeFalse();
+        (await db.DocumentSequences.SingleAsync(sequence => sequence.BranchId == setup.BranchId
+            && sequence.DocType == DocumentType.SaleInvoice, Token)).LastNumber.ShouldBe(0);
+    }
+
+    private static PostSaleRequest ShippingSale(Checkout setup, ShippingRateSelection selection, long rateId,
+        IReadOnlyList<PostSalePaymentRequest> payments) => new()
+    {
+        MachineKey = setup.MachineKey, CustomerId = setup.CustomerId, ExpectedTotal = 125m,
+        Lines = [Line(setup, 100m)], Payments = payments,
+        Delivery = new PostSaleDeliveryRequest
+        {
+            RecipientName = "Buyer", RecipientPhone = "01012345678", City = "Cairo", Address = "Delivery address",
+            Shipping = new SaleShippingRateSelection
+            {
+                CompanyId = selection.CompanyId, GovernorateId = selection.GovernorateId, ExpectedRateId = rateId,
+            },
+        },
+    };
 
     private static async Task<ShippingRateSelection> AddShippingPairAsync(HttpClient client, string name)
     {

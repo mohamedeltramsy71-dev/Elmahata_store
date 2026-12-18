@@ -66,7 +66,7 @@ public sealed class SalePostingPayments
         int? customerId, int branchId, CancellationToken cancellationToken) =>
         _ledger.LockBalanceAsync(customerId, branchId, cancellationToken);
 
-    internal async Task<IReadOnlyList<CustomerPayment>> WriteAsync(
+    internal async Task<(IReadOnlyList<CustomerPayment> Receipts, CustomerBranchBalance? Balance)> WriteAsync(
         SaleInvoice invoice,
         IReadOnlyList<SaleReceiptDraft> paymentDrafts,
         CustomerBranchBalance? balance,
@@ -126,7 +126,7 @@ public sealed class SalePostingPayments
             }
         }
 
-        return receipts;
+        return (receipts, balance);
     }
 
     internal static PaymentMoneyPosting.Line MoneyLine(SaleReceiptDraft draft, CustomerPaymentDirection direction) =>
