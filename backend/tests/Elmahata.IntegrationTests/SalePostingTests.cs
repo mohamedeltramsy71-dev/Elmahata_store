@@ -1002,6 +1002,123 @@ public sealed class SalePostingTests : CatalogTestBase
     }
 
     [Fact]
+    public async Task Shipping_access_enforces_branch_and_collection_permission()
+    {
+        using var owner = await OwnerClientAsync();
+        var setup = await ArrangeAsync();
+        var pair = await AddShippingPairAsync(owner, "Branch isolation carrier");
+        var rate = await PublishShippingRateAsync(owner, pair, 25m);
+        using var sale = await PostAsync(owner, ShippingSale(setup, pair, rate.Id, []), "shipping-access");
+        sale.StatusCode.ShouldBe(HttpStatusCode.Created);
+        long id = (await BodyAsync(sale)).GetProperty("shipment").GetProperty("id").GetInt64();
+        string path = $"/api/v1/shipping-orders/{id}";
+
+        await using var scope = CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var other = new Branch { Name = "Other shipping branch" };
+        db.Branches.Add(other);
+        await db.SaveChangesAsync(Token);
+
+        var local = await BranchStaffAsync(setup.BranchId);
+        var outsider = await BranchStaffAsync(other.Id);
+        foreach (var staff in new[] { local, outsider })
+        {
+            await SetPermissionAsync(staff.Id, "ShippingOrders.View", PermissionEffect.Allow);
+            await SetPermissionAsync(staff.Id, "ShippingOrders.Update", PermissionEffect.Allow);
+        }
+        await SetPermissionAsync(outsider.Id, "ShippingOrders.ConfirmCollection", PermissionEffect.Allow);
+
+        using var localClient = ClientOf(local);
+        using var outsideClient = ClientOf(outsider);
+        using var visible = await localClient.GetAsync(path, Token);
+        visible.StatusCode.ShouldBe(HttpStatusCode.OK);
+        using var hidden = await outsideClient.GetAsync(path, Token);
+        hidden.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        using var forbidden = await outsideClient.PostAsJsonAsync($"{path}/dispatch?branchId={setup.BranchId}", new { }, Token);
+        forbidden.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        using var missingDispatch = await outsideClient.PostAsJsonAsync($"{path}/dispatch", new { }, Token);
+        missingDispatch.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+
+        using var dispatch = await localClient.PostAsJsonAsync($"{path}/dispatch", new { }, Token);
+        dispatch.StatusCode.ShouldBe(HttpStatusCode.OK);
+        using var deniedCollection = await localClient.PostAsJsonAsync($"{path}/deliver", new { codCollected = 125m }, Token);
+        deniedCollection.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        using var missingCollection = await outsideClient.PostAsJsonAsync($"{path}/deliver", new { codCollected = 125m }, Token);
+        missingCollection.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+
+        (await db.ShippingOrders.IgnoreQueryFilters().SingleAsync(row => row.Id == id, Token)).Status.ShouldBe(ShippingStatus.Dispatched);
+        (await db.ShippingEvents.IgnoreQueryFilters().CountAsync(row => row.ShippingOrderId == id &&
+            row.EventType == ShippingEventKind.Dispatched, Token)).ShouldBe(1);
+        (await db.CarrierEntries.IgnoreQueryFilters().AnyAsync(Token)).ShouldBeFalse();
+
+        using var collected = await owner.PostAsJsonAsync($"{path}/deliver", new { codCollected = 125m }, Token);
+        collected.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var entries = await db.CarrierEntries.IgnoreQueryFilters().Where(row => row.ShippingOrderId == id).ToListAsync(Token);
+        entries.Count.ShouldBe(2);
+        entries.ShouldAllBe(row => row.BranchId == setup.BranchId);
+
+        async Task<User> BranchStaffAsync(int branchId)
+        {
+            var user = await AddStaffAsync(UserType.DesktopStaff);
+            var staff = await db.Users.SingleAsync(row => row.Id == user.Id, Token);
+            staff.BranchId = branchId;
+            await db.SaveChangesAsync(Token);
+            return staff;
+        }
+    }
+
+    [Fact]
+    public async Task Concurrent_delivery_and_refusal_post_only_the_winning_carrier_movement()
+    {
+        using var client = await OwnerClientAsync();
+        var setup = await ArrangeAsync();
+        var pair = await AddShippingPairAsync(client, "Delivery or refusal carrier");
+        var rate = await PublishShippingRateAsync(client, pair, 25m);
+        using var sale = await PostAsync(client, ShippingSale(setup, pair, rate.Id, []), "delivery-refusal-sale");
+        sale.StatusCode.ShouldBe(HttpStatusCode.Created);
+        long id = (await BodyAsync(sale)).GetProperty("shipment").GetProperty("id").GetInt64();
+        string path = $"/api/v1/shipping-orders/{id}";
+        using var dispatch = await client.PostAsJsonAsync($"{path}/dispatch", new { }, Token);
+        dispatch.StatusCode.ShouldBe(HttpStatusCode.OK);
+
+        Task<HttpResponseMessage> DeliverAsync() =>
+            SendAsync("deliver", new { codCollected = 125m }, "delivery");
+        Task<HttpResponseMessage> RefuseAsync() =>
+            SendAsync("refuse", new { reason = "Recipient refused", outboundActual = 20m, returnActual = 8m }, "refusal");
+
+        var outcomes = await Task.WhenAll(DeliverAsync(), RefuseAsync());
+        using var delivered = outcomes[0];
+        using var refused = outcomes[1];
+        outcomes.Count(response => response.StatusCode == HttpStatusCode.OK).ShouldBe(1);
+        outcomes.Count(response => response.StatusCode == HttpStatusCode.Conflict).ShouldBe(1);
+        bool deliveryWon = delivered.StatusCode == HttpStatusCode.OK;
+        (await CodeAsync(deliveryWon ? refused : delivered))
+            .ShouldBe(deliveryWon ? "shipping_refusal_unavailable" : "shipping_delivery_unavailable");
+        using var replay = await (deliveryWon ? DeliverAsync() : RefuseAsync());
+        replay.StatusCode.ShouldBe(HttpStatusCode.OK);
+
+        await using var scope = CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var shipment = await db.ShippingOrders.IgnoreQueryFilters().SingleAsync(row => row.Id == id, Token);
+        shipment.Status.ShouldBe(deliveryWon ? ShippingStatus.Delivered : ShippingStatus.ReturnInTransit);
+        var events = await db.ShippingEvents.IgnoreQueryFilters().Where(row => row.ShippingOrderId == id).ToListAsync(Token);
+        events.Count(row => row.EventType == ShippingEventKind.Delivered).ShouldBe(deliveryWon ? 1 : 0);
+        events.Count(row => row.EventType == ShippingEventKind.Refused).ShouldBe(deliveryWon ? 0 : 1);
+        (await db.ShipmentReturns.IgnoreQueryFilters().CountAsync(row => row.ShippingOrderId == id, Token)).ShouldBe(deliveryWon ? 0 : 1);
+        var entries = await db.CarrierEntries.IgnoreQueryFilters().Where(row => row.ShippingOrderId == id)
+            .OrderBy(row => row.Id).Select(row => row.SignedAmount).ToListAsync(Token);
+        entries.ShouldBe(deliveryWon ? new[] { 125m, -25m } : new[] { -20m, -8m });
+        (await db.CarrierBranchBalances.IgnoreQueryFilters().SingleAsync(Token)).Balance.ShouldBe(deliveryWon ? 100m : -28m);
+
+        async Task<HttpResponseMessage> SendAsync(string action, object payload, string key)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"{path}/{action}") { Content = JsonContent.Create(payload) };
+            request.Headers.Add("Idempotency-Key", key);
+            return await client.SendAsync(request, Token);
+        }
+    }
+
+    [Fact]
     public async Task Carrier_statement_and_shipping_reports_share_balances_and_export_filters()
     {
         using var client = await OwnerClientAsync();
