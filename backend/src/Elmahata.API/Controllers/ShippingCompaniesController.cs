@@ -1,13 +1,14 @@
 using Elmahata.API.Common;
 using Elmahata.API.Security;
 using Elmahata.Application.Common;
+using Elmahata.Application.Finance;
 using Elmahata.Application.Shipping;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Elmahata.API.Controllers;
 
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-public sealed class ShippingCompaniesController(ShippingDirectory directory, CarrierStatementReader statements) : ApiControllerBase
+public sealed class ShippingCompaniesController(ShippingDirectory directory, CarrierStatementReader statements, IFinanceReportFiles files) : ApiControllerBase
 {
     [HttpGet]
     [HasPermission("ShippingCompanies.View")]
@@ -30,6 +31,30 @@ public sealed class ShippingCompaniesController(ShippingDirectory directory, Car
     {
         var result = await statements.GetAsync(id, query, token);
         return result.IsSuccess ? Ok(result.Value) : result.Error.ToResponse();
+    }
+
+    [HttpGet("{id:int}/statement/export/{format:regex(^(xlsx|pdf)$)}")]
+    [HasPermission("CarrierStatements.View")]
+    [HasPermission("CarrierStatements.Export")]
+    public Task<IActionResult> ExportStatement(int id, [FromQuery] CarrierStatementQuery query, string format, CancellationToken token) =>
+        StatementFile(id, query, format.ToLowerInvariant(), token);
+
+    [HttpGet("{id:int}/statement/print")]
+    [HasPermission("CarrierStatements.View")]
+    [HasPermission("Reports.Print")]
+    public Task<IActionResult> PrintStatement(int id, [FromQuery] CarrierStatementQuery query, CancellationToken token) =>
+        StatementFile(id, query, "print", token);
+
+    private async Task<IActionResult> StatementFile(int id, CarrierStatementQuery query, string format, CancellationToken token)
+    {
+        var result = await statements.ExportAsync(id, query, token);
+        if (result.IsFailure)
+        {
+            return result.Error.ToResponse();
+        }
+
+        token.ThrowIfCancellationRequested();
+        return ShippingReportFile.Render(this, files, ShippingReportDocument.Create(result.Value), format);
     }
 
     [HttpPost]

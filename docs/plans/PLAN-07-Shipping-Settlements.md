@@ -69,7 +69,7 @@
 | الشركات والتعريفة | `/shipping-companies`، `/shipping-rates`، `POST /shipping-rates/quote` | بحث وتفعيل وأسعار المحافظات وتاريخ السريان ورقم نسخة السعر |
 | البيع | تمديد `POST /sale-invoices/preview` و`POST /sale-invoices` | الإجمالي والمقدم ورسوم الشحن والمتبقي للمندوب، مع رقم الشحنة في الاعتماد |
 | الشحنات | `GET /shipping-orders` و`GET /shipping-orders/{id}`، وإجراءات `dispatch` و`deliver` و`refuse` و`confirm-refusal-costs` و`receive-return` و`inspect-return` و`assign-refusal-loss` و`confirm-return` و`return-after-delivery` و`cancel` و`correct-before-dispatch` | البحث برقم الشحنة أو الفاتورة أو التتبع أو الهاتف. فلاتر الشركة والمحافظة والفترة وحالة الشحنة والتسوية |
-| كشف الشركة | `GET /shipping-companies/{id}/statement`، `POST /shipping-settlements/preview` و`POST /shipping-settlements` و`POST /shipping-settlements/{id}/reverse` | رصيد افتتاحي، مستحقات وتكلفة وتوريدات ومدفوعات ومقاصات، والباقي لكل فاتورة. المبلغ المقترح قابل للمراجعة قبل الاعتماد |
+| كشف الشركة | `GET /shipping-companies/{id}/statement` مع `/export/xlsx` و`/export/pdf` و`/print`، `POST /shipping-settlements/preview` و`POST /shipping-settlements` و`POST /shipping-settlements/{id}/reverse` | رصيد افتتاحي، مستحقات وتكلفة وتوريدات ومدفوعات ومقاصات، والباقي لكل فاتورة. المبلغ المقترح قابل للمراجعة قبل الاعتماد |
 | التقارير | `GET /reports/shipping` مع `/export/xlsx` و`/export/pdf` و`/print` | قيد النقل، مسلّم غير مسوّى، مرفوض ينتظر العودة، خسائر وصافي حركة كل شركة. الإيصال الموجه للعميل يخفي بيانات التسوية الداخلية |
 
 في C1، يستخدم دليل الشركات `GET /api/v1/shipping-companies` مع `search` و`page` و`pageSize` و`includeInactive`. يعيد `GET /api/v1/shipping-companies/{id}` بيانات الشركة حتى بعد إيقافها. الإضافة بـ `POST`، والتعديل أو الإيقاف وإعادة التفعيل بـ `PUT` مع `rowVersion` من آخر قراءة. يعيد `GET /api/v1/governorates` المحافظات المفعّلة، ويتيح `includeInactive=true` عرض الدليل الكامل. قراءة الدليلين تحتاج صلاحية `ShippingCompanies.View`.
@@ -92,3 +92,5 @@
 8. فشل متعمد بعد أول تخصيص وقبل قيد المال. تعود كل الأرصدة والأرقام إلى حالتها الأولى. شغّل اختبارات البيع والمرتجعات والمالية والمزايا السابقة مع اختبارات الشحن.
 
 **بداية جلسة التنفيذ** هي المرحلة ٠ فقط. يُوضع هذا الملف في `docs/plans/PLAN-07-Shipping-Settlements.md` والتصميم في `docs/erd/ERD-07-Shipping-Settlements.md` عند إضافتهما للمستودع.
+
+يعرض تقرير G1 حالة الشحنات التي أُنشئت في الفترة المحددة والحركة المثبتة لها حتى وقت القراءة. يُفلتر كشف الشركة قيود الحركة بتاريخ قيدها، ويعرض رصيد كل شحنة الحالي. يستخدم التصدير والطباعة نفس فلاتر القراءة ويشملان كل النتائج المطابقة حتى الحد المسموح.

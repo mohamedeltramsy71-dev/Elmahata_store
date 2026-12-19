@@ -3,6 +3,7 @@ using System.Text;
 using Elmahata.API.Common;
 using Elmahata.API.Idempotency;
 using Elmahata.API.Security;
+using Elmahata.Application.Common;
 using Elmahata.Application.Sales;
 using Elmahata.Application.Shipping;
 using Microsoft.AspNetCore.Mvc;
@@ -11,8 +12,24 @@ namespace Elmahata.API.Controllers;
 
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class ShippingOrdersController(ShippingDispatchService dispatch, ShippingDeliveryService delivery,
-    ShippingRefusalService refusals, ShippingReturnInspectionService inspections, SaleReturnService saleReturns, SaleCancellationService cancellations) : ApiControllerBase
+    ShippingRefusalService refusals, ShippingReturnInspectionService inspections, SaleReturnService saleReturns, SaleCancellationService cancellations, ShippingReportReader reports) : ApiControllerBase
 {
+    [HttpGet]
+    [HasPermission("ShippingOrders.View")]
+    public async Task<ActionResult<PagedResult<ShippingReportRow>>> List([FromQuery] ShippingReportQuery query, CancellationToken token)
+    {
+        var result = await reports.ListAsync(query, token);
+        return result.IsSuccess ? Ok(result.Value) : result.Error.ToResponse();
+    }
+
+    [HttpGet("{id:long}")]
+    [HasPermission("ShippingOrders.View")]
+    public async Task<ActionResult<ShippingOrderDetails>> Detail(long id, [FromQuery] int? branchId, CancellationToken token)
+    {
+        var result = await reports.DetailAsync(id, branchId, token);
+        return result.IsSuccess ? Ok(result.Value) : result.Error.ToResponse();
+    }
+
     [HttpPost("{id:long}/dispatch")]
     [HasPermission("ShippingOrders.Update")]
     public async Task<ActionResult<SaleShipment>> Dispatch(long id, [FromQuery] int? branchId,
