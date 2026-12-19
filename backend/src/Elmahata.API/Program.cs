@@ -66,6 +66,7 @@ builder.Services.AddScoped<ShippingReturnInspectionService>();
 builder.Services.AddScoped<CarrierEventLedger>();
 builder.Services.AddScoped<ShippingDirectory>();
 builder.Services.AddScoped<CarrierStatementReader>();
+builder.Services.AddScoped<ShippingReportReader>();
 builder.Services.AddScoped<CarrierSettlementService>();
 builder.Services.AddScoped<CampaignCatalog>();
 builder.Services.AddScoped<PromotionCampaignService>();

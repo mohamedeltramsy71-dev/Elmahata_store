@@ -8,7 +8,14 @@ namespace Elmahata.Application.Shipping;
 
 public sealed class CarrierStatementReader(IAppDbContext db, StockBranchResolver branches, IBusinessCalendarProvider calendars)
 {
-    public async Task<Result<CarrierStatement>> GetAsync(int companyId, CarrierStatementQuery query, CancellationToken token)
+    public Task<Result<CarrierStatement>> GetAsync(int companyId, CarrierStatementQuery query, CancellationToken token) =>
+        GetCoreAsync(companyId, query, export: false, token);
+
+    public Task<Result<CarrierStatement>> ExportAsync(int companyId, CarrierStatementQuery query, CancellationToken token) =>
+        GetCoreAsync(companyId, query, export: true, token);
+
+    private async Task<Result<CarrierStatement>> GetCoreAsync(int companyId, CarrierStatementQuery query, bool export,
+        CancellationToken token)
     {
         if (OutsideCalendar(query.FromDate) || OutsideCalendar(query.ToDate) || query.FromDate > query.ToDate)
         {
@@ -64,7 +71,17 @@ public sealed class CarrierStatementReader(IAppDbContext db, StockBranchResolver
                 Offsets = group.Count(row => row.NetAmount == 0m),
             }).SingleOrDefaultAsync(token);
 
+        int page = export ? 1 : query.Page;
+        int pageSize = export ? ShippingReportReader.ExportLimit : query.PageSize;
+        int shipmentPageNumber = export ? 1 : query.ShipmentPage;
+        int shipmentPageSize = export ? ShippingReportReader.ExportLimit : query.ShipmentPageSize;
+
         int entryCount = await period.CountAsync(token);
+        if (export && entryCount > pageSize)
+        {
+            return Result<CarrierStatement>.Failure(ShippingReportReader.ExportTooLarge);
+        }
+
         var entryPage = await (
             from row in period
             join order in orders on row.ShippingOrderId equals order.Id
@@ -74,7 +91,7 @@ public sealed class CarrierStatementReader(IAppDbContext db, StockBranchResolver
             select new CarrierStatementEntry(row.Id, order.Id, order.Number, row.Kind, row.SignedAmount,
                 row.BalanceAfter, row.OccurredAtUtc, row.ActorId, row.ShippingEventId, row.AllocationId,
                 (long?)allocation.SettlementId, row.ReversalOfId, row.Reason))
-            .Skip((query.Page - 1) * query.PageSize).Take(query.PageSize).ToListAsync(token);
+            .Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(token);
 
         var byShipment = entries.GroupBy(row => row.ShippingOrderId)
             .Select(group => new { Id = group.Key, Balance = (decimal?)group.Sum(row => row.SignedAmount) });
@@ -92,8 +109,13 @@ public sealed class CarrierStatementReader(IAppDbContext db, StockBranchResolver
                 order.Status, order.CodExpected, order.CodCollected, openBalance);
 
         int shipmentCount = await shipments.CountAsync(token);
-        var shipmentPage = await shipments.Skip((query.ShipmentPage - 1) * query.ShipmentPageSize)
-            .Take(query.ShipmentPageSize).ToListAsync(token);
+        if (export && shipmentCount > shipmentPageSize)
+        {
+            return Result<CarrierStatement>.Failure(ShippingReportReader.ExportTooLarge);
+        }
+
+        var shipmentPage = await shipments.Skip((shipmentPageNumber - 1) * shipmentPageSize)
+            .Take(shipmentPageSize).ToListAsync(token);
         await tx.CommitAsync(token);
 
         return Result<CarrierStatement>.Success(new CarrierStatement(companyId, company.Name, company.IsActive,
@@ -101,8 +123,8 @@ public sealed class CarrierStatementReader(IAppDbContext db, StockBranchResolver
             new CarrierStatementTotals(balances?.Opening ?? 0m, balances?.Closing ?? 0m, balances?.Current ?? 0m,
                 movements?.Cod ?? 0m, movements?.Outbound ?? 0m, movements?.Return ?? 0m, movements?.Settlement ?? 0m,
                 cash?.Received ?? 0m, cash?.Paid ?? 0m, cash?.Offsets ?? 0),
-            new PagedResult<CarrierStatementEntry>(entryPage, query.Page, query.PageSize, entryCount),
-            new PagedResult<CarrierShipmentBalance>(shipmentPage, query.ShipmentPage, query.ShipmentPageSize, shipmentCount)));
+            new PagedResult<CarrierStatementEntry>(entryPage, page, pageSize, entryCount),
+            new PagedResult<CarrierShipmentBalance>(shipmentPage, shipmentPageNumber, shipmentPageSize, shipmentCount)));
     }
 
     private static bool OutsideCalendar(DateOnly? day) => day == DateOnly.MinValue || day == DateOnly.MaxValue;

@@ -992,7 +992,7 @@ public sealed class SalePostingTests : CatalogTestBase
     }
 
     [Fact]
-    public async Task Carrier_statement_separates_period_movements_from_current_invoice_balances()
+    public async Task Carrier_statement_and_shipping_reports_share_balances_and_export_filters()
     {
         using var client = await OwnerClientAsync();
         var setup = await ArrangeAsync();
@@ -1070,6 +1070,60 @@ public sealed class SalePostingTests : CatalogTestBase
         empty.Totals.CurrentBalance.ShouldBe(0m);
         empty.Entries.TotalCount.ShouldBe(0);
         empty.Shipments.TotalCount.ShouldBe(0);
+
+        var filters = $"?branchId={setup.BranchId}&companyId={pair.CompanyId}&pageSize=1";
+        var outstanding = filters + "&settlement=Outstanding&search=00201012345678";
+        using var orders = await client.GetAsync("/api/v1/shipping-orders" + outstanding, Token);
+        orders.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await BodyAsync(orders)).GetProperty("items")[0].GetProperty("id").GetInt64().ShouldBe(shipmentId);
+        using var detail = await client.GetAsync($"/api/v1/shipping-orders/{shipmentId}?branchId={setup.BranchId}", Token);
+        detail.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await BodyAsync(detail)).GetProperty("recipientPhone").GetString().ShouldBe("01012345678");
+        using var isolated = await client.GetAsync($"/api/v1/shipping-orders/{shipmentId}?branchId={other.Id}", Token);
+        isolated.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+
+        const string reportPath = "/api/v1/reports/shipping";
+        using var report = await client.GetAsync(reportPath + filters, Token);
+        report.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var reportBody = await BodyAsync(report);
+        reportBody.GetProperty("shipments").GetProperty("totalCount").GetInt32().ShouldBe(2);
+        reportBody.GetProperty("shipments").GetProperty("items").GetArrayLength().ShouldBe(1);
+        var summary = reportBody.GetProperty("companies")[0];
+        summary.GetProperty("deliveredOutstanding").GetInt32().ShouldBe(1);
+        summary.GetProperty("codCollected").GetDecimal().ShouldBe(125m);
+        summary.GetProperty("carrierFees").GetDecimal().ShouldBe(25m);
+        summary.GetProperty("openBalance").GetDecimal().ShouldBe(current.Totals.CurrentBalance);
+        using var scopedReport = await client.GetAsync(reportPath + outstanding, Token);
+        scopedReport.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var scoped = await BodyAsync(scopedReport);
+        scoped.GetProperty("shipments").GetProperty("items")[0].GetProperty("id").GetInt64().ShouldBe(shipmentId);
+        var filtered = scoped.GetProperty("companies")[0];
+        filtered.GetProperty("shipments").GetInt32().ShouldBe(1);
+        filtered.GetProperty("openBalance").GetDecimal().ShouldBe(100m);
+
+        using var reportExcel = await client.GetAsync(reportPath + "/export/xlsx" + filters, Token);
+        reportExcel.StatusCode.ShouldBe(HttpStatusCode.OK);
+        using var reportStream = new MemoryStream(await reportExcel.Content.ReadAsByteArrayAsync(Token));
+        using var workbook = new XLWorkbook(reportStream);
+        workbook.Worksheet(4).LastRowUsed()!.RowNumber().ShouldBe(3);
+        workbook.Worksheet(3).Cell(2, 8).GetValue<decimal>().ShouldBe(100m);
+        workbook.Worksheets.SelectMany(sheet => sheet.CellsUsed()).Any(cell => cell.GetString() == "01012345678").ShouldBeFalse();
+
+        using var statementExcel = await client.GetAsync(path + $"/export/xlsx?branchId={setup.BranchId}&pageSize=1&onlyOutstanding=true", Token);
+        statementExcel.StatusCode.ShouldBe(HttpStatusCode.OK);
+        using var statementStream = new MemoryStream(await statementExcel.Content.ReadAsByteArrayAsync(Token));
+        using var statementBook = new XLWorkbook(statementStream);
+        statementBook.Worksheet(2).LastRowUsed()!.RowNumber().ShouldBe(3);
+        statementBook.Worksheet(2).Cell(3, 5).GetValue<decimal>().ShouldBe(100m);
+        statementBook.Worksheet(3).LastRowUsed()!.RowNumber().ShouldBe(2);
+        using var reportPdf = await client.GetAsync(reportPath + "/export/pdf" + outstanding, Token);
+        reportPdf.StatusCode.ShouldBe(HttpStatusCode.OK);
+        reportPdf.Content.Headers.ContentDisposition?.DispositionType.ShouldBe("attachment");
+        (await reportPdf.Content.ReadAsByteArrayAsync(Token)).AsSpan().StartsWith("%PDF"u8).ShouldBeTrue();
+        using var print = await client.GetAsync(path + $"/print?branchId={setup.BranchId}&onlyOutstanding=true", Token);
+        print.StatusCode.ShouldBe(HttpStatusCode.OK);
+        print.Content.Headers.ContentDisposition?.DispositionType.ShouldBe("inline");
+        (await print.Content.ReadAsByteArrayAsync(Token)).AsSpan().StartsWith("%PDF"u8).ShouldBeTrue();
     }
 
     [Fact]
