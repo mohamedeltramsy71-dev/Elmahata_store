@@ -31,19 +31,34 @@ public sealed class ShippingReconciliationTests(ApiFactory factory) : DatabaseTe
         });
         await db.SaveChangesAsync(token);
 
-        using var script = new StreamReader(typeof(ShippingReconciliationTests).Assembly
-            .GetManifestResourceStream("ShippingReconcile.sql")!);
+        var issue = (await ReadIssuesAsync(db, token)).ShouldHaveSingleItem();
+        issue.ShouldBe(new ShippingReconciliationIssue("carrier_balance", branch.Id, company.Id, null, 0m, 25m));
+    }
+
+    internal static async Task<List<ShippingReconciliationIssue>> ReadIssuesAsync(AppDbContext db, CancellationToken token)
+    {
         await using var connection = new SqlConnection(db.Database.GetConnectionString());
         await connection.OpenAsync(token);
         await using var command = connection.CreateCommand();
-        command.CommandText = await script.ReadToEndAsync(token);
+        command.CommandText = await ReadScriptAsync("ShippingReconcile.sql", token);
         await using var rows = await command.ExecuteReaderAsync(token);
-        (await rows.ReadAsync(token)).ShouldBeTrue();
-        rows.GetString(0).ShouldBe("carrier_balance");
-        rows.GetInt32(1).ShouldBe(branch.Id);
-        rows.GetInt32(2).ShouldBe(company.Id);
-        rows.GetDecimal(4).ShouldBe(0m);
-        rows.GetDecimal(5).ShouldBe(25m);
-        (await rows.ReadAsync(token)).ShouldBeFalse();
+        var issues = new List<ShippingReconciliationIssue>();
+        while (await rows.ReadAsync(token))
+        {
+            issues.Add(new ShippingReconciliationIssue(rows.GetString(0), rows.GetInt32(1), rows.GetInt32(2),
+                rows.IsDBNull(3) ? null : rows.GetInt64(3), rows.IsDBNull(4) ? null : rows.GetDecimal(4),
+                rows.IsDBNull(5) ? null : rows.GetDecimal(5)));
+        }
+        return issues;
     }
+
+    internal static async Task<string> ReadScriptAsync(string resource, CancellationToken token)
+    {
+        using var script = new StreamReader(typeof(ShippingReconciliationTests).Assembly
+            .GetManifestResourceStream(resource) ?? throw new InvalidOperationException($"Missing SQL resource: {resource}."));
+        return await script.ReadToEndAsync(token);
+    }
+
+    internal sealed record ShippingReconciliationIssue(string Code, int BranchId, int CompanyId, long? RecordId,
+        decimal? ExpectedAmount, decimal? ActualAmount);
 }
