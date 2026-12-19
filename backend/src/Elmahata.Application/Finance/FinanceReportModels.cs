@@ -51,10 +51,11 @@ public sealed class FinanceMovementsQuery : FinanceReportQuery
 public sealed record FinanceMovementRow(long EntryId, long TransactionId, string? Number, int ActorId, DateTime OccurredAtUtc,
     MoneyTransactionKind Kind, EntryRole Role, long AccountId, string AccountName, AccountKind AccountKind,
     int? PaymentMethodId, long? ShiftId, decimal SignedAmount, long? ReversalOfId, string? Reference, string? Reason,
-    long? CustomerPaymentId, long? SupplierPaymentId);
+    long? CustomerPaymentId, long? SupplierPaymentId, long? CarrierSettlementId = null, string? CarrierSettlementNumber = null);
 
 public sealed record FinanceMovementsReport(int BranchId, DateTime? FromUtc, DateTime? ToUtcExclusive,
-    decimal Inflow, decimal Outflow, decimal NetMovement, PagedResult<FinanceMovementRow> Entries);
+    decimal Inflow, decimal Outflow, decimal NetMovement, PagedResult<FinanceMovementRow> Entries,
+    decimal CarrierSettlementNet = 0m);
 
 public sealed class FinanceCutoverQuery : FinanceReportQuery
 {

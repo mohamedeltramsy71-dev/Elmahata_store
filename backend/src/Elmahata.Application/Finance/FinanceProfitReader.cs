@@ -23,7 +23,7 @@ public sealed class FinanceProfitQuery : SalePeriodQuery
 public sealed record FinanceProfitReport(int BranchId, DateTime FromUtc, DateTime ToUtcExclusive, int? CategoryId, int? CashierId,
     decimal NetGoodsSales, decimal? NetDeliveryFees, decimal KnownCostOfGoods, int CategoriesWithUnknownCost,
     decimal? GrossProfit, decimal? BranchExpenses, decimal? NetProfit, decimal? NetMarginPercent,
-    IReadOnlyList<SaleMovementRow> Categories);
+    IReadOnlyList<SaleMovementRow> Categories, ShippingProfitBreakdown? Shipping = null);
 
 public sealed class FinanceProfitReader(IAppDbContext db, ICurrentUser actor, StockBranchResolver branches,
     IBusinessCalendarProvider calendars, PermissionService permissions, SaleMovementReader sales)
@@ -57,6 +57,7 @@ public sealed class FinanceProfitReader(IAppDbContext db, ICurrentUser actor, St
         }
 
         decimal? delivery = request.CategoryId == null ? await NetDeliveryFeesAsync(branchId, request.CashierId, range, token) : null;
+        var shipping = request.CategoryId == null ? await ShippingProfit.ReadAsync(db, branchId, request.CashierId, range, token) : null;
         decimal? expenses = null;
         if (request.CategoryId == null && request.CashierId == null && actor.UserId is int userId
             && (await permissions.GetAccessAsync(userId, token))?.Has("Payroll.View") == true)
@@ -70,10 +71,12 @@ public sealed class FinanceProfitReader(IAppDbContext db, ICurrentUser actor, St
         decimal goods = rows.Value.Sum(r => r.NetGoodsAmount);
         decimal knownCost = rows.Value.Sum(r => r.KnownNetCost);
         int unknown = rows.Value.Count(r => r.HasUnknownCost);
-        var profit = ProfitRules.Calculate(goods, knownCost, expenses ?? 0m, unknown > 0);
+        var gross = ProfitRules.Calculate(goods, knownCost, 0m, unknown > 0).GrossProfit;
+        var profit = ProfitRules.Calculate(goods + (shipping?.NetRevenue ?? 0m), knownCost,
+            (expenses ?? 0m) + (shipping?.CarrierCosts ?? 0m), unknown > 0);
         return Result<FinanceProfitReport>.Success(new(branchId, range.StartUtc, range.EndUtc, query.CategoryId, query.CashierId,
-            goods, delivery, knownCost, unknown, profit.GrossProfit, expenses, expenses.HasValue ? profit.NetProfit : null,
-            expenses.HasValue ? profit.MarginPercent : null, rows.Value));
+            goods, delivery, knownCost, unknown, gross, expenses, expenses.HasValue ? profit.NetProfit : null,
+            expenses.HasValue ? profit.MarginPercent : null, rows.Value, shipping));
     }
 
     private async Task<decimal> NetDeliveryFeesAsync(int branchId, int? cashierId, UtcRange range, CancellationToken token)

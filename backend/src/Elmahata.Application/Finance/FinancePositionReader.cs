@@ -3,6 +3,7 @@ using Elmahata.Application.Abstractions;
 using Elmahata.Application.Common;
 using Elmahata.Application.Stock;
 using Elmahata.Domain.Inventory;
+using Elmahata.Domain.Shipping;
 using Microsoft.EntityFrameworkCore;
 
 namespace Elmahata.Application.Finance;
@@ -16,7 +17,8 @@ public sealed class FinanceBalanceQuery
 }
 
 public sealed record FinanceBalanceReport(int BranchId, DateOnly? AsOf, DateTime? ToUtcExclusive, DateTime ReadAtUtc,
-    decimal CustomerReceivables, decimal CustomerCredits, decimal SupplierPayables, decimal SupplierCredits);
+    decimal CustomerReceivables, decimal CustomerCredits, decimal SupplierPayables, decimal SupplierCredits,
+    decimal CarrierReceivables = 0m, decimal CarrierPayables = 0m, decimal DelegatedCodOutstanding = 0m);
 
 public sealed record StockValueSummary(long Quantity, long ReservedQuantity, long NegativeQuantity, long UnknownCostQuantity, decimal KnownValue);
 
@@ -54,11 +56,24 @@ public sealed class FinancePositionReader(IAppDbContext db, StockBranchResolver 
             : db.SupplierBranchBalances.Where(b => b.BranchId == id).Select(b => b.Balance);
         var customerAmounts = await customers.ToListAsync(token);
         var supplierAmounts = await suppliers.ToListAsync(token);
+        var carriers = cutoff is DateTime carrierLimit
+            ? db.CarrierEntries.Where(row => row.BranchId == id && row.OccurredAtUtc < carrierLimit)
+                .GroupBy(row => row.CompanyId).Select(group => group.Sum(row => row.SignedAmount))
+            : db.CarrierBranchBalances.Where(row => row.BranchId == id).Select(row => row.Balance);
+        var carrierAmounts = await carriers.ToListAsync(token);
+        var delegated = await (from effect in db.ShippingCustomerEffects.AsNoTracking()
+                               join order in db.ShippingOrders.AsNoTracking() on effect.ShippingOrderId equals order.Id
+                               where effect.BranchId == id && order.BranchId == id &&
+                                   (effect.Kind == ShippingCustomerEffectKind.CodAssigned || effect.Kind == ShippingCustomerEffectKind.CodReleased) &&
+                                   (cutoff == null || effect.CreatedAtUtc < cutoff) &&
+                                   (order.DeliveredAtUtc == null || (cutoff != null && order.DeliveredAtUtc >= cutoff))
+                               select -effect.SignedAmount).SumAsync(token);
         await snapshot.CommitAsync(token);
 
         return Result<FinanceBalanceReport>.Success(new(id, query.AsOf, cutoff, readAt,
             customerAmounts.Sum(b => Math.Max(0m, b)), customerAmounts.Sum(b => Math.Max(0m, -b)),
-            supplierAmounts.Sum(b => Math.Max(0m, b)), supplierAmounts.Sum(b => Math.Max(0m, -b))));
+            supplierAmounts.Sum(b => Math.Max(0m, b)), supplierAmounts.Sum(b => Math.Max(0m, -b)),
+            carrierAmounts.Sum(b => Math.Max(0m, b)), carrierAmounts.Sum(b => Math.Max(0m, -b)), delegated));
     }
 
     public async Task<Result<FinanceInventoryReport>> InventoryAsync(int? branchId, CancellationToken token)
