@@ -1,10 +1,12 @@
 using Elmahata.Application.Common;
 using Elmahata.Application.Promotions;
+using Elmahata.Application.Shipping;
 using Elmahata.Domain.Catalog;
 using Elmahata.Domain.Customers;
 using Elmahata.Domain.Inventory;
 using Elmahata.Domain.Promotions;
 using Elmahata.Domain.Sales;
+using Elmahata.Domain.Shipping;
 using Elmahata.Infrastructure.Persistence;
 using Elmahata.IntegrationTests.Support;
 using Microsoft.EntityFrameworkCore;
@@ -135,6 +137,158 @@ public sealed class WebOrderBenefitsTests(ApiFactory factory) : AccessTest(facto
         report.Value.TrackedGoodsSold.ShouldBe(178m);
         report.Value.TrackedGoodsReturned.ShouldBe(89m);
         report.Value.Allocations.Items.ShouldAllBe(row => row.PriceDocumentId == confirmed.Value.PriceDocumentId);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Web_shipment_uses_the_repriced_confirmed_hold_through_delivery_and_return(bool withCoupon)
+    {
+        var setup = await ArrangeAsync();
+        var subject = new WebOrderSubject(setup.Branch, withCoupon ? setup.Account : null);
+        var key = new WebBenefitKey(subject, Guid.NewGuid());
+
+        await using var scope = CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var actor = await db.Users.Select(row => row.Id).SingleAsync(Token);
+        Factory.CurrentUser.IsAuthenticated = true;
+        Factory.CurrentUser.UserId = actor;
+        Factory.CurrentUser.BranchId = setup.Branch;
+        Factory.CurrentUser.HasAllBranchAccess = true;
+
+        var company = new ShippingCompany { Name = "Web carrier", NormalizedName = "WEB CARRIER" };
+        var governorate = await db.Governorates.Where(row => row.IsActive).OrderBy(row => row.Id).FirstAsync(Token);
+        db.ShippingCompanies.Add(company);
+        await db.SaveChangesAsync(Token);
+
+        var now = Factory.Clock.UtcNow;
+        var changeAt = now.AddMinutes(1);
+        db.ShippingRates.AddRange(
+            new ShippingRate
+            {
+                CompanyId = company.Id, GovernorateId = governorate.Id, Amount = 15m,
+                EffectiveFromUtc = now, EffectiveToUtc = changeAt, CreatedAtUtc = now, CreatedById = actor,
+            },
+            new ShippingRate
+            {
+                CompanyId = company.Id, GovernorateId = governorate.Id, Amount = 25m,
+                EffectiveFromUtc = changeAt, CreatedAtUtc = now, CreatedById = actor,
+            });
+        await db.SaveChangesAsync(Token);
+
+        var quoteService = scope.ServiceProvider.GetRequiredService<ShippingQuoteService>();
+        var destination = new QuoteShippingRateRequest
+        {
+            BranchId = setup.Branch, CompanyId = company.Id, GovernorateId = governorate.Id,
+        };
+        var originalRate = (await quoteService.QuoteAsync(destination, Token)).Value;
+        originalRate.Amount.ShouldBe(15m);
+        var cart = new WebCartRequest([new(setup.Goods, 2)], null, originalRate.Amount, withCoupon ? "WEB-20" : null);
+        var original = (await QuoteAsync(subject, cart)).Value;
+
+        Factory.Clock.Advance(TimeSpan.FromMinutes(1));
+        var currentRate = (await quoteService.QuoteAsync(destination, Token)).Value;
+        currentRate.RateId.ShouldNotBe(originalRate.RateId);
+        currentRate.Amount.ShouldBe(25m);
+        cart = cart with { DeliveryFee = currentRate.Amount };
+        var repriced = (await QuoteAsync(subject, cart)).Value;
+        repriced.Fingerprint.ShouldNotBe(original.Fingerprint);
+        repriced.GoodsNet.ShouldBe(withCoupon ? 178m : 198m);
+        repriced.Total.ShouldBe(original.Total + 10m);
+        repriced.CouponVersionId.HasValue.ShouldBe(withCoupon);
+
+        var deadline = Factory.Clock.UtcNow.AddMinutes(5);
+        var rejected = await WriteAsync(service => service.ReserveBenefitsAsync(key, cart, original.Fingerprint, deadline, Token));
+        rejected.Error?.Code.ShouldBe("web_quote_changed");
+        (await ReservedAsync(setup.Goods)).ShouldBe(0);
+        (await db.PriceDocuments.IgnoreQueryFilters().AnyAsync(row => row.WebOrderKey == key.OrderKey, Token)).ShouldBeFalse();
+
+        var held = await WriteAsync(service => service.ReserveBenefitsAsync(key, cart, repriced.Fingerprint, deadline, Token));
+        held.IsSuccess.ShouldBeTrue(held.Error?.Message);
+        var confirmed = await WriteAsync(service => service.ConfirmBenefitsAsync(key, Token));
+        confirmed.Value.Status.ShouldBe(WebBenefitStatus.Confirmed);
+        confirmed.Value.PriceDocumentId.ShouldBe(held.Value.PriceDocumentId);
+        var document = await db.PriceDocuments.SingleAsync(row => row.Id == confirmed.Value.PriceDocumentId, Token);
+        document.WebOrderKey.ShouldBe(key.OrderKey);
+        document.AccountId.ShouldBe(subject.AccountId);
+        document.DeliveryFee.ShouldBe(25m);
+        document.Total.ShouldBe(repriced.Total);
+        (await ReservedAsync(setup.Goods)).ShouldBe(2);
+
+        // Simulate the fulfillment handoff owned by Group 9 using the confirmed price document.
+        int customerId;
+        if (document.CustomerId is int accountCustomerId)
+        {
+            customerId = accountCustomerId;
+        }
+        else
+        {
+            var guest = new Customer
+            {
+                FullName = "Guest recipient", SearchName = "guest recipient",
+                Phone = "01098765432", NormalizedPhone = "+201098765432",
+            };
+            db.Customers.Add(guest);
+            await db.SaveChangesAsync(Token);
+            customerId = guest.Id;
+        }
+
+        var shipment = new ShippingOrder
+        {
+            BranchId = setup.Branch, Number = "SH-WEB-1", SourceKind = ShippingSourceKind.Web, Status = ShippingStatus.Ready,
+            WebOrderKey = key.OrderKey, PriceDocumentId = document.Id, CustomerId = customerId,
+            RateId = currentRate.RateId, CompanyId = company.Id, GovernorateId = governorate.Id,
+            CompanyNameSnapshot = currentRate.CompanyName, GovernorateSnapshot = currentRate.GovernorateName,
+            City = "Cairo", Address = "1 Web Street", RecipientName = "Web recipient", RecipientPhone = "01098765432",
+            GoodsNet = document.GoodsNet, DeliveryFee = document.DeliveryFee, Total = document.Total,
+            PaidAtDispatch = withCoupon ? document.DeliveryFee : 0m,
+            CodExpected = withCoupon ? document.GoodsNet : document.Total,
+            CreatedById = actor, CreatedAtUtc = Factory.Clock.UtcNow, LastEventAtUtc = Factory.Clock.UtcNow,
+        };
+        db.ShippingOrders.Add(shipment);
+        await db.SaveChangesAsync(Token);
+
+        var dispatch = scope.ServiceProvider.GetRequiredService<ShippingDispatchService>();
+        var dispatched = await dispatch.DispatchAsync(shipment.Id, setup.Branch, new(), Token);
+        dispatched.Value.Status.ShouldBe(ShippingStatus.Dispatched);
+        var delivery = scope.ServiceProvider.GetRequiredService<ShippingDeliveryService>();
+        var confirmation = new ConfirmShippingDeliveryRequest { CodCollected = shipment.CodExpected };
+        var delivered = await delivery.ConfirmAsync(shipment.Id, setup.Branch, confirmation, null, Token);
+        delivered.Value.Status.ShouldBe(ShippingStatus.Delivered);
+        (await delivery.ConfirmAsync(shipment.Id, setup.Branch, confirmation, null, Token)).Value.ShouldBe(delivered.Value);
+
+        var correction = new CouponCorrection("web-shipment-return", Cancelled: false, HasReplacement: false,
+            CumulativeReturnedByLine: new Dictionary<int, int> { [1] = 1 });
+        var benefits = scope.ServiceProvider.GetRequiredService<WebOrderBenefits>();
+        await using (var tx = await db.Database.BeginTransactionAsync(Token))
+        {
+            var returned = await benefits.RecordOrderCorrectionAsync(key, correction, Token);
+            returned.IsSuccess.ShouldBeTrue(returned.Error?.Message);
+            (await benefits.RecordOrderCorrectionAsync(key, correction, Token)).IsSuccess.ShouldBeTrue();
+            await tx.CommitAsync(Token);
+        }
+
+        var priceReturn = await db.WebPriceReturns.SingleAsync(row => row.Line.PriceDocumentId == document.Id, Token);
+        priceReturn.Quantity.ShouldBe(1);
+        priceReturn.EventKey.ShouldBe(correction.EventKey);
+        var deliveryEntries = await db.CarrierEntries.Where(row => row.ShippingOrderId == shipment.Id)
+            .OrderBy(row => row.Id).Select(row => row.SignedAmount).ToListAsync(Token);
+        deliveryEntries.ShouldBe(new[] { shipment.CodExpected, -25m });
+        (await db.ShippingEvents.CountAsync(row => row.ShippingOrderId == shipment.Id &&
+            row.EventType == ShippingEventKind.Delivered, Token)).ShouldBe(1);
+        (await ReservedAsync(setup.Goods)).ShouldBe(2);
+        (await db.SaleInvoices.AnyAsync(Token)).ShouldBeFalse();
+        var couponUse = await db.BenefitUses.SingleOrDefaultAsync(row => row.PriceDocumentId == document.Id &&
+            row.CouponId != null, Token);
+        if (withCoupon)
+        {
+            couponUse.ShouldNotBeNull();
+            couponUse.Status.ShouldBe(BenefitStatus.Consumed);
+        }
+        else
+        {
+            couponUse.ShouldBeNull();
+        }
     }
 
     private async Task<(int Branch, int Goods, int Extra, int Account)> ArrangeAsync()
