@@ -28,10 +28,10 @@ public sealed class SaleReturnPreparation
     }
 
     internal async Task<Result<PreparedReturn>> PrepareAsync(
-        SaleInvoice invoice, SaleReturnRequest request, DateTime postedAt, bool exchange, CancellationToken cancellationToken, bool shipmentRefusal = false)
+        SaleInvoice invoice, SaleReturnRequest request, DateTime postedAt, bool exchange, CancellationToken cancellationToken, bool shipmentCorrection = false)
     {
         var requests = request.Lines.OfType<SaleReturnLineRequest>().ToArray();
-        if (requests.Length == 0 || requests.Length > (shipmentRefusal ? 200 : 100) || requests.Length != request.Lines.Count
+        if (requests.Length == 0 || requests.Length > (shipmentCorrection ? 200 : 100) || requests.Length != request.Lines.Count
             || requests.Any(line => line.Quantity is <= 0 or > 1_000_000 || !Enum.IsDefined(line.Disposition)
                 || string.IsNullOrWhiteSpace(line.Reason)))
         {
@@ -41,7 +41,7 @@ public sealed class SaleReturnPreparation
         var calendar = await _calendars.GetAsync(cancellationToken);
         int elapsedDays = calendar.GetBusinessDate(postedAt).DayNumber
             - calendar.GetBusinessDate(invoice.PostedAtUtc).DayNumber;
-        var lines = await PrepareLinesAsync(invoice, requests, shipmentRefusal ? null : elapsedDays, exchange, cancellationToken);
+        var lines = await PrepareLinesAsync(invoice, requests, shipmentCorrection ? null : elapsedDays, exchange, cancellationToken);
         if (lines.IsFailure)
         {
             return Fail(lines.Error);

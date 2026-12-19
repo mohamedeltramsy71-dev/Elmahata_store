@@ -1504,7 +1504,7 @@ public sealed class SalePostingTests : CatalogTestBase
             .ShouldBe(1);
         (await db.ShippingCustomerEffects.IgnoreQueryFilters().SingleAsync(Token)).Kind.ShouldBe(ShippingCustomerEffectKind.CodAssigned);
 
-        ConfirmRefusedReturnRequest Confirmation(decimal refund) => new()
+        ShippingReturnPostingRequest Confirmation(decimal refund) => new()
         {
             MachineKey = setup.MachineKey, Reason = "Approve received refusal",
             Refund = new PostSalePaymentRequest { PaymentMethodId = setup.Cash, Amount = refund },
@@ -1551,6 +1551,159 @@ public sealed class SalePostingTests : CatalogTestBase
         (await db.ShippingCustomerEffects.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(3);
         (await db.CarrierEntries.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(1);
         (await db.CarrierBranchBalances.IgnoreQueryFilters().SingleAsync(Token)).Balance.ShouldBe(-20m);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Ready_shipment_cancellation_releases_cod_and_restores_stock_once(bool closedShift)
+    {
+        using var client = await OwnerClientAsync();
+        var setup = await ArrangeAsync();
+        var pair = await AddShippingPairAsync(client, "Cancellation carrier");
+        var rate = await PublishShippingRateAsync(client, pair, 25m);
+        using var sale = await PostAsync(client, ShippingSale(setup, pair, rate.Id,
+            [new PostSalePaymentRequest { PaymentMethodId = setup.Cash, Amount = 50m }]), "unsent-shipment");
+        sale.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var posted = await BodyAsync(sale);
+        long invoiceId = posted.GetProperty("id").GetInt64();
+        long shipmentId = posted.GetProperty("shipment").GetProperty("id").GetInt64();
+        string path = $"/api/v1/shipping-orders/{shipmentId}";
+        await using var scope = CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var shift = await db.Shifts.IgnoreQueryFilters().SingleAsync(row => row.Id == setup.ShiftId, Token);
+        long currentShift = shift.Id;
+
+        if (closedShift)
+        {
+            shift.Close(shift.CashierId, Factory.Clock.UtcNow, 50m, 50m);
+            await db.SaveChangesAsync(Token);
+            var next = Shift.Open(setup.BranchId, shift.TerminalId, shift.CashierId, Factory.Clock.UtcNow, 50m);
+            db.Shifts.Add(next);
+            await db.SaveChangesAsync(Token);
+            currentShift = next.Id;
+        }
+
+        async Task<HttpResponseMessage> Cancel(string key)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, path + (closedShift ? "/correct-before-dispatch" : "/cancel"))
+            {
+                Content = closedShift
+                    ? JsonContent.Create(new ShippingReturnPostingRequest
+                    {
+                        MachineKey = setup.MachineKey, Reason = "Withdraw unsent shipment",
+                        Refund = new PostSalePaymentRequest { PaymentMethodId = setup.Cash, Amount = 50m },
+                    })
+                    : JsonContent.Create(new CancelSaleRequest
+                    {
+                        MachineKey = setup.MachineKey, Reason = "Withdraw unsent shipment", ConfirmRefund = true,
+                    }),
+            };
+            request.Headers.Add("Idempotency-Key", key);
+            return await client.SendAsync(request, Token);
+        }
+
+        using var cancelled = await Cancel("unsent-correction");
+        cancelled.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var document = await BodyAsync(cancelled);
+        document.GetProperty("refundedAmount").GetDecimal().ShouldBe(50m);
+        using var replay = await Cancel("unsent-correction");
+        (await BodyAsync(replay)).GetProperty("id").GetInt64().ShouldBe(document.GetProperty("id").GetInt64());
+        using var duplicate = await Cancel("unsent-duplicate");
+        duplicate.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        using var dispatch = await client.PostAsJsonAsync(path + "/dispatch", new { }, Token);
+        dispatch.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+
+        db.ChangeTracker.Clear();
+        (await db.ShippingOrders.IgnoreQueryFilters().SingleAsync(Token)).Status.ShouldBe(ShippingStatus.Cancelled);
+        (await db.ShippingEvents.IgnoreQueryFilters().CountAsync(row => row.EventType == ShippingEventKind.Cancelled, Token)).ShouldBe(1);
+        var invoice = await db.SaleInvoices.IgnoreQueryFilters().SingleAsync(row => row.Id == invoiceId, Token);
+        invoice.Status.ShouldBe(closedShift ? SaleInvoiceStatus.Posted : SaleInvoiceStatus.Cancelled);
+        var release = await db.ShippingCustomerEffects.IgnoreQueryFilters()
+            .SingleAsync(row => row.Kind == ShippingCustomerEffectKind.CodReleased, Token);
+        release.SignedAmount.ShouldBe(75m);
+        (await db.CustomerBranchBalances.IgnoreQueryFilters().SingleAsync(Token)).Balance.ShouldBe(0m);
+        (await db.StockLevels.IgnoreQueryFilters().SingleAsync(Token)).Quantity.ShouldBe(2);
+        (await db.CarrierEntries.IgnoreQueryFilters().AnyAsync(Token)).ShouldBeFalse();
+        var payment = await db.CustomerPayments.IgnoreQueryFilters().SingleAsync(row => row.Direction == CustomerPaymentDirection.Refund, Token);
+        payment.ShiftId.ShouldBe(currentShift);
+        if (closedShift)
+        {
+            (await db.Shifts.IgnoreQueryFilters().SingleAsync(row => row.Id == setup.ShiftId, Token)).ExpectedCash.ShouldBe(50m);
+            (await db.SaleReturns.IgnoreQueryFilters().SingleAsync(Token)).ShiftId.ShouldBe(currentShift);
+        }
+        else
+        {
+            (await db.SaleCancellations.IgnoreQueryFilters().SingleAsync(Token)).ShiftId.ShouldBe(currentShift);
+        }
+    }
+
+    [Fact]
+    public async Task Delivered_shipment_allows_partial_returns_and_refunds_delivery_only_once()
+    {
+        using var client = await OwnerClientAsync();
+        var setup = await ArrangeAsync();
+        var pair = await AddShippingPairAsync(client, "Post-delivery carrier");
+        var rate = await PublishShippingRateAsync(client, pair, 25m);
+        var draft = ShippingSale(setup, pair, rate.Id, []);
+        using var sale = await PostAsync(client, new PostSaleRequest
+        {
+            MachineKey = setup.MachineKey, CustomerId = setup.CustomerId, ExpectedTotal = 225m,
+            Lines = [Line(setup, 100m, 2)], Delivery = draft.Delivery,
+        }, "delivered-return-sale");
+        sale.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var posted = await BodyAsync(sale);
+        long invoiceId = posted.GetProperty("id").GetInt64();
+        long shipmentId = posted.GetProperty("shipment").GetProperty("id").GetInt64();
+        string path = $"/api/v1/shipping-orders/{shipmentId}";
+        using var dispatch = await client.PostAsJsonAsync(path + "/dispatch", new { }, Token);
+        dispatch.StatusCode.ShouldBe(HttpStatusCode.OK);
+
+        await using var scope = CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        long lineId = await db.SaleInvoiceLines.IgnoreQueryFilters().Where(row => row.InvoiceId == invoiceId)
+            .Select(row => row.Id).SingleAsync(Token);
+
+        async Task<HttpResponseMessage> Return(string key, bool refundDelivery)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, path + "/return-after-delivery")
+            {
+                Content = JsonContent.Create(new SaleReturnRequest
+                {
+                    MachineKey = setup.MachineKey, InvoiceId = invoiceId, Reason = "Customer returned one item",
+                    RefundDeliveryFee = refundDelivery, DeliveryRefundReason = "Approved shipping fee refund",
+                    Lines = [new SaleReturnLineRequest
+                    {
+                        OriginalSaleLineId = lineId, Quantity = 1, Disposition = SaleReturnDisposition.Sellable, Reason = "Returned",
+                    }],
+                }),
+            };
+            request.Headers.Add("Idempotency-Key", key);
+            return await client.SendAsync(request, Token);
+        }
+
+        using var inTransit = await Return("before-delivery", true);
+        inTransit.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        using var delivery = await client.PostAsJsonAsync(path + "/deliver", new { codCollected = 225m }, Token);
+        delivery.StatusCode.ShouldBe(HttpStatusCode.OK);
+
+        using var first = await Return("partial-delivered-return", true);
+        first.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await BodyAsync(first)).GetProperty("totalCredit").GetDecimal().ShouldBe(125m);
+        using var repeatedFee = await Return("repeat-delivery-fee", true);
+        repeatedFee.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        using var second = await Return("remaining-delivered-return", false);
+        second.StatusCode.ShouldBe(HttpStatusCode.OK);
+        using var extra = await Return("excess-delivered-return", false);
+        extra.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+
+        (await db.ShippingOrders.IgnoreQueryFilters().SingleAsync(Token)).Status.ShouldBe(ShippingStatus.Delivered);
+        (await db.CarrierBranchBalances.IgnoreQueryFilters().SingleAsync(Token)).Balance.ShouldBe(200m);
+        (await db.CarrierEntries.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(2);
+        (await db.ShippingCustomerEffects.IgnoreQueryFilters().SingleAsync(Token)).Kind.ShouldBe(ShippingCustomerEffectKind.CodAssigned);
+        (await db.SaleReturns.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(2);
+        (await db.CustomerBranchBalances.IgnoreQueryFilters().SingleAsync(Token)).Balance.ShouldBe(-225m);
+        (await db.StockLevels.IgnoreQueryFilters().SingleAsync(Token)).Quantity.ShouldBe(2);
     }
 
     private static PostSaleRequest ShippingSale(Checkout setup, ShippingRateSelection selection, long rateId,

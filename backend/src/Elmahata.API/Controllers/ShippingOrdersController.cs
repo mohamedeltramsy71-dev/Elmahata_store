@@ -11,7 +11,7 @@ namespace Elmahata.API.Controllers;
 
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class ShippingOrdersController(ShippingDispatchService dispatch, ShippingDeliveryService delivery,
-    ShippingRefusalService refusals, ShippingReturnInspectionService inspections, SaleReturnService saleReturns) : ApiControllerBase
+    ShippingRefusalService refusals, ShippingReturnInspectionService inspections, SaleReturnService saleReturns, SaleCancellationService cancellations) : ApiControllerBase
 {
     [HttpPost("{id:long}/dispatch")]
     [HasPermission("ShippingOrders.Update")]
@@ -95,10 +95,42 @@ public sealed class ShippingOrdersController(ShippingDispatchService dispatch, S
     [HasPermission("ShippingOrders.Approve")]
     [HasPermission("SalesReturns.Create")]
     [Idempotent]
-    public async Task<ActionResult<PostedRefusedReturn>> ConfirmReturn(long id, ConfirmRefusedReturnRequest request,
+    public async Task<ActionResult<PostedRefusedReturn>> ConfirmReturn(long id, ShippingReturnPostingRequest request,
         CancellationToken token)
     {
         var result = await saleReturns.ConfirmRefusedAsync(id, request, token);
+        return result.IsSuccess ? Ok(result.Value) : result.Error.ToResponse();
+    }
+
+    [HttpPost("{id:long}/return-after-delivery")]
+    [HasPermission("ShippingOrders.Approve")]
+    [HasPermission("SalesReturns.Create")]
+    [Idempotent]
+    public async Task<ActionResult<SaleReturnDetails>> ReturnAfterDelivery(long id, SaleReturnRequest request, CancellationToken token)
+    {
+        var result = await saleReturns.ReturnDeliveredAsync(id, request, token);
+        return result.IsSuccess ? Ok(result.Value) : result.Error.ToResponse();
+    }
+
+    [HttpPost("{id:long}/cancel")]
+    [HasPermission("ShippingOrders.Approve")]
+    [HasPermission("Invoices.CancelApproved")]
+    [Idempotent]
+    public async Task<ActionResult<SaleCancellationDetails>> Cancel(long id, CancelSaleRequest request, CancellationToken token)
+    {
+        var result = await cancellations.CancelShipmentAsync(id, request, token);
+        return result.IsSuccess ? Ok(result.Value) : result.Error.ToResponse();
+    }
+
+    [HttpPost("{id:long}/correct-before-dispatch")]
+    [HasPermission("ShippingOrders.Approve")]
+    [HasPermission("Invoices.CancelApproved")]
+    [HasPermission("SalesReturns.Create")]
+    [Idempotent]
+    public async Task<ActionResult<SaleReturnDetails>> CorrectBeforeDispatch(long id, ShippingReturnPostingRequest request,
+        CancellationToken token)
+    {
+        var result = await saleReturns.CorrectUnsentAsync(id, request, token);
         return result.IsSuccess ? Ok(result.Value) : result.Error.ToResponse();
     }
 }
