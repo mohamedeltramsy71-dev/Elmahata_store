@@ -15,7 +15,7 @@ public sealed partial class SaleReturnService
     private static readonly Error RefusedReturnUnavailable = Error.Conflict(
         "لا يمكن اعتماد المرتجع قبل اكتمال الفحص والتكاليف وقرار تحمّلها.", "shipping_return_not_ready");
 
-    public async Task<Result<PostedRefusedReturn>> ConfirmRefusedAsync(long shipmentId, ConfirmRefusedReturnRequest request,
+    public async Task<Result<PostedRefusedReturn>> ConfirmRefusedAsync(long shipmentId, ShippingReturnPostingRequest request,
         CancellationToken token)
     {
         if (shipmentId <= 0 || string.IsNullOrWhiteSpace(request.MachineKey) || string.IsNullOrWhiteSpace(request.Reason)
@@ -90,7 +90,7 @@ public sealed partial class SaleReturnService
         {
             InvoiceId = invoice.Id, MachineKey = request.MachineKey, Lines = requestedLines, Reason = reasons,
             RefundDeliveryFee = correction.DeliveryFeeRefund > 0m, DeliveryRefundReason = reasons,
-        }, at, exchange: false, token, shipmentRefusal: true);
+        }, at, exchange: false, token, shipmentCorrection: true);
         if (prepared.IsFailure)
         {
             return Result<PostedRefusedReturn>.Failure(prepared.Error);

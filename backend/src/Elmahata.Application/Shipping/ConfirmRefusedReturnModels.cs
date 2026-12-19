@@ -4,7 +4,7 @@ using Elmahata.Application.Sales;
 
 namespace Elmahata.Application.Shipping;
 
-public sealed class ConfirmRefusedReturnRequest
+public sealed class ShippingReturnPostingRequest
 {
     [Required(ErrorMessage = ValidationMessages.Required)]
     [MaxLength(100, ErrorMessage = ValidationMessages.MaxLength)]

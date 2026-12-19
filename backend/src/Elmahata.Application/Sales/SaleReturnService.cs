@@ -9,6 +9,7 @@ using Elmahata.Domain.Customers;
 using Elmahata.Domain.Numbering;
 using Elmahata.Domain.Sales;
 using Elmahata.Domain.Shifts;
+using Elmahata.Domain.Shipping;
 using Microsoft.EntityFrameworkCore;
 
 namespace Elmahata.Application.Sales;
@@ -55,22 +56,45 @@ public sealed partial class SaleReturnService
 
     private int Cashier => _user.UserId ?? throw new InvalidOperationException("A cashier must be signed in.");
 
-    public async Task<Result<SaleReturnDetails>> CreateAsync(SaleReturnRequest request, CancellationToken cancellationToken)
+    public Task<Result<SaleReturnDetails>> CreateAsync(SaleReturnRequest request, CancellationToken cancellationToken) =>
+        CreateCoreAsync(request, null, false, cancellationToken);
+
+    public Task<Result<SaleReturnDetails>> ReturnDeliveredAsync(long shipmentId, SaleReturnRequest request, CancellationToken token) =>
+        CreateCoreAsync(request, shipmentId, false, token);
+
+    public Task<Result<SaleReturnDetails>> CorrectUnsentAsync(long shipmentId, ShippingReturnPostingRequest request, CancellationToken token) =>
+        CreateCoreAsync(new SaleReturnRequest { MachineKey = request.MachineKey, Reason = request.Reason, Refund = request.Refund },
+            shipmentId, true, token);
+
+    private async Task<Result<SaleReturnDetails>> CreateCoreAsync(SaleReturnRequest request, long? shipmentId,
+        bool closedShiftCorrection, CancellationToken cancellationToken)
     {
-        var stage = await PrepareAsync(request, replacement: null, cancellationToken);
+        var stage = await PrepareAsync(request, replacement: null, cancellationToken, shipmentId, closedShiftCorrection);
         if (stage.IsFailure)
         {
             return Result<SaleReturnDetails>.Failure(stage.Error);
         }
 
         var work = stage.Value;
-        decimal? after = work.Invoice.CustomerId.HasValue ? work.OpeningBalance - work.Return.TotalCredit : null;
+        decimal? after = work.Invoice.CustomerId.HasValue
+            ? work.OpeningBalance + (work.ClosedShiftCancellation?.CodExpected ?? 0m) - work.Return.TotalCredit
+            : null;
+        if (work.ClosedShiftCancellation is { } unsent && (work.Refund?.Request.Amount ?? 0m) > unsent.PaidAtDispatch)
+        {
+            return Result<SaleReturnDetails>.Failure(Error.Conflict(
+                "المبلغ المطلوب رده يتجاوز المقبوض على الفاتورة.", "sale_refund_invalid"));
+        }
         var refundError = SaleRefundWriter.CheckRefund(work.Return.TotalCredit, 0m, after, work.Refund?.Request.Amount ?? 0m);
         if (refundError is not null)
         {
             return Result<SaleReturnDetails>.Failure(refundError);
         }
 
+        if (work.ClosedShiftCancellation is { } order)
+        {
+            await ShippingSaleCorrection.CancelAsync(_context, _ledger, _activity, order, work.Balance,
+                work.Return.PostedAtUtc, Cashier, work.Return.Reason, cancellationToken);
+        }
         var stock = await RestoreAsync(work, cancellationToken);
         if (stock.IsFailure)
         {
@@ -160,7 +184,8 @@ public sealed partial class SaleReturnService
         exchange.OffsetAmount, invoice.Total, invoice.PaidAtPosting, refunded, invoice.DueAtPosting);
 
     private async Task<Result<ReturnWork>> PrepareAsync(
-        SaleReturnRequest request, PostSaleRequest? replacement, CancellationToken cancellationToken)
+        SaleReturnRequest request, PostSaleRequest? replacement, CancellationToken cancellationToken,
+        long? shipmentId = null, bool closedShiftCorrection = false)
     {
         if (string.IsNullOrWhiteSpace(request.Reason))
         {
@@ -182,7 +207,22 @@ public sealed partial class SaleReturnService
         }
 
         Shift shift = found.Value;
-        var locked = await _locks.AcquireAsync(request.InvoiceId, shift.BranchId, replacements, cancellationToken);
+        long invoiceId = request.InvoiceId;
+        if (shipmentId is long id)
+        {
+            var source = await _context.ShippingOrders.AsNoTracking().Where(row => row.BranchId == shift.BranchId && row.Id == id)
+                .Select(row => row.SaleInvoiceId).SingleOrDefaultAsync(cancellationToken);
+            if (source is not long linked || (!closedShiftCorrection && invoiceId != linked))
+            {
+                return Result<ReturnWork>.Failure(Error.NotFound("فاتورة شحنة الكاشير غير موجودة.", "shipping_order_not_found"));
+            }
+
+            invoiceId = linked;
+        }
+
+        var locked = shipmentId is long expectedShipment
+            ? await _locks.AcquireShipmentAsync(invoiceId, shift.BranchId, expectedShipment, cancellationToken)
+            : await _locks.AcquireAsync(invoiceId, shift.BranchId, replacements, cancellationToken);
         if (locked.IsFailure)
         {
             return Result<ReturnWork>.Failure(locked.Error);
@@ -195,8 +235,52 @@ public sealed partial class SaleReturnService
             return Result<ReturnWork>.Failure(Error.Validation("الاستبدال يتطلب نفس العميل وجهاز الكاشير."));
         }
 
+        ShippingOrder? closedCancellation = null;
+        if (shipmentId is long selectedShipment)
+        {
+            var order = await _context.ShippingOrders.SingleAsync(row => row.BranchId == shift.BranchId &&
+                row.Id == selectedShipment, cancellationToken);
+            if (order.CustomerId != invoice.CustomerId ||
+                order.Status != (closedShiftCorrection ? ShippingStatus.Ready : ShippingStatus.Delivered))
+            {
+                return Result<ReturnWork>.Failure(Error.Conflict(
+                    "حالة الشحنة لا تسمح بإجراء هذا التصحيح.", "shipping_sale_correction_unavailable"));
+            }
+
+            if (closedShiftCorrection)
+            {
+                if (!await _context.Shifts.AnyAsync(row => row.BranchId == shift.BranchId && row.Id == invoice.ShiftId &&
+                    row.Status == ShiftStatus.Closed, cancellationToken))
+                {
+                    return Result<ReturnWork>.Failure(Error.Conflict(
+                        "استخدم إلغاء الشحنة من وردية البيع المفتوحة.", "shipping_original_shift_not_closed"));
+                }
+
+                if (!await ShippingSaleCorrection.HasMatchingAssignmentAsync(_context, order, cancellationToken))
+                {
+                    return Result<ReturnWork>.Failure(Error.Conflict("قيد تفويض الشحنة غير مطابق.", "shipping_sale_correction_unavailable"));
+                }
+
+                closedCancellation = order;
+                request = new SaleReturnRequest
+                {
+                    InvoiceId = invoice.Id, MachineKey = request.MachineKey, Refund = request.Refund, Reason = request.Reason,
+                    RefundDeliveryFee = invoice.DeliveryFee > 0m, DeliveryRefundReason = request.Reason,
+                    Lines = invoice.Lines.OrderBy(line => line.LineNo).Select(line => new SaleReturnLineRequest
+                    {
+                        OriginalSaleLineId = line.Id, Quantity = line.Quantity, Disposition = SaleReturnDisposition.Sellable,
+                        Reason = request.Reason, SaleLineUnitIds = line.Units.Select(unit => unit.Id).ToArray(),
+                    }).ToArray(),
+                };
+            }
+        }
+
         DateTime posted = _clock.UtcNow;
-        var result = await _prepare.PrepareAsync(invoice, request, posted, replacement is not null, cancellationToken);
+        if (closedCancellation is not null && posted < closedCancellation.LastEventAtUtc)
+        {
+            posted = closedCancellation.LastEventAtUtc;
+        }
+        var result = await _prepare.PrepareAsync(invoice, request, posted, replacement is not null, cancellationToken, shipmentCorrection: closedShiftCorrection);
         if (result.IsFailure)
         {
             return Result<ReturnWork>.Failure(result.Error);
@@ -225,11 +309,21 @@ public sealed partial class SaleReturnService
         var campaignIds = await _pricing.LockAsync(shift.BranchId, replacements.Select(line => line.VariantId), invoice.Id, cancellationToken);
         var balance = await _ledger.LockBalanceAsync(invoice.CustomerId, invoice.BranchId, cancellationToken);
         decimal opening = balance?.Balance ?? 0m;
+        if (closedCancellation is not null && (prepared.Total != invoice.Total || (invoice.Total > 0m && balance is null)))
+        {
+            return Result<ReturnWork>.Failure(Error.Conflict("أرصدة الفاتورة أو بنودها غير متطابقة.", "shipping_sale_correction_unavailable"));
+        }
+
+        if (closedCancellation is not null && balance is not null && posted < balance.UpdatedAtUtc)
+        {
+            posted = balance.UpdatedAtUtc;
+        }
         try
         {
             if (invoice.CustomerId.HasValue)
             {
-                _ = CustomerLedgerRules.NextBalance(opening, -prepared.Total);
+                decimal released = CustomerLedgerRules.NextBalance(opening, closedCancellation?.CodExpected ?? 0m);
+                _ = CustomerLedgerRules.NextBalance(released, -prepared.Total);
             }
         }
         catch (ArgumentOutOfRangeException)
@@ -238,7 +332,7 @@ public sealed partial class SaleReturnService
         }
 
         var ret = CreateReturn(invoice, shift, prepared, posted, request.Reason.Trim());
-        return Result<ReturnWork>.Success(new(invoice, ret, prepared, balance, opening, receipts.Value.SingleOrDefault(), shift, campaignIds, shipping.Value.Quote));
+        return Result<ReturnWork>.Success(new(invoice, ret, prepared, balance, opening, receipts.Value.SingleOrDefault(), shift, campaignIds, shipping.Value.Quote, closedCancellation));
     }
 
     private SaleReturn CreateReturn(SaleInvoice invoice, Shift shift, PreparedReturn prepared, DateTime posted, string reason)
@@ -308,7 +402,7 @@ public sealed partial class SaleReturnService
 
     private sealed record ReturnWork(
         SaleInvoice Invoice, SaleReturn Return, PreparedReturn Prepared,
-        CustomerBranchBalance? OriginalBalance, decimal OpeningBalance, SaleReceiptDraft? Refund, Shift Shift, IReadOnlySet<long> LockedCampaignIds, ShippingQuote? Shipping)
+        CustomerBranchBalance? OriginalBalance, decimal OpeningBalance, SaleReceiptDraft? Refund, Shift Shift, IReadOnlySet<long> LockedCampaignIds, ShippingQuote? Shipping, ShippingOrder? ClosedShiftCancellation = null)
     {
         internal CustomerBranchBalance? Balance { get; set; } = OriginalBalance;
     }

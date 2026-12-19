@@ -4,10 +4,12 @@ using Elmahata.Application.Activity;
 using Elmahata.Application.Common;
 using Elmahata.Application.Customers;
 using Elmahata.Application.Finance;
+using Elmahata.Application.Shipping;
 using Elmahata.Domain.Customers;
 using Elmahata.Domain.Numbering;
 using Elmahata.Domain.Payments;
 using Elmahata.Domain.Sales;
+using Elmahata.Domain.Shipping;
 using Microsoft.EntityFrameworkCore;
 
 namespace Elmahata.Application.Sales;
@@ -47,8 +49,14 @@ public sealed class SaleCancellationService
         _pricing = pricing;
     }
 
-    public async Task<Result<SaleCancellationDetails>> CancelAsync(
-        long id, CancelSaleRequest request, CancellationToken cancellationToken)
+    public Task<Result<SaleCancellationDetails>> CancelAsync(long id, CancelSaleRequest request, CancellationToken cancellationToken) =>
+        CancelCoreAsync(id, null, request, cancellationToken);
+
+    public Task<Result<SaleCancellationDetails>> CancelShipmentAsync(long shipmentId, CancelSaleRequest request, CancellationToken token) =>
+        CancelCoreAsync(null, shipmentId, request, token);
+
+    private async Task<Result<SaleCancellationDetails>> CancelCoreAsync(long? invoiceId, long? shipmentId,
+        CancelSaleRequest request, CancellationToken cancellationToken)
     {
         string reason = request.Reason.Trim();
         if (reason.Length == 0)
@@ -63,13 +71,37 @@ public sealed class SaleCancellationService
             return Fail(shift.Error);
         }
 
-        var locked = await _locks.AcquireAsync(id, shift.Value.BranchId, [], cancellationToken);
+        var branchId = shift.Value.BranchId;
+        if (shipmentId is long orderId)
+        {
+            invoiceId = await _context.ShippingOrders.AsNoTracking()
+                .Where(row => row.BranchId == branchId && row.Id == orderId)
+                .Select(row => row.SaleInvoiceId).SingleOrDefaultAsync(cancellationToken);
+        }
+
+        if (invoiceId is not long id)
+        {
+            return Fail(Error.NotFound("فاتورة شحنة الكاشير غير موجودة.", "shipping_order_not_found"));
+        }
+
+        var locked = shipmentId is long expectedShipment
+            ? await _locks.AcquireShipmentAsync(id, branchId, expectedShipment, cancellationToken)
+            : await _locks.AcquireAsync(id, branchId, [], cancellationToken);
         if (locked.IsFailure)
         {
             return Fail(locked.Error);
         }
 
         var invoice = locked.Value;
+        var order = shipmentId is long selectedShipment
+            ? await _context.ShippingOrders.SingleAsync(row => row.BranchId == branchId && row.Id == selectedShipment, cancellationToken)
+            : null;
+        if (order is not null && (order.Status != ShippingStatus.Ready || order.CustomerId != invoice.CustomerId ||
+            !await ShippingSaleCorrection.HasMatchingAssignmentAsync(_context, order, cancellationToken)))
+        {
+            return Fail(Error.Conflict("إلغاء الشحنة متاح قبل الإرسال فقط.", "shipping_cancellation_unavailable"));
+        }
+
         if (invoice.ShiftId != shift.Value.Id)
         {
             return Fail(Error.Conflict("إلغاء الفاتورة يتطلب وردية البيع الأصلية المفتوحة.", "sale_cancel_original_shift_required"));
@@ -140,7 +172,8 @@ public sealed class SaleCancellationService
 
             try
             {
-                decimal next = CustomerLedgerRules.NextBalance(balance.Balance, -invoice.Total);
+                decimal released = CustomerLedgerRules.NextBalance(balance.Balance, order?.CodExpected ?? 0m);
+                decimal next = CustomerLedgerRules.NextBalance(released, -invoice.Total);
                 foreach (var receipt in receipts)
                 {
                     next = CustomerLedgerRules.NextBalance(next, receipt.Amount);
@@ -152,15 +185,31 @@ public sealed class SaleCancellationService
             }
         }
 
+        var at = _clock.UtcNow;
+        if (order is not null && order.LastEventAtUtc > at)
+        {
+            at = order.LastEventAtUtc;
+        }
+
+        if (order is not null && balance is not null && balance.UpdatedAtUtc > at)
+        {
+            at = balance.UpdatedAtUtc;
+        }
+
         var cancellation = new SaleCancellation
         {
             SaleInvoiceId = invoice.Id,
             BranchId = invoice.BranchId,
             ShiftId = invoice.ShiftId,
-            CancelledAtUtc = _clock.UtcNow,
+            CancelledAtUtc = at,
             CancelledById = cashier,
             Reason = reason,
         };
+        if (order is not null)
+        {
+            await ShippingSaleCorrection.CancelAsync(_context, _ledger, _activity, order, balance, at, cashier, reason, cancellationToken);
+        }
+
         _context.SaleCancellations.Add(cancellation);
 
         var moved = await _stock.RestoreAsync(invoice.BranchId, invoice.ShiftId, DocumentType.SaleInvoice,
