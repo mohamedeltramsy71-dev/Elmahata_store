@@ -88,6 +88,7 @@ public static class ActivityActions
     public const string ShippingRefusalCostsConfirmed = "ShippingOrder.RefusalCostsConfirmed";
     public const string ShippingReturnReceived = "ShippingOrder.ReturnReceived";
     public const string ShippingReturnInspected = "ShippingOrder.ReturnInspected";
+    public const string ShippingReturnConfirmed = "ShippingOrder.ReturnConfirmed";
     public const string ShippingRefusalLossAssigned = "ShippingOrder.RefusalLossAssigned";
     public const string ShippingDeliveryReviewed = "ShippingOrder.DeliveryReview";
     public const string ShippingRatePublished = "ShippingRate.Published";

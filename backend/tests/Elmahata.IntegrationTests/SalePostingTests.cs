@@ -1395,7 +1395,7 @@ public sealed class SalePostingTests : CatalogTestBase
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task Returned_shipment_inspection_requires_matching_quantities_and_serials(bool serialized)
+    public async Task Returned_shipment_inspection_and_posting_match_quantities_and_serials(bool serialized)
     {
         using var client = await OwnerClientAsync();
         var setup = await ArrangeAsync(serialTracked: serialized);
@@ -1407,6 +1407,7 @@ public sealed class SalePostingTests : CatalogTestBase
         {
             MachineKey = setup.MachineKey, CustomerId = setup.CustomerId, ExpectedTotal = shipped * 100m + 25m,
             Delivery = shipping.Delivery,
+            Payments = [new PostSalePaymentRequest { PaymentMethodId = setup.Cash, Amount = 75m }],
             Lines = [new PostSaleLineRequest
             {
                 VariantId = setup.VariantId, Quantity = shipped, ExpectedCatalogUnitPrice = 100m,
@@ -1502,6 +1503,54 @@ public sealed class SalePostingTests : CatalogTestBase
         (await db.ShippingEvents.IgnoreQueryFilters().CountAsync(row => row.EventType == ShippingEventKind.ReturnReceived, Token))
             .ShouldBe(1);
         (await db.ShippingCustomerEffects.IgnoreQueryFilters().SingleAsync(Token)).Kind.ShouldBe(ShippingCustomerEffectKind.CodAssigned);
+
+        ConfirmRefusedReturnRequest Confirmation(decimal refund) => new()
+        {
+            MachineKey = setup.MachineKey, Reason = "Approve received refusal",
+            Refund = new PostSalePaymentRequest { PaymentMethodId = setup.Cash, Amount = refund },
+        };
+
+        using var excessive = await Send("confirm-return", Confirmation(56m), "excessive-refusal-refund");
+        excessive.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        (await CodeAsync(excessive)).ShouldBe("sale_refund_invalid");
+        (await db.SaleReturns.IgnoreQueryFilters().AnyAsync(Token)).ShouldBeFalse();
+
+        using var confirmed = await Send("confirm-return", Confirmation(55m), "confirm-refused-return");
+        confirmed.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var posted = await BodyAsync(confirmed);
+        posted.GetProperty("shipment").GetProperty("status").GetString().ShouldBe("Returned");
+        posted.GetProperty("codReleased").GetDecimal().ShouldBe(shipped * 100m + 25m - 75m);
+        posted.GetProperty("refusalCharge").GetDecimal().ShouldBe(20m);
+        var saleReturn = posted.GetProperty("saleReturn");
+        saleReturn.GetProperty("deliveryFeeRefund").GetDecimal().ShouldBe(25m);
+        saleReturn.GetProperty("refundedAmount").GetDecimal().ShouldBe(55m);
+        long saleReturnId = saleReturn.GetProperty("id").GetInt64();
+        using var replay = await Send("confirm-return", Confirmation(55m), "confirm-refused-return");
+        (await BodyAsync(replay)).GetProperty("saleReturn").GetProperty("id").GetInt64().ShouldBe(saleReturnId);
+        using var duplicate = await Send("confirm-return", Confirmation(55m), "duplicate-refused-return");
+        duplicate.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+
+        db.ChangeTracker.Clear();
+        (await db.ShipmentReturns.IgnoreQueryFilters().SingleAsync(Token)).SaleReturnId.ShouldBe(saleReturnId);
+        var restoredLines = await db.ShipmentReturnLines.IgnoreQueryFilters().ToListAsync(Token);
+        restoredLines.ShouldAllBe(line => line.SaleReturnLineId != null);
+        var moves = await db.StockMovements.IgnoreQueryFilters().Where(row =>
+            row.SourceId == saleReturnId && row.Type == StockMovementType.SaleReturnIn).ToListAsync(Token);
+        moves.Where(row => row.Location == StockLocation.Goods).Sum(row => row.QuantityChange).ShouldBe(serialized ? 0 : 1);
+        moves.Where(row => row.Location == StockLocation.Damaged).Sum(row => row.QuantityChange).ShouldBe(1);
+
+        if (serialized)
+        {
+            var piece = await db.ProductUnits.IgnoreQueryFilters().SingleAsync(Token);
+            piece.Status.ShouldBe(ProductUnitStatus.Defective);
+            piece.Location.ShouldBe(StockLocation.Damaged);
+            piece.UnitCost.ShouldBe(74.2345m);
+        }
+
+        (await db.CustomerBranchBalances.IgnoreQueryFilters().SingleAsync(Token)).Balance.ShouldBe(0m);
+        (await db.ShippingCustomerEffects.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(3);
+        (await db.CarrierEntries.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(1);
+        (await db.CarrierBranchBalances.IgnoreQueryFilters().SingleAsync(Token)).Balance.ShouldBe(-20m);
     }
 
     private static PostSaleRequest ShippingSale(Checkout setup, ShippingRateSelection selection, long rateId,

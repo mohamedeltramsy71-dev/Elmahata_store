@@ -24,8 +24,15 @@ public sealed class SaleCorrectionLocks
         _shipping = shipping;
     }
 
-    internal async Task<Result<SaleInvoice>> AcquireAsync(
-        long id, int branchId, IReadOnlyList<PostSaleLineRequest> replacements, CancellationToken cancellationToken)
+    internal Task<Result<SaleInvoice>> AcquireAsync(
+        long id, int branchId, IReadOnlyList<PostSaleLineRequest> replacements, CancellationToken cancellationToken) =>
+        AcquireCoreAsync(id, branchId, replacements, null, cancellationToken);
+
+    internal Task<Result<SaleInvoice>> AcquireShipmentAsync(long id, int branchId, long shipmentId, CancellationToken token) =>
+        AcquireCoreAsync(id, branchId, [], shipmentId, token);
+
+    private async Task<Result<SaleInvoice>> AcquireCoreAsync(
+        long id, int branchId, IReadOnlyList<PostSaleLineRequest> replacements, long? expectedShipmentId, CancellationToken cancellationToken)
     {
         var original = await ReadAsync(id, branchId, tracked: false, cancellationToken);
         if (original is null)
@@ -67,6 +74,10 @@ public sealed class SaleCorrectionLocks
         if (shipmentId is long orderId)
         {
             await _shipping.OrdersAsync(branchId, [orderId], cancellationToken);
+        }
+
+        if (shipmentId != expectedShipmentId)
+        {
             return Result<SaleInvoice>.Failure(Error.Conflict(
                 "هذه الفاتورة مرتبطة بشحنة. استخدم إجراءات الشحنة لتصحيحها.", "sale_shipping_correction_required"));
         }

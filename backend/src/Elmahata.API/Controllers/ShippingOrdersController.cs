@@ -3,6 +3,7 @@ using System.Text;
 using Elmahata.API.Common;
 using Elmahata.API.Idempotency;
 using Elmahata.API.Security;
+using Elmahata.Application.Sales;
 using Elmahata.Application.Shipping;
 using Microsoft.AspNetCore.Mvc;
 
@@ -10,7 +11,7 @@ namespace Elmahata.API.Controllers;
 
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class ShippingOrdersController(ShippingDispatchService dispatch, ShippingDeliveryService delivery,
-    ShippingRefusalService refusals, ShippingReturnInspectionService inspections) : ApiControllerBase
+    ShippingRefusalService refusals, ShippingReturnInspectionService inspections, SaleReturnService saleReturns) : ApiControllerBase
 {
     [HttpPost("{id:long}/dispatch")]
     [HasPermission("ShippingOrders.Update")]
@@ -87,6 +88,17 @@ public sealed class ShippingOrdersController(ShippingDispatchService dispatch, S
         AssignShippingRefusalLossRequest request, CancellationToken token)
     {
         var result = await inspections.AssignLossAsync(id, branchId, request, token);
+        return result.IsSuccess ? Ok(result.Value) : result.Error.ToResponse();
+    }
+
+    [HttpPost("{id:long}/confirm-return")]
+    [HasPermission("ShippingOrders.Approve")]
+    [HasPermission("SalesReturns.Create")]
+    [Idempotent]
+    public async Task<ActionResult<PostedRefusedReturn>> ConfirmReturn(long id, ConfirmRefusedReturnRequest request,
+        CancellationToken token)
+    {
+        var result = await saleReturns.ConfirmRefusedAsync(id, request, token);
         return result.IsSuccess ? Ok(result.Value) : result.Error.ToResponse();
     }
 }
