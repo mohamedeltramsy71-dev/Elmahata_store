@@ -20,7 +20,7 @@ SettlementTotals AS (
     GROUP BY SettlementId
 ),
 MoneyTotals AS (
-    SELECT TransactionId, BranchId, SUM(SignedAmount) AS PostedNet
+    SELECT TransactionId, BranchId, COUNT_BIG(*) AS EntryCount, SUM(SignedAmount) AS PostedNet
     FROM dbo.MoneyEntries
     GROUP BY TransactionId, BranchId
 ),
@@ -48,7 +48,18 @@ Issues AS (
     LEFT JOIN dbo.MoneyTransactions AS tx ON tx.Id = s.MoneyTransactionId AND tx.BranchId = s.BranchId
     LEFT JOIN MoneyTotals AS m ON m.TransactionId = tx.Id AND m.BranchId = tx.BranchId
     WHERE (s.NetAmount = 0 AND s.MoneyTransactionId IS NOT NULL)
-       OR (s.NetAmount <> 0 AND (tx.Id IS NULL OR tx.Kind <> 13 OR m.PostedNet IS NULL OR m.PostedNet <> s.NetAmount))
+       OR (s.NetAmount <> 0 AND (tx.Id IS NULL OR tx.Kind <> 13 OR m.EntryCount IS NULL OR m.EntryCount <> 1 OR m.PostedNet <> s.NetAmount))
+
+    UNION ALL
+    SELECT 'settlement_reversal_account', s.BranchId, s.CompanyId, s.Id, originalEntry.AccountId, reversalEntry.AccountId
+    FROM dbo.CarrierSettlements AS s
+    JOIN dbo.CarrierSettlements AS original ON original.Id = s.ReversalOfId AND original.BranchId = s.BranchId
+    LEFT JOIN dbo.MoneyTransactions AS reversal ON reversal.Id = s.MoneyTransactionId AND reversal.BranchId = s.BranchId
+    LEFT JOIN dbo.MoneyEntries AS originalEntry ON originalEntry.TransactionId = original.MoneyTransactionId AND originalEntry.BranchId = s.BranchId
+    LEFT JOIN dbo.MoneyEntries AS reversalEntry ON reversalEntry.TransactionId = reversal.Id AND reversalEntry.BranchId = s.BranchId
+    WHERE s.NetAmount <> 0 AND (originalEntry.Id IS NULL OR reversalEntry.Id IS NULL
+        OR originalEntry.AccountId <> reversalEntry.AccountId OR reversal.ReversalOfId IS NULL
+        OR reversal.ReversalOfId <> original.MoneyTransactionId OR reversalEntry.Role <> 6)
 
     UNION ALL
     SELECT 'allocation_ledger', a.BranchId, a.CompanyId, a.Id, -a.AppliedAmount, e.SignedAmount

@@ -16,7 +16,7 @@ public sealed record FinanceReportDocument(string Name, string Title, FinanceRep
     public static FinanceReportDocument From(FinanceMovementsReport report) => new("finance-movements", "حركة الأدراج والمحافظ",
     [
         Summary([.. Period(report.BranchId, report.FromUtc, report.ToUtcExclusive), ["الداخل", report.Inflow],
-            ["الخارج", report.Outflow], ["صافي الحركة", report.NetMovement], ["عدد القيود", report.Entries.TotalCount]]),
+            ["الخارج", report.Outflow], ["صافي الحركة", report.NetMovement], ["صافي حركة تسويات الشحن", report.CarrierSettlementNet], ["عدد القيود", report.Entries.TotalCount]]),
         new("الحركات", ["التوقيت UTC", "الحساب", "نوع الحساب", "الحركة", "الدور", "رقم السند", "المبلغ", "معرّف المنفّذ", "المراجع"],
             report.Entries.Items.Select(r => new object?[]
             {
@@ -64,7 +64,11 @@ public sealed record FinanceReportDocument(string Name, string Title, FinanceRep
     [
         Summary([.. Period(report.BranchId, report.FromUtc, report.ToUtcExclusive), ["معرّف القسم", Id(report.CategoryId)],
             ["معرّف البائع", Id(report.CashierId)], ["صافي مبيعات البضاعة", report.NetGoodsSales],
-            ["صافي رسوم التوصيل", report.NetDeliveryFees], ["التكلفة المعلومة", report.KnownCostOfGoods],
+            ["صافي رسوم التوصيل", report.NetDeliveryFees], ["رسوم الشحن المعترف بها", report.Shipping?.RecognizedDeliveryFees],
+            ["رسوم الشحن المردودة بعد التسليم", report.Shipping?.RefundedDeliveryFees], ["تكلفة الرفض المحمّلة", report.Shipping?.RefusalCharges],
+            ["تكلفة الذهاب", report.Shipping?.OutboundCosts], ["تكلفة الرجوع", report.Shipping?.ReturnCosts],
+            ["الرسوم المعلقة آخر الفترة", report.Shipping?.PendingDeliveryFees], ["صافي أثر الشحن", report.Shipping?.NetImpact],
+            ["التكلفة المعلومة", report.KnownCostOfGoods],
             ["أقسام بتكلفة مجهولة", report.CategoriesWithUnknownCost], ["مجمل الربح", report.GrossProfit],
             ["مصروفات الفرع", report.BranchExpenses], ["صافي الربح", report.NetProfit], ["هامش صافي الربح %", report.NetMarginPercent]]),
         new("الأقسام", ["معرّف القسم", "المبيعات", "المرتجعات", "الإلغاءات", "صافي المبيعات", "صافي الكمية", "التكلفة المعلومة", "تكلفة مجهولة", "مجمل الربح"],
@@ -88,7 +92,9 @@ public sealed record FinanceReportDocument(string Name, string Title, FinanceRep
         Summary([["معرّف الفرع", Id(report.BranchId)], ["حتى يوم العمل", report.AsOf?.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)],
             ["نهاية الفترة UTC (حصرية)", report.ToUtcExclusive], ["وقت القراءة UTC", report.ReadAtUtc],
             ["مديونيات العملاء", report.CustomerReceivables], ["أرصدة العملاء الدائنة", report.CustomerCredits],
-            ["مديونيات الموردين", report.SupplierPayables], ["أرصدة الموردين الدائنة", report.SupplierCredits]]),
+            ["مديونيات الموردين", report.SupplierPayables], ["أرصدة الموردين الدائنة", report.SupplierCredits],
+            ["مستحقات على شركات الشحن", report.CarrierReceivables], ["مستحقات لشركات الشحن", report.CarrierPayables],
+            ["تحصيل مفوض غير محسوم", report.DelegatedCodOutstanding]]),
     ]);
 
     private static FinanceReportSection Summary(object?[][] rows) => new("الملخص", ["البند", "القيمة"], rows);
@@ -108,7 +114,8 @@ public sealed record FinanceReportDocument(string Name, string Title, FinanceRep
             row.PaymentMethodId.HasValue ? $"طريقة الدفع {Id(row.PaymentMethodId)}" : null,
             row.ReversalOfId.HasValue ? $"عكس السند {Id(row.ReversalOfId)}" : null,
             row.CustomerPaymentId.HasValue ? $"سند عميل {Id(row.CustomerPaymentId)}" : null,
-            row.SupplierPaymentId.HasValue ? $"سند مورد {Id(row.SupplierPaymentId)}" : null, row.Reference, row.Reason];
+            row.SupplierPaymentId.HasValue ? $"سند مورد {Id(row.SupplierPaymentId)}" : null,
+            row.CarrierSettlementNumber is { } settlement ? $"سند الشحن {settlement}" : null, row.Reference, row.Reason];
         return string.Join(" · ", values.Where(v => !string.IsNullOrWhiteSpace(v)));
     }
 
@@ -123,6 +130,7 @@ public sealed record FinanceReportDocument(string Name, string Title, FinanceRep
         MoneyTransactionKind.DirectExpense => "مصروف مباشر",
         MoneyTransactionKind.EmployeeAdvance => "سلفة موظف",
         MoneyTransactionKind.PayrollPayment => "دفعة مرتب",
+        MoneyTransactionKind.CarrierSettlement => "تسوية شركة شحن",
         MoneyTransactionKind.CountAdjustment => "تسوية جرد",
         MoneyTransactionKind.Reversal => "عكس",
         MoneyTransactionKind.FeeRefund => "رد رسوم",

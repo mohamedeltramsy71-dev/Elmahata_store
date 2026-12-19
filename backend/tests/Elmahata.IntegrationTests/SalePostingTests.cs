@@ -343,6 +343,16 @@ public sealed class SalePostingTests : CatalogTestBase
         var totals = await BodyAsync(profit);
         totals.GetProperty("netGoodsSales").GetDecimal().ShouldBe(100m);
         totals.GetProperty("netDeliveryFees").GetDecimal().ShouldBe(25m);
+        var shippingProfit = totals.GetProperty("shipping");
+        shippingProfit.GetProperty("pendingDeliveryFees").GetDecimal().ShouldBe(25m);
+        shippingProfit.GetProperty("recognizedDeliveryFees").GetDecimal().ShouldBe(0m);
+        shippingProfit.GetProperty("netImpact").GetDecimal().ShouldBe(0m);
+        using var aging = await client.GetAsync("/api/v1/reports/finance/balances", Token);
+        aging.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var position = await BodyAsync(aging);
+        position.GetProperty("customerReceivables").GetDecimal().ShouldBe(0m);
+        position.GetProperty("delegatedCodOutstanding").GetDecimal().ShouldBe(125m);
+        position.GetProperty("carrierReceivables").GetDecimal().ShouldBe(0m);
     }
 
     [Fact]
@@ -1220,6 +1230,25 @@ public sealed class SalePostingTests : CatalogTestBase
 
         using var payout = await Settle("payout", Guid.NewGuid(), wallet.Id, new CarrierSettlementLine(payableFee, -25m));
         payout.StatusCode.ShouldBe(HttpStatusCode.Created);
+        long payoutId = (await BodyAsync(payout)).GetProperty("id").GetInt64();
+
+        using var movements = await client.GetAsync(
+            $"/api/v1/reports/finance/movements?kind=CarrierSettlement&accountId={wallet.Id}", Token);
+        movements.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var movementReport = await BodyAsync(movements);
+        movementReport.GetProperty("carrierSettlementNet").GetDecimal().ShouldBe(100m);
+        var movementRows = movementReport.GetProperty("entries").GetProperty("items");
+        movementRows.GetArrayLength().ShouldBe(3);
+        movementRows[0].GetProperty("carrierSettlementId").GetInt64()
+            .ShouldBe(payoutId);
+        movementRows[0].GetProperty("carrierSettlementNumber").GetString()!.ShouldStartWith("CS-");
+        using var balances = await client.GetAsync("/api/v1/reports/finance/balances", Token);
+        balances.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var position = await BodyAsync(balances);
+        position.GetProperty("carrierReceivables").GetDecimal().ShouldBe(50m);
+        position.GetProperty("carrierPayables").GetDecimal().ShouldBe(0m);
+        position.GetProperty("customerReceivables").GetDecimal().ShouldBe(0m);
+        position.GetProperty("delegatedCodOutstanding").GetDecimal().ShouldBe(0m);
 
         db.ChangeTracker.Clear();
         (await db.MoneyAccounts.IgnoreQueryFilters().SingleAsync(Token)).Balance.ShouldBe(100m);
@@ -1244,7 +1273,6 @@ public sealed class SalePostingTests : CatalogTestBase
         }
 
         long receiptId = receiptBody.GetProperty("id").GetInt64();
-        long payoutId = (await BodyAsync(payout)).GetProperty("id").GetInt64();
         long raceId = (await BodyAsync(left.StatusCode == HttpStatusCode.Created ? left : right)).GetProperty("id").GetInt64();
         using var conflicting = await Reverse(receiptId, "reverse-too-early", Guid.NewGuid());
         conflicting.StatusCode.ShouldBe(HttpStatusCode.Conflict);
@@ -1285,6 +1313,10 @@ public sealed class SalePostingTests : CatalogTestBase
         var reversedMoney = await db.MoneyEntries.IgnoreQueryFilters().Where(row => row.Role == EntryRole.Reversal)
             .OrderBy(row => row.Id).Select(row => row.SignedAmount).ToListAsync(Token);
         reversedMoney.ShouldBe(new[] { -35m, 25m, -90m });
+        using var reversedReport = await client.GetAsync(
+            $"/api/v1/reports/finance/movements?kind=CarrierSettlement&accountId={wallet.Id}", Token);
+        reversedReport.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await BodyAsync(reversedReport)).GetProperty("carrierSettlementNet").GetDecimal().ShouldBe(0m);
         (await db.CustomerPayments.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(2);
     }
 
@@ -1605,6 +1637,22 @@ public sealed class SalePostingTests : CatalogTestBase
         (await db.ShippingCustomerEffects.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(3);
         (await db.CarrierEntries.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(1);
         (await db.CarrierBranchBalances.IgnoreQueryFilters().SingleAsync(Token)).Balance.ShouldBe(-20m);
+        using var profit = await client.GetAsync("/api/v1/reports/finance/profit", Token);
+        profit.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var pnl = await BodyAsync(profit);
+        pnl.GetProperty("netProfit").GetDecimal().ShouldBe(0m);
+        var shippingProfit = pnl.GetProperty("shipping");
+        shippingProfit.GetProperty("recognizedDeliveryFees").GetDecimal().ShouldBe(0m);
+        shippingProfit.GetProperty("refundedDeliveryFees").GetDecimal().ShouldBe(0m);
+        shippingProfit.GetProperty("refusalCharges").GetDecimal().ShouldBe(20m);
+        shippingProfit.GetProperty("outboundCosts").GetDecimal().ShouldBe(20m);
+        shippingProfit.GetProperty("netImpact").GetDecimal().ShouldBe(0m);
+
+        using var balanceReport = await client.GetAsync("/api/v1/reports/finance/balances", Token);
+        balanceReport.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var position = await BodyAsync(balanceReport);
+        position.GetProperty("carrierPayables").GetDecimal().ShouldBe(20m);
+        position.GetProperty("delegatedCodOutstanding").GetDecimal().ShouldBe(0m);
     }
 
     [Theory]
@@ -1757,6 +1805,16 @@ public sealed class SalePostingTests : CatalogTestBase
         (await db.ShippingCustomerEffects.IgnoreQueryFilters().SingleAsync(Token)).Kind.ShouldBe(ShippingCustomerEffectKind.CodAssigned);
         (await db.SaleReturns.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(2);
         (await db.CustomerBranchBalances.IgnoreQueryFilters().SingleAsync(Token)).Balance.ShouldBe(-225m);
+        using var profit = await client.GetAsync("/api/v1/reports/finance/profit", Token);
+        profit.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var pnl = await BodyAsync(profit);
+        pnl.GetProperty("grossProfit").GetDecimal().ShouldBe(0m);
+        pnl.GetProperty("netProfit").GetDecimal().ShouldBe(-25m);
+        var shippingProfit = pnl.GetProperty("shipping");
+        shippingProfit.GetProperty("recognizedDeliveryFees").GetDecimal().ShouldBe(25m);
+        shippingProfit.GetProperty("refundedDeliveryFees").GetDecimal().ShouldBe(25m);
+        shippingProfit.GetProperty("outboundCosts").GetDecimal().ShouldBe(25m);
+        shippingProfit.GetProperty("netImpact").GetDecimal().ShouldBe(-25m);
         (await db.StockLevels.IgnoreQueryFilters().SingleAsync(Token)).Quantity.ShouldBe(2);
     }
 

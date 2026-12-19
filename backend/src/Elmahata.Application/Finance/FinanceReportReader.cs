@@ -60,6 +60,7 @@ public sealed class FinanceReportReader(IAppDbContext db, StockBranchResolver br
             Count = g.Count(),
             Inflow = g.Sum(r => r.entry.SignedAmount > 0m ? r.entry.SignedAmount : 0m),
             Outflow = g.Sum(r => r.entry.SignedAmount < 0m ? -r.entry.SignedAmount : 0m),
+            CarrierSettlementNet = g.Sum(r => r.header.Kind == MoneyTransactionKind.CarrierSettlement ? r.entry.SignedAmount : 0m),
         }).SingleOrDefaultAsync(token);
         if (forDocument && totals?.Count > MaximumDocumentRows)
         {
@@ -73,11 +74,15 @@ public sealed class FinanceReportReader(IAppDbContext db, StockBranchResolver br
             .Select(r => new FinanceMovementRow(r.entry.Id, r.header.Id, r.header.Number, r.header.ActorId, r.header.OccurredAtUtc,
                 r.header.Kind, r.entry.Role, r.account.Id, r.account.Name, r.account.Kind, r.account.PaymentMethodId, r.entry.ShiftId,
                 r.entry.SignedAmount, r.header.ReversalOfId, r.header.Reference, r.header.Reason,
-                r.header.CustomerPaymentId, r.header.SupplierPaymentId)).ToListAsync(token);
+                r.header.CustomerPaymentId, r.header.SupplierPaymentId,
+                db.CarrierSettlements.Where(s => s.BranchId == branchId && s.MoneyTransactionId == r.header.Id)
+                    .Select(s => (long?)s.Id).SingleOrDefault(),
+                db.CarrierSettlements.Where(s => s.BranchId == branchId && s.MoneyTransactionId == r.header.Id)
+                    .Select(s => s.Number).SingleOrDefault())).ToListAsync(token);
         decimal inflow = totals?.Inflow ?? 0m;
         decimal outflow = totals?.Outflow ?? 0m;
         return Result<FinanceMovementsReport>.Success(new(branchId, from, to, inflow, outflow, inflow - outflow,
-            new PagedResult<FinanceMovementRow>(page, pageNumber, pageSize, totals?.Count ?? 0)));
+            new PagedResult<FinanceMovementRow>(page, pageNumber, pageSize, totals?.Count ?? 0), totals?.CarrierSettlementNet ?? 0m));
     }
 
     public async Task<Result<FinanceCutoverReport>> CutoverAsync(FinanceCutoverQuery query, CancellationToken token,
