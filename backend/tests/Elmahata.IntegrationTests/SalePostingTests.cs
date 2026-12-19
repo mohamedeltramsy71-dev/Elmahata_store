@@ -1374,6 +1374,7 @@ public sealed class SalePostingTests : CatalogTestBase
         (await db.CarrierSettlements.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(4);
         (await db.CarrierAllocations.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(6);
         (await db.CarrierBranchBalances.IgnoreQueryFilters().SingleAsync(Token)).Balance.ShouldBe(50m);
+        (await ShippingReconciliationTests.ReadIssuesAsync(db, Token)).ShouldBeEmpty();
         (await db.CustomerPayments.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(2);
 
         async Task<HttpResponseMessage> Reverse(long id, string key, Guid documentKey)
@@ -1434,6 +1435,7 @@ public sealed class SalePostingTests : CatalogTestBase
             $"/api/v1/reports/finance/movements?kind=CarrierSettlement&accountId={wallet.Id}", Token);
         reversedReport.StatusCode.ShouldBe(HttpStatusCode.OK);
         (await BodyAsync(reversedReport)).GetProperty("carrierSettlementNet").GetDecimal().ShouldBe(0m);
+        (await ShippingReconciliationTests.ReadIssuesAsync(db, Token)).ShouldBeEmpty();
         (await db.CustomerPayments.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(2);
     }
 

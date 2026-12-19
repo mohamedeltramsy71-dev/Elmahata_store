@@ -1,3 +1,4 @@
+using System.Data;
 using Elmahata.Domain.Branches;
 using Elmahata.Domain.Customers;
 using Elmahata.Domain.Identity;
@@ -20,7 +21,7 @@ namespace Elmahata.IntegrationTests;
 public sealed class ShippingUpgradeTests(ApiFactory factory) : DatabaseTest(factory)
 {
     [Fact]
-    public async Task Upgrading_group_six_preserves_legacy_delivery_without_creating_carrier_debt()
+    public async Task Group_seven_upgrade_and_backup_restore_preserve_legacy_delivery()
     {
         var token = TestContext.Current.CancellationToken;
         await using var scope = CreateScope();
@@ -28,40 +29,105 @@ public sealed class ShippingUpgradeTests(ApiFactory factory) : DatabaseTest(fact
         var connection = new SqlConnectionStringBuilder(fixture.Database.GetConnectionString())
         {
             InitialCatalog = $"Elmahata_Shipping_{Guid.NewGuid():N}_Test",
+            Pooling = false,
         };
         TestDatabaseGuard.EnsureTestDatabase(connection.ConnectionString);
         var options = new DbContextOptionsBuilder<AppDbContext>().UseSqlServer(connection.ConnectionString).Options;
         await using var db = new AppDbContext(options, new TestCurrentUser { HasAllBranchAccess = true });
 
+        var admin = new SqlConnectionStringBuilder(connection.ConnectionString) { InitialCatalog = "master" };
+        await using var master = new SqlConnection(admin.ConnectionString);
+        await master.OpenAsync(token);
+
         try
         {
-            await db.GetService<IMigrator>().MigrateAsync("AddWebPromotionReturnHistory", token);
+            const string baseline = "AddWebPromotionReturnHistory";
+            await db.GetService<IMigrator>().MigrateAsync(baseline, token);
             var (invoiceId, webOrderKey) = await SeedLegacyDeliveryAsync(db, Factory.Clock.UtcNow, token);
+            await AssertLegacyReviewAsync(db, invoiceId, token);
+            var originalMigrations = (await db.Database.GetAppliedMigrationsAsync(token)).ToArray();
+
+            // Keep the uniquely named pre-upgrade backup in SQL Server's backup directory for inspection.
+            await using var folderCommand = master.CreateCommand();
+            folderCommand.CommandText = """
+                SELECT COALESCE(NULLIF(CONVERT(nvarchar(4000), SERVERPROPERTY('InstanceDefaultBackupPath')), N''),
+                                CONVERT(nvarchar(4000), SERVERPROPERTY('InstanceDefaultDataPath')));
+                """;
+            var backupFolder = await folderCommand.ExecuteScalarAsync(token) as string
+                ?? throw new InvalidOperationException("SQL Server did not report a backup directory.");
+            var separator = backupFolder.Contains('/') ? '/' : '\\';
+            string backup = $"{backupFolder.TrimEnd('/', '\\')}{separator}{connection.InitialCatalog}-Group7-H2.bak";
+            string database = $"[{connection.InitialCatalog}]";
+
+            await RunBackupCommandAsync($"BACKUP DATABASE {database} TO DISK = @backup WITH COPY_ONLY, CHECKSUM", backup);
+            await RunBackupCommandAsync("RESTORE VERIFYONLY FROM DISK = @backup WITH CHECKSUM", backup);
 
             await db.Database.MigrateAsync(token);
-            db.ChangeTracker.Clear();
+            await AssertUpgradedAsync(db, invoiceId, webOrderKey, token);
 
-            var invoice = await db.SaleInvoices.SingleAsync(row => row.Id == invoiceId, token);
-            invoice.IsDelivery.ShouldBeTrue();
-            invoice.DueAtPosting.ShouldBe(120m);
-            invoice.DeliveryFee.ShouldBe(20m);
-            invoice.ShippingRateId.ShouldBeNull();
-            (await db.CustomerBranchBalances.SingleAsync(token)).Balance.ShouldBe(120m);
-            var entry = await db.CustomerEntries.SingleAsync(token);
-            entry.Kind.ShouldBe(CustomerEntryKind.Sale);
-            entry.SaleInvoiceId.ShouldBe(invoiceId);
-            entry.SignedAmount.ShouldBe(120m);
-            entry.ShippingEffectId.ShouldBeNull();
-            (await db.PriceDocuments.SingleAsync(token)).WebOrderKey.ShouldBe(webOrderKey);
-            (await db.ShippingOrders.AnyAsync(token)).ShouldBeFalse();
-            (await db.ShippingCustomerEffects.AnyAsync(token)).ShouldBeFalse();
-            (await db.CarrierBranchBalances.AnyAsync(token)).ShouldBeFalse();
-            (await db.CarrierEntries.AnyAsync(token)).ShouldBeFalse();
+            // No pooled connections are retained to this test database when it is restored.
+            await RunBackupCommandAsync($"RESTORE DATABASE {database} FROM DISK = @backup WITH REPLACE, CHECKSUM", backup);
+            db.ChangeTracker.Clear();
+            (await db.Database.GetAppliedMigrationsAsync(token)).ToArray().ShouldBe(originalMigrations);
+            await AssertLegacyReviewAsync(db, invoiceId, token);
+
+            await db.Database.MigrateAsync(token);
+            await AssertUpgradedAsync(db, invoiceId, webOrderKey, token);
         }
         finally
         {
             await db.Database.EnsureDeletedAsync(CancellationToken.None);
         }
+
+        async Task RunBackupCommandAsync(string sql, string backup)
+        {
+            await using var command = master.CreateCommand();
+            command.CommandText = sql;
+            command.CommandTimeout = 120;
+            command.Parameters.Add("@backup", SqlDbType.NVarChar, 4000).Value = backup;
+            await command.ExecuteNonQueryAsync(token);
+        }
+    }
+
+    private static async Task AssertLegacyReviewAsync(AppDbContext db, long invoiceId, CancellationToken token)
+    {
+        await using var connection = new SqlConnection(db.Database.GetConnectionString());
+        await connection.OpenAsync(token);
+        await using var command = connection.CreateCommand();
+        command.CommandText = await ShippingReconciliationTests.ReadScriptAsync("LegacyShippingReview.sql", token);
+        await using var rows = await command.ExecuteReaderAsync(token);
+        (await rows.NextResultAsync(token)).ShouldBeTrue();
+        (await rows.ReadAsync(token)).ShouldBeTrue();
+        rows.GetString(rows.GetOrdinal("ReviewClass")).ShouldBe("LEGACY_DELIVERY");
+        rows.GetInt64(rows.GetOrdinal("InvoiceId")).ShouldBe(invoiceId);
+        rows.IsDBNull(rows.GetOrdinal("ShippingOrderId")).ShouldBeTrue();
+        rows.GetDecimal(rows.GetOrdinal("DueAtPosting")).ShouldBe(120m);
+        (await rows.ReadAsync(token)).ShouldBeFalse();
+    }
+
+    private static async Task AssertUpgradedAsync(AppDbContext db, long invoiceId, Guid webOrderKey, CancellationToken token)
+    {
+        db.ChangeTracker.Clear();
+        (await db.Database.GetPendingMigrationsAsync(token)).ShouldBeEmpty();
+        await AssertLegacyReviewAsync(db, invoiceId, token);
+
+        var invoice = await db.SaleInvoices.SingleAsync(row => row.Id == invoiceId, token);
+        invoice.IsDelivery.ShouldBeTrue();
+        invoice.DueAtPosting.ShouldBe(120m);
+        invoice.DeliveryFee.ShouldBe(20m);
+        invoice.ShippingRateId.ShouldBeNull();
+        (await db.CustomerBranchBalances.SingleAsync(token)).Balance.ShouldBe(120m);
+        var entry = await db.CustomerEntries.SingleAsync(token);
+        entry.Kind.ShouldBe(CustomerEntryKind.Sale);
+        entry.SaleInvoiceId.ShouldBe(invoiceId);
+        entry.SignedAmount.ShouldBe(120m);
+        entry.ShippingEffectId.ShouldBeNull();
+        (await db.PriceDocuments.SingleAsync(token)).WebOrderKey.ShouldBe(webOrderKey);
+        (await db.ShippingOrders.AnyAsync(token)).ShouldBeFalse();
+        (await db.ShippingCustomerEffects.AnyAsync(token)).ShouldBeFalse();
+        (await db.CarrierBranchBalances.AnyAsync(token)).ShouldBeFalse();
+        (await db.CarrierEntries.AnyAsync(token)).ShouldBeFalse();
+        (await ShippingReconciliationTests.ReadIssuesAsync(db, token)).ShouldBeEmpty();
     }
 
     private static async Task<(long InvoiceId, Guid WebOrderKey)> SeedLegacyDeliveryAsync(
