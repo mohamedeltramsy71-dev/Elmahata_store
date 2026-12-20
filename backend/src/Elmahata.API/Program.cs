@@ -68,6 +68,7 @@ builder.Services.AddScoped<CarrierEventLedger>();
 builder.Services.AddScoped<ShippingDirectory>();
 builder.Services.AddScoped<ServiceDirectory>();
 builder.Services.AddScoped<ServiceTopUps>();
+builder.Services.AddScoped<ServiceDays>();
 builder.Services.AddScoped<CarrierStatementReader>();
 builder.Services.AddScoped<ShippingReportReader>();
 builder.Services.AddScoped<CarrierSettlementService>();

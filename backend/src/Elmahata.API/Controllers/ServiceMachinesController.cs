@@ -8,8 +8,25 @@ using Microsoft.AspNetCore.Mvc;
 namespace Elmahata.API.Controllers;
 
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-public sealed class ServiceMachinesController(ServiceDirectory directory, ServiceTopUps topUps) : ApiControllerBase
+public sealed class ServiceMachinesController(ServiceDirectory directory, ServiceTopUps topUps, ServiceDays days) : ApiControllerBase
 {
+    [HttpGet("{id:long}/days/{date}")]
+    [HasPermission("ServiceProviders.View")]
+    public async Task<ActionResult<ServiceDayDetails>> PreviewDay(long id, DateOnly date, CancellationToken token)
+    {
+        var result = await days.PreviewAsync(id, date, token);
+        return result.IsSuccess ? Ok(result.Value) : result.Error.ToResponse();
+    }
+
+    [HttpPost("{id:long}/days/{date}/close")]
+    [HasPermission("ServiceProviders.CloseDay")]
+    [Idempotent]
+    public async Task<ActionResult<ServiceDayDetails>> CloseDay(long id, DateOnly date, CloseServiceDayRequest request, CancellationToken token)
+    {
+        var result = await days.CloseAsync(id, date, request, token);
+        return result.IsSuccess ? Ok(result.Value) : result.Error.ToResponse();
+    }
+
     [HttpGet("{id:long}/top-ups")]
     [HasPermission("ServiceProviders.View")]
     public async Task<ActionResult<ServiceTopUpHistory>> ListTopUps(long id, [FromQuery] ServiceTopUpQuery query, CancellationToken token)
