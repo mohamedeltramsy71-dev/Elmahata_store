@@ -1,4 +1,5 @@
 using Elmahata.Application.Abstractions;
+using Elmahata.Application.WebStore;
 using Elmahata.Domain.Activity;
 using Elmahata.Domain.Branches;
 using Elmahata.Domain.Catalog;
@@ -20,6 +21,7 @@ using Elmahata.Domain.Shipping;
 using Elmahata.Domain.Shifts;
 using Elmahata.Domain.Suppliers;
 using Elmahata.Domain.Terminals;
+using Elmahata.Domain.WebStore;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Storage;
 
@@ -29,11 +31,19 @@ public sealed class AppDbContext : DbContext, IAppDbContext
 {
     private readonly ICurrentUser _currentUser;
 
-    public AppDbContext(DbContextOptions<AppDbContext> options, ICurrentUser currentUser)
+    private readonly WebBranchScope? _webScope;
+
+    public AppDbContext(DbContextOptions<AppDbContext> options, ICurrentUser currentUser, WebBranchScope? webScope = null)
         : base(options)
     {
         _currentUser = currentUser;
+        _webScope = webScope;
     }
+
+    public DbSet<WebStoreSettings> WebStoreSettings => Set<WebStoreSettings>();
+    public DbSet<WebDeliveryRoute> WebDeliveryRoutes => Set<WebDeliveryRoute>();
+    public DbSet<WebGuestSession> WebGuestSessions => Set<WebGuestSession>();
+    public DbSet<WebRequestKey> WebRequestKeys => Set<WebRequestKey>();
 
     public DbSet<ServiceCompany> ServiceProviders => Set<ServiceCompany>();
     public DbSet<ServiceMachine> ServiceMachines => Set<ServiceMachine>();
@@ -221,9 +231,13 @@ public sealed class AppDbContext : DbContext, IAppDbContext
     public DbSet<SaleCancellation> SaleCancellations => Set<SaleCancellation>();
 
     // Read by the query filters on every query, so they always follow the current user.
-    private bool HasAllBranchAccess => _currentUser.HasAllBranchAccess;
+    private bool HasAllBranchAccess => _webScope?.BranchId is null && _currentUser.HasAllBranchAccess;
 
-    private int? CurrentBranchId => _currentUser.BranchId;
+    private int? CurrentBranchId => _webScope?.BranchId is int webBranch
+        ? !_currentUser.IsAuthenticated || _currentUser.HasAllBranchAccess || _currentUser.BranchId == webBranch
+            ? webBranch
+            : null
+        : _currentUser.BranchId;
 
     public Task<IDbContextTransaction> BeginConsistentReadAsync(CancellationToken cancellationToken) =>
         Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
@@ -245,6 +259,19 @@ public sealed class AppDbContext : DbContext, IAppDbContext
         ApplyPromotionFilters(modelBuilder);
         ApplyShippingFilters(modelBuilder);
         ApplyServiceProviderFilters(modelBuilder);
+        ApplyWebStoreFilters(modelBuilder);
+    }
+
+    private void ApplyWebStoreFilters(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<WebStoreSettings>().HasQueryFilter(
+            row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
+        modelBuilder.Entity<WebDeliveryRoute>().HasQueryFilter(
+            row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
+        modelBuilder.Entity<WebGuestSession>().HasQueryFilter(
+            row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
+        modelBuilder.Entity<WebRequestKey>().HasQueryFilter(
+            row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
     }
 
     private void ApplyServiceProviderFilters(ModelBuilder modelBuilder)

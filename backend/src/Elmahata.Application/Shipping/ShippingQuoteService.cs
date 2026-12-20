@@ -37,7 +37,7 @@ public sealed class ShippingQuoteService(IAppDbContext db, StockBranchResolver b
         return result.IsSuccess ? Result<SaleShippingPricing>.Success(new SaleShippingPricing(result.Value)) : Result<SaleShippingPricing>.Failure(result.Error);
     }
 
-    private async Task<Result<ShippingQuote>> FindAsync(int branchId, ShippingRateSelection selection, bool lockForPosting,
+    internal async Task<Result<ShippingQuote>> FindAsync(int branchId, ShippingRateSelection selection, bool lockForPosting,
         CancellationToken token)
     {
         if (!await db.Branches.AnyAsync(row => row.Id == branchId && row.IsActive, token))

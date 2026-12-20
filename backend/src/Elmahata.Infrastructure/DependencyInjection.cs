@@ -6,6 +6,7 @@ using Elmahata.Application.Imports;
 using Elmahata.Application.Numbering;
 using Elmahata.Application.Sales;
 using Elmahata.Application.Time;
+using Elmahata.Application.WebStore;
 using Elmahata.Infrastructure.Exports;
 using Elmahata.Infrastructure.Imports;
 using Elmahata.Infrastructure.Numbering;
@@ -36,6 +37,8 @@ public static class DependencyInjection
         services.AddSingleton<ITemporaryPasswordGenerator, TemporaryPasswordGenerator>();
         AddTokens(services);
         AddPiiProtection(services);
+        services.AddScoped<WebBranchScope>();
+        services.AddSingleton<IWebGuestTokenGenerator, WebGuestTokenGenerator>();
         services.AddScoped<AuditInterceptor>();
         services.AddScoped<AppendOnlyGuard>();
         services.AddScoped<ServiceDirectoryGuard>();

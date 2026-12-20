@@ -90,6 +90,13 @@ DENY DELETE ON OBJECT::[dbo].[ServiceProviders] TO [$(AppLogin)];
 DENY DELETE ON OBJECT::[dbo].[ServiceMachines] TO [$(AppLogin)];
 GO
 
+-- Store request identities and digests are immutable after insertion.
+DENY UPDATE ON OBJECT::[dbo].[WebRequestKeys] ([BranchId], [PrincipalKind], [PrincipalKey], [Operation], [ClientKey], [RequestDigest]) TO [$(AppLogin)];
+DENY DELETE ON OBJECT::[dbo].[WebRequestKeys] TO [$(AppLogin)];
+DENY UPDATE ON OBJECT::[dbo].[WebGuestSessions] ([BranchId], [SessionHash], [ExpiresAtUtc]) TO [$(AppLogin)];
+DENY DELETE ON OBJECT::[dbo].[WebGuestSessions] TO [$(AppLogin)];
+GO
+
 -- Check that the result is what we meant.
 EXECUTE AS USER = N'$(AppLogin)';
 SELECT
