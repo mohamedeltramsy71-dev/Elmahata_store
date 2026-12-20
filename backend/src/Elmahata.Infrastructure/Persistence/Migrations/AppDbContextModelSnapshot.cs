@@ -4515,6 +4515,332 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                     b.ToTable("SaleReturnUnits");
                 });
 
+            modelBuilder.Entity("Elmahata.Domain.ServiceProviders.ServiceCompany", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("CreatedById")
+                        .HasColumnType("int");
+
+                    b.Property<string>("DisableReason")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<DateTime?>("DisabledAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("DisabledById")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("nvarchar(160)");
+
+                    b.Property<string>("NormalizedName")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("nvarchar(160)");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreatedById");
+
+                    b.HasIndex("DisabledById");
+
+                    b.HasIndex("BranchId", "NormalizedName")
+                        .IsUnique();
+
+                    b.ToTable("ServiceProviders", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_ServiceProviders_Disable", "([DisabledAtUtc] IS NULL AND [DisabledById] IS NULL AND [DisableReason] IS NULL)\nOR ([DisabledAtUtc] IS NOT NULL AND [DisabledById] IS NOT NULL\n    AND [DisableReason] IS NOT NULL AND LEN(TRIM([DisableReason])) > 0)");
+
+                            t.HasCheckConstraint("CK_ServiceProviders_Name", "LEN(TRIM([Name])) > 0 AND LEN(TRIM([NormalizedName])) > 0");
+                        });
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.ServiceProviders.ServiceDayClosureRevision", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<DateOnly>("BusinessDate")
+                        .HasColumnType("date");
+
+                    b.Property<decimal>("ClosingBalance")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal>("ConsumedAmount")
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)")
+                        .HasComputedColumnSql("CONVERT(decimal(18,2), [OpeningBalance] + [NetTopUps] - [ClosingBalance])", true);
+
+                    b.Property<long>("MachineId")
+                        .HasColumnType("bigint");
+
+                    b.Property<decimal>("NetTopUps")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<decimal>("OpeningBalance")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<long>("OperationRowId")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("Revision")
+                        .HasColumnType("int");
+
+                    b.Property<long?>("SupersedesId")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SupersedesId")
+                        .IsUnique()
+                        .HasFilter("[SupersedesId] IS NOT NULL");
+
+                    b.HasIndex("OperationRowId", "BusinessDate")
+                        .IsUnique();
+
+                    b.HasIndex("BranchId", "MachineId", "OperationRowId");
+
+                    b.HasIndex("BranchId", "BusinessDate", "MachineId", "Revision");
+
+                    b.HasIndex("BranchId", "MachineId", "BusinessDate", "Revision")
+                        .IsUnique();
+
+                    b.HasIndex("BranchId", "MachineId", "BusinessDate", "SupersedesId");
+
+                    b.ToTable("ServiceDayClosures", t =>
+                        {
+                            t.HasCheckConstraint("CK_ServiceDayClosures_Balances", "[OpeningBalance] >= 0 AND [NetTopUps] >= 0 AND [ClosingBalance] >= 0\nAND [ClosingBalance] <= [OpeningBalance] + [NetTopUps]");
+
+                            t.HasCheckConstraint("CK_ServiceDayClosures_Revision", "([Revision] = 1 AND [SupersedesId] IS NULL)\nOR ([Revision] > 1 AND [SupersedesId] IS NOT NULL AND [SupersedesId] <> [Id])");
+                        });
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.ServiceProviders.ServiceMachine", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Code")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("CreatedById")
+                        .HasColumnType("int");
+
+                    b.Property<string>("DisplayName")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("nvarchar(160)");
+
+                    b.Property<decimal>("InitialBalance")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<DateTime>("LastActivityAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("NormalizedCode")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<long>("ProviderId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("RetireReason")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<DateTime?>("RetiredAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("RetiredById")
+                        .HasColumnType("int");
+
+                    b.Property<DateOnly?>("RetiredOn")
+                        .HasColumnType("date");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<DateOnly>("StartDate")
+                        .HasColumnType("date");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreatedById");
+
+                    b.HasIndex("RetiredById");
+
+                    b.HasIndex("BranchId", "NormalizedCode")
+                        .IsUnique();
+
+                    b.HasIndex("BranchId", "ProviderId", "RetiredOn", "Id");
+
+                    b.ToTable("ServiceMachines", t =>
+                        {
+                            t.HasCheckConstraint("CK_ServiceMachines_Identity", "LEN(TRIM([Code])) > 0 AND LEN(TRIM([NormalizedCode])) > 0 AND LEN(TRIM([DisplayName])) > 0");
+
+                            t.HasCheckConstraint("CK_ServiceMachines_InitialBalance", "[InitialBalance] >= 0");
+
+                            t.HasCheckConstraint("CK_ServiceMachines_Retirement", "([RetiredOn] IS NULL AND [RetiredAtUtc] IS NULL AND [RetiredById] IS NULL AND [RetireReason] IS NULL)\nOR ([RetiredOn] IS NOT NULL AND [RetiredOn] >= [StartDate] AND [RetiredAtUtc] IS NOT NULL\n    AND [RetiredById] IS NOT NULL AND [RetireReason] IS NOT NULL AND LEN(TRIM([RetireReason])) > 0)");
+                        });
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.ServiceProviders.ServiceOperation", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("ActorId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<DateOnly>("BusinessDate")
+                        .HasColumnType("date");
+
+                    b.Property<byte>("Kind")
+                        .HasColumnType("tinyint");
+
+                    b.Property<long>("MachineId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("MachineNameSnapshot")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("nvarchar(160)");
+
+                    b.Property<Guid>("OperationId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("ProviderNameSnapshot")
+                        .IsRequired()
+                        .HasMaxLength(160)
+                        .HasColumnType("nvarchar(160)");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<DateTime>("RecordedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Reference")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ActorId");
+
+                    b.HasIndex("BranchId", "OperationId")
+                        .IsUnique();
+
+                    b.HasIndex("BranchId", "MachineId", "BusinessDate", "Id");
+
+                    b.ToTable("ServiceOperations", t =>
+                        {
+                            t.HasCheckConstraint("CK_ServiceOperations_Request", "[OperationId] <> '00000000-0000-0000-0000-000000000000'\nAND ([Kind] IN (1, 3) OR ([Kind] IN (2, 4) AND [Reason] IS NOT NULL AND LEN(TRIM([Reason])) > 0))");
+                        });
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.ServiceProviders.ServiceTopUp", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<DateOnly>("BusinessDate")
+                        .HasColumnType("date");
+
+                    b.Property<byte>("LineNo")
+                        .HasColumnType("tinyint");
+
+                    b.Property<long>("MachineId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("OperationRowId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long?>("ReversalOfId")
+                        .HasColumnType("bigint");
+
+                    b.Property<decimal>("SignedAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ReversalOfId")
+                        .IsUnique()
+                        .HasFilter("[ReversalOfId] IS NOT NULL");
+
+                    b.HasIndex("OperationRowId", "LineNo")
+                        .IsUnique();
+
+                    b.HasIndex("BranchId", "MachineId", "OperationRowId");
+
+                    b.HasIndex("BranchId", "MachineId", "BusinessDate", "ReversalOfId");
+
+                    b.ToTable("ServiceTopUps", t =>
+                        {
+                            t.HasCheckConstraint("CK_ServiceTopUps_Amount", "[LineNo] >= 1 AND (([SignedAmount] > 0 AND [ReversalOfId] IS NULL)\nOR ([SignedAmount] < 0 AND [ReversalOfId] IS NOT NULL AND [ReversalOfId] <> [Id]))");
+                        });
+                });
+
             modelBuilder.Entity("Elmahata.Domain.Settings.AppSetting", b =>
                 {
                     b.Property<int>("Id")
@@ -7402,6 +7728,119 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                     b.Navigation("ReturnLine");
 
                     b.Navigation("SaleLineUnit");
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.ServiceProviders.ServiceCompany", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Branches.Branch", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Identity.User", null)
+                        .WithMany()
+                        .HasForeignKey("CreatedById")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Identity.User", null)
+                        .WithMany()
+                        .HasForeignKey("DisabledById")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.ServiceProviders.ServiceDayClosureRevision", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Branches.Branch", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.ServiceProviders.ServiceOperation", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId", "MachineId", "OperationRowId")
+                        .HasPrincipalKey("BranchId", "MachineId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.ServiceProviders.ServiceDayClosureRevision", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId", "MachineId", "BusinessDate", "SupersedesId")
+                        .HasPrincipalKey("BranchId", "MachineId", "BusinessDate", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.ServiceProviders.ServiceMachine", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Branches.Branch", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Identity.User", null)
+                        .WithMany()
+                        .HasForeignKey("CreatedById")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Identity.User", null)
+                        .WithMany()
+                        .HasForeignKey("RetiredById")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Elmahata.Domain.ServiceProviders.ServiceCompany", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId", "ProviderId")
+                        .HasPrincipalKey("BranchId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.ServiceProviders.ServiceOperation", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Identity.User", null)
+                        .WithMany()
+                        .HasForeignKey("ActorId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Branches.Branch", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.ServiceProviders.ServiceMachine", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId", "MachineId")
+                        .HasPrincipalKey("BranchId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.ServiceProviders.ServiceTopUp", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Branches.Branch", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.ServiceProviders.ServiceOperation", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId", "MachineId", "OperationRowId")
+                        .HasPrincipalKey("BranchId", "MachineId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.ServiceProviders.ServiceTopUp", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId", "MachineId", "BusinessDate", "ReversalOfId")
+                        .HasPrincipalKey("BranchId", "MachineId", "BusinessDate", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("Elmahata.Domain.Settings.AppSetting", b =>

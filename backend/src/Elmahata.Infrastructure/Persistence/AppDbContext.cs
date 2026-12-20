@@ -14,6 +14,7 @@ using Elmahata.Domain.Printing;
 using Elmahata.Domain.Promotions;
 using Elmahata.Domain.Purchasing;
 using Elmahata.Domain.Sales;
+using Elmahata.Domain.ServiceProviders;
 using Elmahata.Domain.Settings;
 using Elmahata.Domain.Shipping;
 using Elmahata.Domain.Shifts;
@@ -33,6 +34,12 @@ public sealed class AppDbContext : DbContext, IAppDbContext
     {
         _currentUser = currentUser;
     }
+
+    public DbSet<ServiceCompany> ServiceProviders => Set<ServiceCompany>();
+    public DbSet<ServiceMachine> ServiceMachines => Set<ServiceMachine>();
+    public DbSet<ServiceOperation> ServiceOperations => Set<ServiceOperation>();
+    public DbSet<ServiceTopUp> ServiceTopUps => Set<ServiceTopUp>();
+    public DbSet<ServiceDayClosureRevision> ServiceDayClosures => Set<ServiceDayClosureRevision>();
 
     public DbSet<ShippingCompany> ShippingCompanies => Set<ShippingCompany>();
     public DbSet<Governorate> Governorates => Set<Governorate>();
@@ -237,6 +244,21 @@ public sealed class AppDbContext : DbContext, IAppDbContext
         ApplyFinanceFilters(modelBuilder);
         ApplyPromotionFilters(modelBuilder);
         ApplyShippingFilters(modelBuilder);
+        ApplyServiceProviderFilters(modelBuilder);
+    }
+
+    private void ApplyServiceProviderFilters(ModelBuilder modelBuilder)
+    {
+        modelBuilder.Entity<ServiceCompany>().HasQueryFilter(
+            row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
+        modelBuilder.Entity<ServiceMachine>().HasQueryFilter(
+            row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
+        modelBuilder.Entity<ServiceOperation>().HasQueryFilter(
+            row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
+        modelBuilder.Entity<ServiceTopUp>().HasQueryFilter(
+            row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
+        modelBuilder.Entity<ServiceDayClosureRevision>().HasQueryFilter(
+            row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
     }
 
     private void ApplyShippingFilters(ModelBuilder modelBuilder)

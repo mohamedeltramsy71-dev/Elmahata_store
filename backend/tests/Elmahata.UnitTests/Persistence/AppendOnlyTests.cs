@@ -30,6 +30,7 @@ public class AppendOnlyTests
             "CouponDistribution", "CouponRecipient", "CustomerEntry",
             "DiscountAllocation", "EmployeeAdvance", "Expense", "FinanceActivation", "MoneyEntry", "MoneyTransaction",
             "PayrollPayment", "PayrollRun", "PriceDocument", "PriceLine", "SalaryTerm",
+            "ServiceDayClosureRevision", "ServiceOperation", "ServiceTopUp",
             "ShippingCustomerEffect", "ShippingEvent", "StockMovement", "SupplierEntry", "WebPriceReturn",
         });
     }

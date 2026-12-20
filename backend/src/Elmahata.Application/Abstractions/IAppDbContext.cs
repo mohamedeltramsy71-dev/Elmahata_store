@@ -13,6 +13,7 @@ using Elmahata.Domain.Printing;
 using Elmahata.Domain.Promotions;
 using Elmahata.Domain.Purchasing;
 using Elmahata.Domain.Sales;
+using Elmahata.Domain.ServiceProviders;
 using Elmahata.Domain.Settings;
 using Elmahata.Domain.Shipping;
 using Elmahata.Domain.Shifts;
@@ -27,6 +28,12 @@ namespace Elmahata.Application.Abstractions;
 /// <summary>The database as seen by application services.</summary>
 public interface IAppDbContext
 {
+    DbSet<ServiceCompany> ServiceProviders { get; }
+    DbSet<ServiceMachine> ServiceMachines { get; }
+    DbSet<ServiceOperation> ServiceOperations { get; }
+    DbSet<ServiceTopUp> ServiceTopUps { get; }
+    DbSet<ServiceDayClosureRevision> ServiceDayClosures { get; }
+
     DbSet<ShippingCompany> ShippingCompanies { get; }
     DbSet<Governorate> Governorates { get; }
     DbSet<ShippingRate> ShippingRates { get; }
