@@ -24,6 +24,7 @@
     <EmbeddedResource Include="../../../docs/deploy/sql/02-group5-finance-reconcile.sql" LogicalName="FinanceReconcile.sql" />
     <EmbeddedResource Include="../../../docs/deploy/sql/00-group7-legacy-shipping-review.sql" LogicalName="LegacyShippingReview.sql" />
     <EmbeddedResource Include="../../../docs/deploy/sql/04-group7-shipping-reconcile.sql" LogicalName="ShippingReconcile.sql" />
+    <EmbeddedResource Include="../../../docs/deploy/sql/05-group8-service-reconcile.sql" LogicalName="ServiceReconcile.sql" />
   </ItemGroup>
 
   <ItemGroup>
