@@ -20,6 +20,7 @@ using Elmahata.Domain.Shifts;
 using Elmahata.Domain.Suppliers;
 using Elmahata.Domain.Terminals;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Storage;
 
@@ -220,4 +221,6 @@ public interface IAppDbContext
     Task<IDbContextTransaction> BeginConsistentReadAsync(CancellationToken cancellationToken);
 
     Task<int> SaveChangesAsync(CancellationToken cancellationToken = default);
+
+    EntityEntry<TEntity> Entry<TEntity>(TEntity entity) where TEntity : class;
 }
