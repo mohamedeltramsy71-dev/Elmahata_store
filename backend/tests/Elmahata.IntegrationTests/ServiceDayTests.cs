@@ -113,6 +113,79 @@ public sealed class ServiceDayTests(ApiFactory factory) : CatalogTestBase(factor
         }
     }
 
+    [Fact]
+    public async Task Invalid_correction_rolls_back_and_a_valid_correction_revises_two_days()
+    {
+        using var firstClient = await OwnerClientAsync();
+        var machine = await RegisterAsync(firstClient);
+        var firstDate = machine.StartDate;
+        var first = await CloseAsync(firstClient, machine.Id, firstDate, machine.RowVersion, 75m);
+        Factory.Clock.Advance(TimeSpan.FromDays(1));
+        using var owner = ClientOf(await ReadyOwnerAsync());
+        var secondDate = firstDate.AddDays(1);
+        var second = await CloseAsync(owner, machine.Id, secondDate, first.MachineVersion, 50m);
+        var path = DayPath(machine.Id, firstDate) + "/corrections";
+
+        using var invalid = await SendAsync(owner, path, new
+        {
+            rowVersion = second.MachineVersion, operationId = Guid.NewGuid(),
+            closingBalance = 40m, newTopUpAmount = 5m, reason = "Invalid next day",
+        });
+        (await CodeAsync(invalid)).ShouldBe("service_correction_invalid_balance");
+        var intact = await PreviewAsync(owner, machine.Id, firstDate);
+        intact.Revision.ShouldBe(1);
+        intact.NetTopUps.ShouldBe(0m);
+        intact.MachineVersion.SequenceEqual(second.MachineVersion).ShouldBeTrue();
+        (await PreviewAsync(owner, machine.Id, secondDate)).Revision.ShouldBe(1);
+        (await RecordsAsync(ActivityActions.ServiceDayCorrected)).ShouldBeEmpty();
+
+        using var valid = await SendAsync(owner, path, new
+        {
+            rowVersion = second.MachineVersion, operationId = Guid.NewGuid(),
+            closingBalance = 80m, newTopUpAmount = 10m, reason = "Found missing movement",
+        });
+        valid.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var correction = (await valid.Content.ReadFromJsonAsync<ServiceCorrectionResult>(Json, Token)).ShouldNotBeNull();
+        correction.TopUps.ShouldHaveSingleItem().SignedAmount.ShouldBe(10m);
+        correction.Closures.Count.ShouldBe(2);
+        correction.Closures.ShouldAllBe(row => row.Revision == 2 && row.SupersedesId != null);
+        correction.Closures[0].ConsumedAmount.ShouldBe(30m);
+        correction.Closures[1].OpeningBalance.ShouldBe(80m);
+        correction.Closures[1].ClosingBalance.ShouldBe(50m);
+        correction.Closures[1].ConsumedAmount.ShouldBe(30m);
+
+        Factory.Clock.Advance(TimeSpan.FromDays(1));
+        using var followingClient = ClientOf(await ReadyOwnerAsync());
+        (await PreviewAsync(followingClient, machine.Id, secondDate.AddDays(1))).OpeningBalance.ShouldBe(50m);
+        (await RecordsAsync(ActivityActions.ServiceDayCorrected)).ShouldHaveSingleItem().Reason.ShouldBe("Found missing movement");
+    }
+
+    [Fact]
+    public async Task Replacing_a_closed_day_top_up_keeps_the_original_and_appends_the_difference()
+    {
+        using var owner = await OwnerClientAsync();
+        var machine = await RegisterAsync(owner);
+        var path = $"/api/v1/service-machines/{machine.Id}/top-ups";
+        using var posted = await SendAsync(owner, path, new { machine.RowVersion, operationId = Guid.NewGuid(), amount = 25m });
+        posted.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var topUp = (await posted.Content.ReadFromJsonAsync<ServiceTopUpResult>(Json, Token)).ShouldNotBeNull();
+        var closed = await CloseAsync(owner, machine.Id, machine.StartDate, topUp.RowVersion, 100m);
+
+        using var replaced = await SendAsync(owner, DayPath(machine.Id, machine.StartDate) + "/corrections", new
+        {
+            rowVersion = closed.MachineVersion, operationId = Guid.NewGuid(),
+            originalTopUpId = topUp.Entry.Id, newTopUpAmount = 15m, reason = "Corrected amount",
+        });
+        replaced.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var result = (await replaced.Content.ReadFromJsonAsync<ServiceCorrectionResult>(Json, Token)).ShouldNotBeNull();
+        result.TopUps.Select(row => row.SignedAmount).ShouldBe(new[] { -25m, 15m });
+        result.TopUps[0].ReversalOfId.ShouldBe(topUp.Entry.Id);
+        result.Closures.ShouldHaveSingleItem().ConsumedAmount.ShouldBe(15m);
+        var history = (await owner.GetFromJsonAsync<ServiceTopUpHistory>(path, Json, Token)).ShouldNotBeNull();
+        history.Entries.TotalCount.ShouldBe(3);
+        history.NetTopUps.ShouldBe(15m);
+    }
+
     private async Task<ServiceMachineDetails> RegisterAsync(HttpClient owner)
     {
         using var response = await owner.PostAsJsonAsync("/api/v1/service-providers", new { name = "Operator" }, Token);

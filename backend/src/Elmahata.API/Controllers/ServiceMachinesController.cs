@@ -10,6 +10,16 @@ namespace Elmahata.API.Controllers;
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class ServiceMachinesController(ServiceDirectory directory, ServiceTopUps topUps, ServiceDays days) : ApiControllerBase
 {
+    [HttpPost("{id:long}/days/{date}/corrections")]
+    [HasPermission("ServiceProviders.Correct")]
+    [Idempotent]
+    public async Task<ActionResult<ServiceCorrectionResult>> CorrectDay(long id, DateOnly date, CorrectServiceDayRequest request,
+        CancellationToken token)
+    {
+        var result = await days.CorrectAsync(id, date, request, token);
+        return result.IsSuccess ? Ok(result.Value) : result.Error.ToResponse();
+    }
+
     [HttpGet("{id:long}/days/{date}")]
     [HasPermission("ServiceProviders.View")]
     public async Task<ActionResult<ServiceDayDetails>> PreviewDay(long id, DateOnly date, CancellationToken token)
