@@ -105,6 +105,10 @@ public static class PermissionCatalog
         Custom("Reports", "Reports", "Finance", "عرض تقارير حركة الأموال"),
         Custom("Reports", "Reports", "Employees", "عرض تقارير مدفوعات الموظفين"),
         .. Screen(Desktop, "Finance", "ServiceProviders", "شركات الخدمات", Crud),
+        Custom("Finance", "ServiceProviders", "TopUp", "تسجيل توريد ماكينة خدمة"),
+        Custom("Finance", "ServiceProviders", "CloseDay", "إقفال يوم ماكينة خدمة"),
+        Custom("Finance", "ServiceProviders", "Correct", "تصحيح حركة ماكينة خدمة"),
+        Custom("Reports", "Reports", "ServiceProviders", "عرض تقارير شركات الخدمات"),
 
         .. Screen(Desktop, "Reports", "Reports", "التقارير", View, Print, Export),
         Custom("Reports", "Reports", "ViewProfit", "رؤية الأرباح"),

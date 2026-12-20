@@ -19,8 +19,20 @@ public class PermissionCatalogTests
     {
         var all = PermissionCatalog.All;
 
-        all.Count(permission => permission.Scope == PermissionScope.Desktop).ShouldBe(149);
+        all.Count(permission => permission.Scope == PermissionScope.Desktop).ShouldBe(153);
         all.Count(permission => permission.Scope == PermissionScope.Web).ShouldBe(41);
+    }
+
+    [Fact]
+    public void Service_provider_operations_and_reporting_are_independently_grantable()
+    {
+        foreach (var code in new[] { "ServiceProviders.TopUp", "ServiceProviders.CloseDay", "ServiceProviders.Correct", "Reports.ServiceProviders" })
+        {
+            var permission = PermissionCatalog.All.Single(permission => permission.Code == code);
+            permission.Scope.ShouldBe(PermissionScope.Desktop);
+            permission.IsOwnerOnly.ShouldBeFalse();
+            SystemRoles.CashierPermissions.ShouldNotContain(code);
+        }
     }
 
     [Fact]

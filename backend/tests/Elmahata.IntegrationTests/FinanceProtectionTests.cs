@@ -2,6 +2,7 @@ using Elmahata.Domain.Branches;
 using Elmahata.Domain.Common;
 using Elmahata.Domain.Finance;
 using Elmahata.Domain.Promotions;
+using Elmahata.Domain.ServiceProviders;
 using Elmahata.Domain.Shipping;
 using Elmahata.Infrastructure.Persistence;
 using Elmahata.IntegrationTests.Support;
@@ -24,6 +25,7 @@ public class FinanceProtectionTests : DatabaseTest
     [InlineData(typeof(MoneyEntry), 9)]
     [InlineData(typeof(BenefitEvent), 7)]
     [InlineData(typeof(CarrierEntry), 5)]
+    [InlineData(typeof(ServiceOperation), 3)]
     public async Task Runtime_grants_allow_inserts_and_protect_history_tables(Type historyType, int expectedCount)
     {
         var token = TestContext.Current.CancellationToken;
@@ -63,6 +65,16 @@ public class FinanceProtectionTests : DatabaseTest
             await command.ExecuteNonQueryAsync(token);
         }
 
+        if (historyType == typeof(ServiceOperation))
+        {
+            foreach (var table in new[] { "ServiceProviders", "ServiceMachines" })
+            {
+                var denial = lines.Single(line => line == $"DENY DELETE ON OBJECT::[dbo].[{table}]{denySuffix}");
+                command.CommandText = denial.Replace("$(AppLogin)", "FinanceProbe", StringComparison.Ordinal);
+                await command.ExecuteNonQueryAsync(token);
+            }
+        }
+
         command.CommandText = """
             EXECUTE AS USER = N'FinanceProbe';
             SELECT HAS_PERMS_BY_NAME(@name, 'OBJECT', 'INSERT')
@@ -77,6 +89,32 @@ public class FinanceProtectionTests : DatabaseTest
             name.Value = "dbo." + table;
             var actual = await command.ExecuteScalarAsync(token);
             actual.ShouldBe(mutableTables.Contains(table) ? 7 : 1, table);
+        }
+
+        if (historyType == typeof(ServiceOperation))
+        {
+            foreach (var table in new[] { "ServiceProviders", "ServiceMachines" })
+            {
+                name.Value = "dbo." + table;
+                (await command.ExecuteScalarAsync(token)).ShouldBe(3, table);
+            }
+
+            command.CommandText = "EXECUTE AS USER = N'FinanceProbe';";
+            await command.ExecuteNonQueryAsync(token);
+            try
+            {
+                command.CommandText = "UPDATE [dbo].[ServiceOperations] SET [BusinessDate] = '20261220' WHERE [Id] = -1;";
+                var update = await Should.ThrowAsync<SqlException>(() => command.ExecuteNonQueryAsync(token));
+                update.Number.ShouldBe(229);
+                command.CommandText = "DELETE FROM [dbo].[ServiceMachines] WHERE [Id] = -1;";
+                var delete = await Should.ThrowAsync<SqlException>(() => command.ExecuteNonQueryAsync(token));
+                delete.Number.ShouldBe(229);
+            }
+            finally
+            {
+                command.CommandText = "REVERT;";
+                await command.ExecuteNonQueryAsync(CancellationToken.None);
+            }
         }
 
         await tx.RollbackAsync(token);
