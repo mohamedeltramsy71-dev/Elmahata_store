@@ -163,7 +163,73 @@ public sealed class ServiceProviderSchemaTests(ApiFactory factory) : DatabaseTes
     }
 
     [Fact]
-    public async Task Upgrade_from_group_seven_retains_shipping_data_and_starts_with_empty_services()
+    public async Task Reconciliation_identifies_a_mismatched_reversal_and_exposes_overdue_days_separately()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var scope = CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var (company, _, actor) = await ArrangeAsync(db, token);
+        var machine = Machine(company, "Audit");
+        db.Add(machine);
+        await db.SaveChangesAsync(token);
+        var add = Operation(machine, actor, ServiceOperationKind.TopUp);
+        var reverse = Operation(machine, actor, ServiceOperationKind.Reversal);
+        reverse.Reason = "Wrong amount entered";
+        var close = Operation(machine, actor, ServiceOperationKind.CloseDay);
+        db.AddRange(add, reverse, close);
+        await db.SaveChangesAsync(token);
+        var original = new ServiceTopUp
+        {
+            BranchId = machine.BranchId, MachineId = machine.Id, OperationRowId = add.Id,
+            BusinessDate = BusinessDate, LineNo = 1, SignedAmount = 25m,
+        };
+        db.Add(original);
+        await db.SaveChangesAsync(token);
+        var reversal = new ServiceTopUp
+        {
+            BranchId = machine.BranchId, MachineId = machine.Id, OperationRowId = reverse.Id,
+            BusinessDate = BusinessDate, LineNo = 1, SignedAmount = -25m, ReversalOfId = original.Id,
+        };
+        db.AddRange(reversal, new ServiceDayClosureRevision
+        {
+            BranchId = machine.BranchId, MachineId = machine.Id, OperationRowId = close.Id,
+            BusinessDate = BusinessDate, Revision = 1, OpeningBalance = 1000m, ClosingBalance = 900m,
+        });
+        await db.SaveChangesAsync(token);
+
+        var script = await ShippingReconciliationTests.ReadScriptAsync("ServiceReconcile.sql", token);
+        await using var connection = new SqlConnection(db.Database.GetConnectionString());
+        await connection.OpenAsync(token);
+        await using var command = connection.CreateCommand();
+        command.CommandText = script.Replace("DECLARE @AsOfBusinessDate date = NULL;",
+            "DECLARE @AsOfBusinessDate date = @ReviewDate;", StringComparison.Ordinal);
+        command.Parameters.Add("ReviewDate", System.Data.SqlDbType.Date).Value = BusinessDate.AddDays(2).ToDateTime(TimeOnly.MinValue);
+
+        await using (var clean = await command.ExecuteReaderAsync(token))
+        {
+            (await clean.ReadAsync(token)).ShouldBeFalse();
+            (await clean.NextResultAsync(token)).ShouldBeTrue();
+            (await clean.ReadAsync(token)).ShouldBeTrue();
+            clean.GetInt64(1).ShouldBe(machine.Id);
+            DateOnly.FromDateTime(clean.GetDateTime(2)).ShouldBe(BusinessDate.AddDays(1));
+            clean.GetInt32(3).ShouldBe(1);
+            (await clean.ReadAsync(token)).ShouldBeFalse();
+        }
+
+        // Rehearsal runs with the test database administrator, bypassing runtime write restrictions.
+        await db.Database.ExecuteSqlAsync($"UPDATE dbo.ServiceTopUps SET SignedAmount = -24 WHERE Id = {reversal.Id}", token);
+        var issues = new List<string>();
+        await using var damaged = await command.ExecuteReaderAsync(token);
+        while (await damaged.ReadAsync(token))
+        {
+            damaged.GetInt64(2).ShouldBe(machine.Id);
+            issues.Add(damaged.GetString(0));
+        }
+        issues.ShouldBe(new[] { "closure_top_up_total", "invalid_reversal" });
+    }
+
+    [Fact]
+    public async Task Restore_and_repeat_group_seven_upgrade_retains_shipping_data_and_starts_with_empty_services()
     {
         var token = TestContext.Current.CancellationToken;
         await using var scope = CreateScope();
@@ -176,6 +242,9 @@ public sealed class ServiceProviderSchemaTests(ApiFactory factory) : DatabaseTes
         TestDatabaseGuard.EnsureTestDatabase(connection.ConnectionString);
         var options = new DbContextOptionsBuilder<AppDbContext>().UseSqlServer(connection.ConnectionString).Options;
         await using var db = new AppDbContext(options, new TestCurrentUser { HasAllBranchAccess = true });
+        var admin = new SqlConnectionStringBuilder(connection.ConnectionString) { InitialCatalog = "master" };
+        await using var master = new SqlConnection(admin.ConnectionString);
+        await master.OpenAsync(token);
 
         try
         {
@@ -184,7 +253,37 @@ public sealed class ServiceProviderSchemaTests(ApiFactory factory) : DatabaseTes
             db.Add(shipping);
             await db.SaveChangesAsync(token);
             db.ChangeTracker.Clear();
+            var originalMigrations = (await db.Database.GetAppliedMigrationsAsync(token)).ToArray();
 
+            await using var folderCommand = master.CreateCommand();
+            folderCommand.CommandText = """
+                SELECT COALESCE(NULLIF(CONVERT(nvarchar(4000), SERVERPROPERTY('InstanceDefaultBackupPath')), N''),
+                                CONVERT(nvarchar(4000), SERVERPROPERTY('InstanceDefaultDataPath')));
+                """;
+            var folder = await folderCommand.ExecuteScalarAsync(token) as string
+                ?? throw new InvalidOperationException("SQL Server did not report a backup directory.");
+            char separator = folder.Contains('/') ? '/' : '\\';
+            var backup = $"{folder.TrimEnd('/', '\\')}{separator}{connection.InitialCatalog}-Group8-G.bak";
+            var database = $"[{connection.InitialCatalog}]";
+
+            await BackupCommandAsync($"BACKUP DATABASE {database} TO DISK = @backup WITH COPY_ONLY, CHECKSUM", backup);
+            await BackupCommandAsync("RESTORE VERIFYONLY FROM DISK = @backup WITH CHECKSUM", backup);
+            await AssertUpgradeAsync();
+
+            await BackupCommandAsync($"RESTORE DATABASE {database} FROM DISK = @backup WITH REPLACE, CHECKSUM", backup);
+            db.ChangeTracker.Clear();
+            (await db.Database.GetAppliedMigrationsAsync(token)).ToArray().ShouldBe(originalMigrations);
+            (await db.ShippingCompanies.SingleAsync(token)).Name.ShouldBe("Existing carrier");
+            await AssertUpgradeAsync();
+        }
+        finally
+        {
+            await db.Database.EnsureDeletedAsync(CancellationToken.None);
+        }
+
+        async Task AssertUpgradeAsync()
+        {
+            db.ChangeTracker.Clear();
             await db.Database.MigrateAsync(token);
             (await db.Database.GetPendingMigrationsAsync(token)).ShouldBeEmpty();
             (await db.ShippingCompanies.SingleAsync(token)).Name.ShouldBe("Existing carrier");
@@ -194,9 +293,13 @@ public sealed class ServiceProviderSchemaTests(ApiFactory factory) : DatabaseTes
             (await db.ServiceTopUps.AnyAsync(token)).ShouldBeFalse();
             (await db.ServiceDayClosures.AnyAsync(token)).ShouldBeFalse();
         }
-        finally
+        async Task BackupCommandAsync(string statement, string backup)
         {
-            await db.Database.EnsureDeletedAsync(CancellationToken.None);
+            await using var command = master.CreateCommand();
+            command.CommandText = statement;
+            command.CommandTimeout = 120;
+            command.Parameters.Add("@backup", System.Data.SqlDbType.NVarChar, 4000).Value = backup;
+            await command.ExecuteNonQueryAsync(token);
         }
     }
 

@@ -230,6 +230,28 @@ public sealed class ServiceDayTests(ApiFactory factory) : CatalogTestBase(factor
         print.Content.Headers.ContentDisposition!.DispositionType.ShouldBe("inline");
     }
 
+    [Fact]
+    public async Task Concurrent_top_ups_with_different_keys_and_the_same_operation_id_post_once()
+    {
+        using var owner = await OwnerClientAsync();
+        var machine = await RegisterAsync(owner);
+        var path = $"/api/v1/service-machines/{machine.Id}/top-ups";
+        var operation = new { machine.RowVersion, operationId = Guid.NewGuid(), amount = 25m };
+        var first = SendAsync(owner, path, operation);
+        var second = SendAsync(owner, path, operation);
+        await Task.WhenAll(first, second);
+        using var a = await first;
+        using var b = await second;
+        new[] { a.StatusCode, b.StatusCode }.ShouldBe(new[] { HttpStatusCode.OK, HttpStatusCode.Conflict }, ignoreOrder: true);
+        (await CodeAsync(a.StatusCode == HttpStatusCode.Conflict ? a : b)).ShouldBe("service_operation_id_used");
+
+        var history = (await owner.GetFromJsonAsync<ServiceTopUpHistory>(path, Json, Token)).ShouldNotBeNull();
+        history.Entries.TotalCount.ShouldBe(1);
+        history.Entries.Items.ShouldHaveSingleItem().OperationId.ShouldBe(operation.operationId);
+        history.NetTopUps.ShouldBe(25m);
+        (await RecordsAsync(ActivityActions.ServiceTopUpRecorded)).ShouldHaveSingleItem();
+    }
+
     private async Task<ServiceMachineDetails> RegisterAsync(HttpClient owner)
     {
         using var response = await owner.PostAsJsonAsync("/api/v1/service-providers", new { name = "Operator" }, Token);
