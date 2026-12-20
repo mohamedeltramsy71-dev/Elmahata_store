@@ -1,4 +1,5 @@
 using Elmahata.Application.Abstractions;
+using Elmahata.Application.WebStore;
 using Elmahata.Domain.Branches;
 using Elmahata.Domain.Common;
 using Microsoft.EntityFrameworkCore;
@@ -16,10 +17,13 @@ public sealed class AuditInterceptor : ChangeInspectionInterceptor
     private readonly IClock _clock;
     private readonly ICurrentUser _currentUser;
 
-    public AuditInterceptor(IClock clock, ICurrentUser currentUser)
+    private readonly WebBranchScope? _webScope;
+
+    public AuditInterceptor(IClock clock, ICurrentUser currentUser, WebBranchScope? webScope = null)
     {
         _clock = clock;
         _currentUser = currentUser;
+        _webScope = webScope;
     }
 
     protected override void Inspect(DbContext context)
@@ -147,7 +151,7 @@ public sealed class AuditInterceptor : ChangeInspectionInterceptor
 
         // A branch that is being created together with its data has no id and no staff yet,
         // so whoever may create it also writes that data.
-        if (entry.State == EntityState.Added && BelongsToNewBranch(entry))
+        if (_webScope?.BranchId is null && entry.State == EntityState.Added && BelongsToNewBranch(entry))
         {
             return;
         }
@@ -156,7 +160,7 @@ public sealed class AuditInterceptor : ChangeInspectionInterceptor
 
         if (entry.State == EntityState.Added
             && (int)branch.CurrentValue! == 0
-            && _currentUser.BranchId is int currentBranchId)
+            && (_webScope?.BranchId ?? _currentUser.BranchId) is int currentBranchId)
         {
             branch.CurrentValue = currentBranchId;
         }
@@ -179,6 +183,11 @@ public sealed class AuditInterceptor : ChangeInspectionInterceptor
     // Anonymous and system operations (such as seeding) state the branch explicitly.
     private void EnsureCanWrite(int branchId)
     {
+        if (_webScope?.BranchId is int webBranch && webBranch != branchId)
+        {
+            throw new InvalidOperationException("The store cannot change another branch's data.");
+        }
+
         if (_currentUser.IsAuthenticated
             && !_currentUser.HasAllBranchAccess
             && _currentUser.BranchId != branchId)

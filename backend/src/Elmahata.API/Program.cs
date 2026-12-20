@@ -24,6 +24,7 @@ using Elmahata.Application.Authentication;
 using Elmahata.Application.Promotions;
 using Elmahata.Application.ServiceProviders;
 using Elmahata.Application.Shipping;
+using Elmahata.Application.WebStore;
 using Elmahata.Infrastructure;
 using Microsoft.AspNetCore.Mvc.ApplicationModels;
 
@@ -80,6 +81,9 @@ builder.Services.AddScoped<CouponAdministration>();
 builder.Services.AddScoped<CouponLifecycle>();
 builder.Services.AddScoped<WebCartPricing>();
 builder.Services.AddScoped<WebOrderBenefits>();
+builder.Services.AddScoped<WebStoreConfiguration>();
+builder.Services.AddScoped<WebStoreIdentity>();
+builder.Services.AddScoped<WebRequestReplay>();
 builder.Services.AddScoped<PromotionReportReader>();
 builder.Services.AddShiftManagement();
 builder.Services.AddPrintProfiles();

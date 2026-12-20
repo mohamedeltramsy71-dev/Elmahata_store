@@ -19,6 +19,7 @@ using Elmahata.Domain.Shipping;
 using Elmahata.Domain.Shifts;
 using Elmahata.Domain.Suppliers;
 using Elmahata.Domain.Terminals;
+using Elmahata.Domain.WebStore;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Infrastructure;
@@ -29,6 +30,11 @@ namespace Elmahata.Application.Abstractions;
 /// <summary>The database as seen by application services.</summary>
 public interface IAppDbContext
 {
+    DbSet<WebStoreSettings> WebStoreSettings { get; }
+    DbSet<WebDeliveryRoute> WebDeliveryRoutes { get; }
+    DbSet<WebGuestSession> WebGuestSessions { get; }
+    DbSet<WebRequestKey> WebRequestKeys { get; }
+
     DbSet<ServiceCompany> ServiceProviders { get; }
     DbSet<ServiceMachine> ServiceMachines { get; }
     DbSet<ServiceOperation> ServiceOperations { get; }
