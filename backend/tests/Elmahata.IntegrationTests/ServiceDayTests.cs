@@ -186,6 +186,50 @@ public sealed class ServiceDayTests(ApiFactory factory) : CatalogTestBase(factor
         history.NetTopUps.ShouldBe(15m);
     }
 
+    [Fact]
+    public async Task Reports_use_latest_closure_keep_period_totals_on_filtered_pages_and_export_the_same_rows()
+    {
+        using var owner = await OwnerClientAsync();
+        var machine = await RegisterAsync(owner);
+        using var missingResponse = await owner.PostAsJsonAsync($"/api/v1/service-providers/{machine.ProviderId}/machines",
+            new { code = "M-02", displayName = "Pending terminal", initialBalance = 0m }, Token);
+        missingResponse.StatusCode.ShouldBe(HttpStatusCode.Created);
+
+        var closed = await CloseAsync(owner, machine.Id, machine.StartDate, machine.RowVersion, 75m);
+        using var correction = await SendAsync(owner, DayPath(machine.Id, machine.StartDate) + "/corrections",
+            new { rowVersion = closed.MachineVersion, operationId = Guid.NewGuid(), newTopUpAmount = 5m, closingBalance = 70m, reason = "Report correction" });
+        correction.StatusCode.ShouldBe(HttpStatusCode.OK);
+
+        const string url = "/api/v1/reports/service-providers";
+        var date = machine.StartDate.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture);
+        var filters = $"?from={date}&to={date}&providerId={machine.ProviderId}&status=Closed&pageSize=1";
+        var report = (await owner.GetFromJsonAsync<ServiceProviderReport>(url + filters, Json, Token)).ShouldNotBeNull();
+        report.Totals.ExpectedMachineDays.ShouldBe(2);
+        report.Totals.ClosedMachineDays.ShouldBe(1);
+        report.Totals.ConfirmedConsumption.ShouldBe(35m);
+        report.Totals.TotalConsumption.ShouldBeNull();
+        report.Totals.OpeningBalance.ShouldBe(100m);
+        report.Totals.ClosingBalance.ShouldBeNull();
+        report.Days.Items.ShouldHaveSingleItem().Revision.ShouldBe(2);
+        report.Days.TotalCount.ShouldBe(1);
+        report.History.TotalCount.ShouldBe(3);
+        report.Providers.ShouldHaveSingleItem().Totals.ShouldBe(report.Totals);
+        report.Branches.ShouldHaveSingleItem().BranchId.ShouldBe(machine.BranchId);
+
+        using var workbookResponse = await owner.GetAsync(url + "/export/xlsx" + filters, Token);
+        workbookResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
+        using var book = new ClosedXML.Excel.XLWorkbook(await workbookResponse.Content.ReadAsStreamAsync(Token));
+        var dayRows = book.Worksheet("الأيام");
+        dayRows.LastRowUsed()!.RowNumber().ShouldBe(2);
+        dayRows.Cell(2, 11).GetValue<decimal>().ShouldBe(35m);
+        book.Worksheet("إصدارات الإقفال").LastRowUsed()!.RowNumber().ShouldBe(3);
+
+        using var print = await owner.GetAsync(url + "/print" + filters, Token);
+        print.StatusCode.ShouldBe(HttpStatusCode.OK);
+        print.Content.Headers.ContentType!.MediaType.ShouldBe("application/pdf");
+        print.Content.Headers.ContentDisposition!.DispositionType.ShouldBe("inline");
+    }
+
     private async Task<ServiceMachineDetails> RegisterAsync(HttpClient owner)
     {
         using var response = await owner.PostAsJsonAsync("/api/v1/service-providers", new { name = "Operator" }, Token);
