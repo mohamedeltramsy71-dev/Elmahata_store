@@ -2,7 +2,7 @@
   Creates the runtime login of the API with the minimum permissions, and forbids it from
   changing or deleting append-only ledgers including finance, payroll, and shipping history.
 
-  Run it AFTER the migrations (including AddShippingSettlementSchema),
+  Run it AFTER the migrations (including AddServiceProviderSchema),
   with an account that can create logins.
   No secret lives in this file: the names and the password come from sqlcmd variables.
 
@@ -82,6 +82,14 @@ DENY UPDATE, DELETE ON OBJECT::[dbo].[CarrierSettlements] TO [$(AppLogin)];
 DENY UPDATE, DELETE ON OBJECT::[dbo].[CarrierAllocations] TO [$(AppLogin)];
 GO
 
+-- Group 8 history is append only. Directory rows may be retired but never deleted.
+DENY UPDATE, DELETE ON OBJECT::[dbo].[ServiceOperations] TO [$(AppLogin)];
+DENY UPDATE, DELETE ON OBJECT::[dbo].[ServiceTopUps] TO [$(AppLogin)];
+DENY UPDATE, DELETE ON OBJECT::[dbo].[ServiceDayClosures] TO [$(AppLogin)];
+DENY DELETE ON OBJECT::[dbo].[ServiceProviders] TO [$(AppLogin)];
+DENY DELETE ON OBJECT::[dbo].[ServiceMachines] TO [$(AppLogin)];
+GO
+
 -- Check that the result is what we meant.
 EXECUTE AS USER = N'$(AppLogin)';
 SELECT
@@ -124,7 +132,10 @@ FROM (VALUES
     (N'ShippingCustomerEffects'),
     (N'CarrierEntries'),
     (N'CarrierSettlements'),
-    (N'CarrierAllocations')
+    (N'CarrierAllocations'),
+    (N'ServiceOperations'),
+    (N'ServiceTopUps'),
+    (N'ServiceDayClosures')
 ) AS history(HistoryTable);
 REVERT;
 GO

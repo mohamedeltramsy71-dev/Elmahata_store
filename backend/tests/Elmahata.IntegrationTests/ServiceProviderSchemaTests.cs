@@ -1,3 +1,4 @@
+using Elmahata.Application.Abstractions;
 using Elmahata.Domain.Branches;
 using Elmahata.Domain.Identity;
 using Elmahata.Domain.ServiceProviders;
@@ -17,6 +18,55 @@ namespace Elmahata.IntegrationTests;
 public sealed class ServiceProviderSchemaTests(ApiFactory factory) : DatabaseTest(factory)
 {
     private static readonly DateOnly BusinessDate = new(2026, 12, 20);
+
+    [Fact]
+    public async Task Staff_cannot_write_a_company_outside_their_branch()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var scope = CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var (company, otherBranch, _) = await ArrangeAsync(db, token);
+        Factory.CurrentUser.HasAllBranchAccess = false;
+        Factory.CurrentUser.IsAuthenticated = true;
+        Factory.CurrentUser.BranchId = otherBranch;
+
+        (await db.ServiceProviders.AnyAsync(token)).ShouldBeFalse();
+        company.Name = "Changed";
+        await Should.ThrowAsync<InvalidOperationException>(() => db.SaveChangesAsync(token));
+    }
+
+    [Fact]
+    public async Task Machine_dates_and_operation_history_are_immutable()
+    {
+        var token = TestContext.Current.CancellationToken;
+        await using var scope = CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var (company, _, actor) = await ArrangeAsync(db, token);
+        var machine = Machine(company, "A1");
+        db.Add(machine);
+        await db.SaveChangesAsync(token);
+
+        var locks = scope.ServiceProvider.GetRequiredService<IServiceProviderRowLocks>();
+        await Should.ThrowAsync<InvalidOperationException>(() => locks.MachineAsync(company.BranchId, machine.Id, token));
+        await using var transaction = await db.Database.BeginTransactionAsync(token);
+        await locks.CompanyAsync(company.BranchId, company.Id, false, token);
+        await locks.MachineAsync(company.BranchId, machine.Id, token);
+        await locks.ClosuresAsync(company.BranchId, machine.Id, [BusinessDate], token);
+
+        var operation = Operation(machine, actor, ServiceOperationKind.TopUp);
+        db.Add(operation);
+        await db.SaveChangesAsync(token);
+        machine.StartDate = BusinessDate.AddDays(-1);
+        await Should.ThrowAsync<InvalidOperationException>(() => db.SaveChangesAsync(token));
+        db.Entry(machine).State = EntityState.Unchanged;
+
+        machine.InitialBalance = 45m;
+        await Should.ThrowAsync<InvalidOperationException>(() => db.SaveChangesAsync(token));
+        db.Entry(machine).State = EntityState.Unchanged;
+
+        operation.BusinessDate = BusinessDate.AddDays(1);
+        await Should.ThrowAsync<InvalidOperationException>(() => db.SaveChangesAsync(token));
+    }
 
     [Fact]
     public async Task Fresh_database_can_persist_a_machine_day_and_compute_consumption()

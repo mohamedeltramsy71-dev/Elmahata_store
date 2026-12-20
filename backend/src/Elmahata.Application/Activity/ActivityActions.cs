@@ -97,6 +97,17 @@ public static class ActivityActions
     public const string ShippingRateStopped = "ShippingRate.Stopped";
     public const string ShippingCompanyCreated = "ShippingCompany.Created";
     public const string ShippingCompanyUpdated = "ShippingCompany.Updated";
+    public const string ServiceCompanyCreated = "ServiceCompany.Created";
+    public const string ServiceCompanyUpdated = "ServiceCompany.Updated";
+    public const string ServiceCompanyDisabled = "ServiceCompany.Disabled";
+    public const string ServiceMachineRegistered = "ServiceMachine.Registered";
+    public const string ServiceMachineUpdated = "ServiceMachine.Updated";
+    public const string ServiceMachineRetired = "ServiceMachine.Retired";
+    public const string ServiceMachineOpeningCorrected = "ServiceMachine.OpeningCorrected";
+    public const string ServiceTopUpRecorded = "ServiceTopUp.Recorded";
+    public const string ServiceTopUpReversed = "ServiceTopUp.Reversed";
+    public const string ServiceDayClosed = "ServiceDay.Closed";
+    public const string ServiceDayCorrected = "ServiceDay.Corrected";
     public const string SupplierCreated = "Supplier.Created";
     public const string SupplierUpdated = "Supplier.Updated";
     public const string SupplierDeleted = "Supplier.Deleted";

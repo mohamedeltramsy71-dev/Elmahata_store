@@ -38,6 +38,7 @@ public static class DependencyInjection
         AddPiiProtection(services);
         services.AddScoped<AuditInterceptor>();
         services.AddScoped<AppendOnlyGuard>();
+        services.AddScoped<ServiceDirectoryGuard>();
         services.AddScoped<ClosedShiftGuard>();
         services.AddScoped<ClosedStockCountGuard>();
         services.AddDbContext<AppDbContext>(ConfigureDatabase);
@@ -50,6 +51,7 @@ public static class DependencyInjection
         services.AddScoped<IShiftRowLock, ShiftRowLock>();
         services.AddScoped<IFinanceRowLocks, FinanceRowLocks>();
         services.AddScoped<IShippingRowLocks, ShippingRowLocks>();
+        services.AddScoped<IServiceProviderRowLocks, ServiceProviderRowLocks>();
         services.AddScoped<MoneyPostingService>();
         services.AddScoped<FinanceActivationService>();
         services.AddScoped<DrawerReconciliation>();
@@ -146,6 +148,7 @@ public static class DependencyInjection
             .AddInterceptors(
                 provider.GetRequiredService<AuditInterceptor>(),
                 provider.GetRequiredService<AppendOnlyGuard>(),
+                provider.GetRequiredService<ServiceDirectoryGuard>(),
                 provider.GetRequiredService<ClosedShiftGuard>(),
                 provider.GetRequiredService<ClosedStockCountGuard>());
     }
