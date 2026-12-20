@@ -1,5 +1,16 @@
 # هيكل المشروع
 
+## إضافات المجموعة ٨
+
+| الموضع | المسؤولية |
+| --- | --- |
+| `backend/src/Elmahata.Domain/ServiceProviders/` | كيانات الخدمات وقواعد الرصيد والإقفال والتصحيح. |
+| `backend/src/Elmahata.Application/ServiceProviders/` | دليل الشركات والماكينات والتوريد والعكس والإقفال والتصحيح والتقارير. |
+| `backend/src/Elmahata.Infrastructure/Persistence/` | ترحيل `AddServiceProviderSchema` والخرائط وأقفال SQL وحماية الدليل. |
+| `backend/src/Elmahata.API/Controllers/` | واجهات الدليل والماكينات وتقارير شركات الخدمات. |
+| `backend/tests/Elmahata.IntegrationTests/` | اختبارات التزامن والصلاحيات والمطابقة والاسترجاع والتصدير. |
+| `docs/plans/` و`docs/deploy/` | عقد الديسكتوب ودليل النشر و`05-group8-service-reconcile.sql`. |
+
 ## إضافات المجموعة 7
 
 | الموضع | المسؤولية |
