@@ -34,6 +34,25 @@ public sealed class WebCartPricing(
             PromotionCalculator.BestUnitPrice(context, row.Key, row.Value.Base, row.Value.Minimum, offers[row.Key]).UnitPrice));
     }
 
+    internal async Task<Dictionary<int, decimal>> BasketPricesAsync(PromotionContext context, int[] variants,
+        BasketOffer[] offers, BasketPriceLine[] goods, CancellationToken token)
+    {
+        var prices = await catalog.PricesAsync(context.Channel, variants, token);
+        var productOffers = (await promotions.ProductOffersAsync(context, variants, token, trustedWebOrder: true))
+            .ToLookup(offer => offer.VariantId);
+        var basketPrices = new Dictionary<int, decimal>();
+        foreach (var (id, price) in prices)
+        {
+            var winner = PromotionCalculator.PriceBasketExtra(context, id, price.Base, price.Minimum, productOffers[id], offers, goods);
+            if (winner.TierId is not null)
+            {
+                basketPrices.Add(id, winner.UnitPrice);
+            }
+        }
+
+        return basketPrices;
+    }
+
     internal sealed record CatalogDisplayPrice(decimal BasePrice, decimal UnitPrice);
 
     public async Task<Result<WebCartQuote>> QuoteCartAsync(WebOrderSubject subject, WebCartRequest cart, CancellationToken token)

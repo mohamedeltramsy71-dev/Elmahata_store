@@ -46,6 +46,7 @@ public sealed class AppDbContext : DbContext, IAppDbContext
     public DbSet<WebRequestKey> WebRequestKeys => Set<WebRequestKey>();
     public DbSet<WebCategory> WebCategories => Set<WebCategory>();
     public DbSet<WebCart> WebCarts => Set<WebCart>();
+    public DbSet<WebCheckoutQuote> WebCheckoutQuotes => Set<WebCheckoutQuote>();
     public DbSet<WebCartItem> WebCartItems => Set<WebCartItem>();
     public DbSet<WebFavorite> WebFavorites => Set<WebFavorite>();
     public DbSet<WebListing> WebListings => Set<WebListing>();
@@ -287,6 +288,8 @@ public sealed class AppDbContext : DbContext, IAppDbContext
         modelBuilder.Entity<WebCategory>().HasQueryFilter(
             row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
         modelBuilder.Entity<WebCart>().HasQueryFilter(
+            row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
+        modelBuilder.Entity<WebCheckoutQuote>().HasQueryFilter(
             row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
         modelBuilder.Entity<WebCartItem>().HasQueryFilter(
             row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
