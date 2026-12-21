@@ -102,6 +102,8 @@ internal sealed class IdentityConfigurations :
             + "([UserId] IS NULL AND [CustomerAccountId] IS NOT NULL)"));
 
         builder.Property(token => token.TokenHash).HasMaxLength(200);
+        builder.Property(token => token.AccessTokenHash).HasMaxLength(200).IsUnicode(false).UseCollation("Latin1_General_100_BIN2");
+        builder.HasIndex(token => token.AccessTokenHash).IsUnique().HasFilter("[AccessTokenHash] IS NOT NULL");
         builder.Property(token => token.CreatedByIp).HasMaxLength(45);
         builder.Property(token => token.DeviceName).HasMaxLength(100);
 

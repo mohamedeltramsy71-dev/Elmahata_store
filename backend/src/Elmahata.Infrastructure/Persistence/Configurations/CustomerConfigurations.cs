@@ -26,6 +26,7 @@ internal sealed class CustomerConfigurations :
     public void Configure(EntityTypeBuilder<CustomerPasswordReset> builder)
     {
         builder.Property(reset => reset.TokenHash).HasMaxLength(200);
+        builder.HasIndex(reset => reset.TokenHash);
 
         builder.HasOne(reset => reset.CustomerAccount)
             .WithMany()

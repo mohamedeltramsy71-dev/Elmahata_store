@@ -29,6 +29,14 @@ public partial class PlatformQualityTests : AccessTest
         "POST api/v1/auth/login",
         "POST api/v1/auth/refresh",
         "POST api/v1/auth/logout",
+        "POST api/v1/store/auth/signup-proof",
+        "POST api/v1/store/auth/register",
+        "POST api/v1/store/auth/login",
+        "POST api/v1/store/auth/google",
+        "POST api/v1/store/auth/forgot-password",
+        "POST api/v1/store/auth/reset-password",
+        "POST api/v1/store/auth/refresh",
+        "POST api/v1/store/auth/logout",
     ];
 
     // The only endpoints that need no permission, just a signed-in user.
@@ -54,15 +62,16 @@ public partial class PlatformQualityTests : AccessTest
             var anonymous = Has<AllowAnonymousAttribute>(type, method);
             var permission = Has<HasPermissionAttribute>(type, method);
 
-            if (anonymous && permission)
+            var customer = Has<CustomerSessionRequiredAttribute>(type, method);
+            if ((anonymous && (permission || customer)) || (permission && customer))
             {
-                unprotected.Add($"{name}: both anonymous and permission");
+                unprotected.Add($"{name}: conflicting authorization models");
             }
             else if (anonymous)
             {
                 // Checked against the route table in the next test.
             }
-            else if (!permission && !SignedInOnlyActions.Contains(name))
+            else if (!permission && !customer && !SignedInOnlyActions.Contains(name))
             {
                 unprotected.Add($"{name}: no permission");
             }
@@ -76,7 +85,8 @@ public partial class PlatformQualityTests : AccessTest
     {
         var found = Actions()
             .Where(action => !Has<AllowAnonymousAttribute>(action.Type, action.Method)
-                && !Has<HasPermissionAttribute>(action.Type, action.Method))
+                && !Has<HasPermissionAttribute>(action.Type, action.Method)
+                && !Has<CustomerSessionRequiredAttribute>(action.Type, action.Method))
             .Select(action => $"{action.Type.Name}.{action.Method.Name}")
             .Order()
             .ToList();

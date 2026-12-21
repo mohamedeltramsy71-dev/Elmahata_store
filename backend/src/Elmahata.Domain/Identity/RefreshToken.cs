@@ -19,6 +19,10 @@ public class RefreshToken
 
     public string TokenHash { get; set; } = string.Empty;
 
+    public string? AccessTokenHash { get; set; }
+
+    public DateTime? AccessExpiresAtUtc { get; set; }
+
     public DateTime ExpiresAtUtc { get; set; }
 
     public DateTime CreatedAtUtc { get; set; }

@@ -21,7 +21,9 @@ internal static class SecurityRegistration
         services.AddScoped<PermissionService>();
 
         services.ConfigureOptions<JwtBearerOptionsSetup>();
-        services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer();
+        services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer()
+            .AddScheme<Microsoft.AspNetCore.Authentication.AuthenticationSchemeOptions, CustomerSessionAuthentication>(
+                CustomerSessionAuthentication.SchemeName, _ => { });
 
         var signedIn = new AuthorizationPolicyBuilder()
             .RequireAuthenticatedUser()
@@ -31,6 +33,9 @@ internal static class SecurityRegistration
         services.AddAuthorizationBuilder()
             .SetDefaultPolicy(signedIn)
             .SetFallbackPolicy(signedIn)
+            .AddPolicy(CustomerSessionAuthentication.SchemeName, policy => policy
+                .AddAuthenticationSchemes(CustomerSessionAuthentication.SchemeName)
+                .RequireAuthenticatedUser())
             .AddPolicy(WebStoreOwner, policy => policy
                 .AddAuthenticationSchemes(JwtBearerDefaults.AuthenticationScheme)
                 .RequireAuthenticatedUser()

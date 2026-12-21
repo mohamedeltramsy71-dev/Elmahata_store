@@ -26,6 +26,7 @@ using Elmahata.Application.ServiceProviders;
 using Elmahata.Application.Shipping;
 using Elmahata.Application.WebStore;
 using Elmahata.Infrastructure;
+using Elmahata.Infrastructure.Security;
 using Microsoft.AspNetCore.Mvc.ApplicationModels;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -84,6 +85,13 @@ builder.Services.AddScoped<WebOrderBenefits>();
 builder.Services.AddScoped<WebStoreConfiguration>();
 builder.Services.AddScoped<WebStoreIdentity>();
 builder.Services.AddScoped<WebRequestReplay>();
+builder.Services.AddScoped<CustomerAccounts>();
+builder.Services.AddScoped<CustomerSessions>();
+builder.Services.AddScoped<CustomerAddresses>();
+builder.Services.AddSingleton<ICustomerGoogleVerifier, GoogleCustomerVerifier>();
+builder.Services.AddHttpClient<ICustomerProofDelivery, CustomerProofDelivery>(client =>
+    client.Timeout = TimeSpan.FromSeconds(10))
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 builder.Services.AddScoped<PromotionReportReader>();
 builder.Services.AddShiftManagement();
 builder.Services.AddPrintProfiles();

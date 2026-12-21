@@ -31,5 +31,6 @@ public sealed class HttpCurrentUser : ICurrentUser
 
     // Read on every use, because the user is only known after authentication.
     private ClaimsPrincipal? Principal =>
-        _accessor.HttpContext?.User is { Identity.IsAuthenticated: true } user ? user : null;
+        _accessor.HttpContext?.User is { Identity.IsAuthenticated: true } user &&
+        user.Identities.All(identity => identity.AuthenticationType != CustomerSessionAuthentication.SchemeName) ? user : null;
 }

@@ -867,6 +867,8 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("CustomerAccountId");
 
+                    b.HasIndex("TokenHash");
+
                     b.ToTable("CustomerPasswordResets");
                 });
 
@@ -993,6 +995,128 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
 
                             t.HasCheckConstraint("CK_CustomerPayments_Source", "([Purpose] = 6 AND [ReversalOfPaymentId] IS NOT NULL AND [ReversalOfPaymentId] <> [Id]\n    AND [Reason] IS NOT NULL AND [InvoiceId] IS NULL AND [ReturnId] IS NULL AND [ExchangeId] IS NULL)\nOR ([ReversalOfPaymentId] IS NULL AND [CancellationId] IS NULL AND\n    (([Purpose] = 1 AND [Direction] = 1 AND [InvoiceId] IS NOT NULL AND [ReturnId] IS NULL AND [ExchangeId] IS NULL)\n    OR ([Purpose] = 2 AND [Direction] = 1 AND [CustomerId] IS NOT NULL\n        AND [InvoiceId] IS NULL AND [ReturnId] IS NULL AND [ExchangeId] IS NULL)\n    OR ([Purpose] = 3 AND [Direction] = 2 AND [ReturnId] IS NOT NULL AND [InvoiceId] IS NULL AND [ExchangeId] IS NULL)\n    OR ([Purpose] = 4 AND [ExchangeId] IS NOT NULL AND\n        (([Direction] = 1 AND [InvoiceId] IS NOT NULL AND [ReturnId] IS NULL)\n         OR ([Direction] = 2 AND [ReturnId] IS NOT NULL AND [InvoiceId] IS NULL)))\n    OR ([Purpose] = 5 AND [Direction] = 2 AND [CustomerId] IS NOT NULL AND [Reason] IS NOT NULL\n        AND [InvoiceId] IS NULL AND [ReturnId] IS NULL AND [ExchangeId] IS NULL)))");
                         });
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Customers.CustomerSignup", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("Email")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.Property<string>("EmailProofHash")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(200)")
+                        .UseCollation("Latin1_General_100_BIN2");
+
+                    b.Property<DateTime>("ExpiresAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Phone")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(40)");
+
+                    b.Property<string>("PhoneProofHash")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(200)")
+                        .UseCollation("Latin1_General_100_BIN2");
+
+                    b.Property<DateTime?>("UsedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("EmailProofHash")
+                        .IsUnique();
+
+                    b.HasIndex("Email", "ExpiresAtUtc");
+
+                    b.HasIndex("Phone", "ExpiresAtUtc");
+
+                    b.ToTable("CustomerSignups");
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Customers.WebAddress", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("AccountId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Address")
+                        .IsRequired()
+                        .HasMaxLength(400)
+                        .HasColumnType("nvarchar(400)");
+
+                    b.Property<string>("City")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<DateTime?>("DisabledAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("GovernorateId")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("IsDefault")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("Label")
+                        .IsRequired()
+                        .HasMaxLength(80)
+                        .HasColumnType("nvarchar(80)");
+
+                    b.Property<string>("Phone")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<string>("PostalCode")
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)");
+
+                    b.Property<string>("RecipientName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<string>("WhatsApp")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AccountId")
+                        .IsUnique()
+                        .HasFilter("[IsDefault] = 1 AND [DisabledAtUtc] IS NULL");
+
+                    b.HasIndex("GovernorateId");
+
+                    b.ToTable("WebAddresses");
                 });
 
             modelBuilder.Entity("Elmahata.Domain.Finance.AdvanceDeduction", b =>
@@ -1719,6 +1843,15 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
 
+                    b.Property<DateTime?>("AccessExpiresAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("AccessTokenHash")
+                        .HasMaxLength(200)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(200)")
+                        .UseCollation("Latin1_General_100_BIN2");
+
                     b.Property<DateTime>("CreatedAtUtc")
                         .HasColumnType("datetime2");
 
@@ -1751,6 +1884,10 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                         .HasColumnType("int");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("AccessTokenHash")
+                        .IsUnique()
+                        .HasFilter("[AccessTokenHash] IS NOT NULL");
 
                     b.HasIndex("CustomerAccountId");
 
@@ -6519,6 +6656,21 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                     b.Navigation("ReversalOfPayment");
 
                     b.Navigation("Shift");
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.Customers.WebAddress", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Customers.CustomerAccount", null)
+                        .WithMany()
+                        .HasForeignKey("AccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Shipping.Governorate", null)
+                        .WithMany()
+                        .HasForeignKey("GovernorateId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Elmahata.Domain.Finance.AdvanceDeduction", b =>
