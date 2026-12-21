@@ -30,7 +30,7 @@ public sealed class WebCatalogListings(IAppDbContext db, IClock clock, CashierSt
         var ids = rows.Select(row => row.Id).ToArray();
         var variants = await eligible.Where(row => ids.Contains(row.ProductId))
             .OrderBy(row => row.DisplayName).ThenBy(row => row.Id)
-            .Select(row => new Option(row.ProductId, row.Id, row.DisplayName, row.Product.IsSerialTracked, null)).ToListAsync(token);
+            .Select(row => new Option(row.ProductId, row.Id, row.DisplayName, row.Product.IsSerialTracked)).ToListAsync(token);
         var availability = await stock.AvailableAsync(branch, variants.ToDictionary(row => row.Id, row => row.SerialTracked), token);
         var byProduct = variants.ToLookup(row => row.GroupId);
         var result = rows.Select(row => new WebPublicationCandidate(row.Id, row.Name,
@@ -48,31 +48,6 @@ public sealed class WebCatalogListings(IAppDbContext db, IClock clock, CashierSt
             .Skip((page.Page - 1) * page.PageSize).Take(page.PageSize).Include(row => row.Variants).ToListAsync(token);
         await transaction.CommitAsync(token);
         return new(rows.Select(Details).ToArray(), page.Page, page.PageSize, total);
-    }
-
-    public async Task<PagedResult<WebCatalogProduct>> PublishedAsync(int branch, WebCatalogPage page, CancellationToken token)
-    {
-        await using var transaction = await db.BeginConsistentReadAsync(token);
-        var eligible = Eligible(branch);
-        var published = PublishedListings(branch, page.CategoryId);
-        var total = await published.CountAsync(token);
-        var rows = await published.OrderBy(row => row.Title).ThenBy(row => row.Id)
-            .Skip((page.Page - 1) * page.PageSize).Take(page.PageSize)
-            .Select(row => new { row.Id, row.Slug, row.Title, row.Description, row.CategoryId }).ToListAsync(token);
-        var ids = rows.Select(row => row.Id).ToArray();
-        var options = await (from item in db.WebListingVariants.AsNoTracking()
-                             join variant in eligible on item.VariantId equals variant.Id
-                             where item.BranchId == branch && ids.Contains(item.ListingId) && item.IsVisible
-                             orderby item.SortOrder, item.Id
-                             select new Option(item.ListingId, variant.Id, variant.DisplayName, variant.Product.IsSerialTracked, item.Id))
-            .ToListAsync(token);
-        var stockByVariant = await stock.AvailableAsync(branch, options.DistinctBy(row => row.Id)
-            .ToDictionary(row => row.Id, row => row.SerialTracked), token);
-        var byListing = options.ToLookup(row => row.GroupId);
-        var products = rows.Select(row => new WebCatalogProduct(row.Id, row.Slug, row.Title, row.Description,
-            row.CategoryId, byListing[row.Id].Select(option => ToVariant(option, stockByVariant)).ToArray())).ToArray();
-        await transaction.CommitAsync(token);
-        return new(products, page.Page, page.PageSize, total);
     }
 
     public async Task<Result<WebListingDetails>> SaveAsync(int branch, long? id, WebListingRequest request, CancellationToken token)
@@ -112,6 +87,7 @@ public sealed class WebCatalogListings(IAppDbContext db, IClock clock, CashierSt
         listing.Slug = slug;
         listing.Title = title;
         listing.Description = request.Description?.Trim();
+        listing.FeaturedRank = request.FeaturedRank;
         listing.CategoryId = request.CategoryId;
         var entries = listing.Variants.ToDictionary(row => row.VariantId);
         foreach (var row in entries.Values)
@@ -232,12 +208,15 @@ public sealed class WebCatalogListings(IAppDbContext db, IClock clock, CashierSt
         var variants = row.Variants.Where(item => item.IsVisible).OrderBy(item => item.SortOrder)
             .Select(item => new WebListingVariantDetails(item.Id, item.VariantId)).ToArray();
         return new(row.Id, row.ProductId, row.CategoryId, row.Slug, row.Title, row.Description,
-            row.PublishedAtUtc, row.HiddenAtUtc, variants.Select(item => item.VariantId).ToArray()) { Variants = variants };
+            row.PublishedAtUtc, row.HiddenAtUtc, variants.Select(item => item.VariantId).ToArray())
+        {
+            Variants = variants, FeaturedRank = row.FeaturedRank,
+        };
     }
 
     private static WebCatalogVariant ToVariant(Option row, IReadOnlyDictionary<int, int> available) =>
-        new(row.Id, row.Name, available.GetValueOrDefault(row.Id) > 0) { ListingVariantId = row.ListingVariantId };
+        new(row.Id, row.Name, available.GetValueOrDefault(row.Id) > 0);
 
     private static Error NotFound() => Error.NotFound("عرض المتجر غير موجود.", "web_listing_not_found");
-    private sealed record Option(long GroupId, int Id, string Name, bool SerialTracked, long? ListingVariantId);
+    private sealed record Option(long GroupId, int Id, string Name, bool SerialTracked);
 }

@@ -1,0 +1,209 @@
+using Elmahata.Application.Abstractions;
+using Elmahata.Application.Common;
+using Elmahata.Application.Promotions;
+using Elmahata.Application.Sales;
+using Elmahata.Domain.Catalog;
+using Elmahata.Domain.WebStore;
+using Microsoft.EntityFrameworkCore;
+
+namespace Elmahata.Application.WebStore;
+
+public sealed class WebCatalogDiscovery(IAppDbContext db, WebCatalogListings listings, WebProductImages images,
+    CashierStockReader stock, WebCartPricing pricing)
+{
+    public async Task<Result<PagedResult<WebCatalogProduct>>> SearchAsync(int branch, WebDiscoveryQuery request,
+        CancellationToken token)
+    {
+        if (!Enum.IsDefined(request.Sort) || request.MinPrice < 0 || request.MaxPrice < 0 ||
+            request.MinPrice > request.MaxPrice || request.BrandId <= 0 || request.CategoryId <= 0)
+        {
+            return Result<PagedResult<WebCatalogProduct>>.Failure(Error.Validation("تحقق من نطاق السعر وفلاتر البحث والترتيب."));
+        }
+
+        await using var transaction = await db.BeginConsistentReadAsync(token);
+        var query = listings.PublishedListings(branch, request.CategoryId);
+        if (request.BrandId is int brand)
+        {
+            query = query.Where(row => row.Product.BrandId == brand && row.Product.Brand != null && row.Product.Brand.IsActive);
+        }
+
+        int skip = (request.Page - 1) * request.PageSize;
+        bool priceFilter = request.MinPrice != null || request.MaxPrice != null ||
+            request.Sort is WebCatalogSort.PriceAscending or WebCatalogSort.PriceDescending;
+        if (string.IsNullOrWhiteSpace(request.Q) && !priceFilter)
+        {
+            var count = await query.CountAsync(token);
+            var sorted = request.Sort switch
+            {
+                WebCatalogSort.Featured => query.OrderBy(row => row.FeaturedRank ?? int.MaxValue).ThenBy(row => row.Id),
+                WebCatalogSort.BestSelling => query.OrderBy(row => row.Id),
+                _ => query.OrderBy(row => row.Title).ThenBy(row => row.Id),
+            };
+            var rows = await Project(sorted.Skip(skip).Take(request.PageSize)).ToArrayAsync(token);
+            var cards = await LoadAsync(branch, rows, false, token);
+            await transaction.CommitAsync(token);
+            return Result<PagedResult<WebCatalogProduct>>.Success(new(cards, request.Page, request.PageSize, count));
+        }
+
+        var found = Rank(await Project(query).ToListAsync(token), request.Q);
+        var ordered = Order(found, request.Sort);
+        var total = found.Count;
+        IReadOnlyList<WebCatalogProduct> page;
+        if (priceFilter)
+        {
+            var cards = await LoadAsync(branch, ordered.Select(item => item.Row).ToArray(), false, token);
+            var filtered = cards.Select(card => card with
+                {
+                    Variants = card.Variants.Where(variant => variant.UnitPrice is decimal price &&
+                        (request.MinPrice == null || price >= request.MinPrice) && (request.MaxPrice == null || price <= request.MaxPrice)).ToArray(),
+                }).Where(card => card.Variants.Count != 0)
+                .Select(card => card with { FromPrice = card.Variants.Min(variant => variant.UnitPrice) }).ToArray();
+            total = filtered.Length;
+            var sorted = request.Sort switch
+            {
+                WebCatalogSort.PriceAscending => filtered.OrderBy(card => card.FromPrice).ThenBy(card => card.Id),
+                WebCatalogSort.PriceDescending => filtered.OrderByDescending(card => card.FromPrice).ThenBy(card => card.Id),
+                _ => filtered.AsEnumerable(),
+            };
+            page = sorted.Skip(skip).Take(request.PageSize).ToArray();
+        }
+        else
+        {
+            page = await LoadAsync(branch, ordered.Skip(skip).Take(request.PageSize).Select(item => item.Row).ToArray(), false, token);
+        }
+
+        await transaction.CommitAsync(token);
+        return Result<PagedResult<WebCatalogProduct>>.Success(new(page, request.Page, request.PageSize, total));
+    }
+
+    public async Task<Result<WebCatalogProductDetail>> DetailAsync(int branch, string slug, CancellationToken token)
+    {
+        await using var transaction = await db.BeginConsistentReadAsync(token);
+        var normalized = WebCatalogSlug.Normalize(slug);
+        var listing = normalized is null ? null : await Project(listings.PublishedListings(branch)
+            .Where(row => row.Slug == normalized)).SingleOrDefaultAsync(token);
+        if (listing is null)
+        {
+            return Result<WebCatalogProductDetail>.Failure(NotFound);
+        }
+
+        var card = (await LoadAsync(branch, [listing], true, token)).Single();
+        var media = await images.ListAsync(branch, listing.Id, publicOnly: true, token);
+        await transaction.CommitAsync(token);
+        return Result<WebCatalogProductDetail>.Success(new(card, media));
+    }
+
+    public async Task<Result<WebCatalogSuggestions>> SuggestionsAsync(int branch, WebSuggestionQuery request, CancellationToken token)
+    {
+        if (request.ListingId <= 0 || request.ExcludeListingIds.Length > 100 || request.ExcludeListingIds.Any(id => id <= 0))
+        {
+            return Result<WebCatalogSuggestions>.Failure(Error.Validation("تحقق من المنتجات المستبعدة من المقترحات."));
+        }
+
+        await using var transaction = await db.BeginConsistentReadAsync(token);
+        var query = listings.PublishedListings(branch);
+        IReadOnlyList<WebSearchSuggestion> matches = [];
+        IReadOnlyList<WebCatalogProduct> related = [];
+        if (!string.IsNullOrWhiteSpace(request.Q))
+        {
+            var found = await Project(query).ToListAsync(token);
+            matches = Order(Rank(found, request.Q), WebCatalogSort.Relevance).Take(request.Take)
+                .Select(item => new WebSearchSuggestion(item.Row.Id, item.Row.Slug, item.Row.Title)).ToArray();
+        }
+
+        if (request.ListingId is long id)
+        {
+            var source = await Project(query.Where(row => row.Id == id)).SingleOrDefaultAsync(token);
+            if (source is null)
+            {
+                return Result<WebCatalogSuggestions>.Failure(NotFound);
+            }
+
+            var candidates = await Project(query.Where(row => row.Id != id && !request.ExcludeListingIds.Contains(row.Id) &&
+                (row.CategoryId == source.CategoryId || (source.BrandId != null && row.Product.BrandId == source.BrandId)))
+                .OrderByDescending(row => row.CategoryId == source.CategoryId)
+                .ThenBy(row => row.FeaturedRank ?? int.MaxValue).ThenBy(row => row.Id)).ToArrayAsync(token);
+            var cards = await LoadAsync(branch, candidates, false, token);
+            related = cards.Where(card => card.Variants.Any(variant => variant.Available)).Take(request.Take).ToArray();
+        }
+
+        await transaction.CommitAsync(token);
+        return Result<WebCatalogSuggestions>.Success(new(matches, related));
+    }
+
+    private static IQueryable<Candidate> Project(IQueryable<WebListing> query) =>
+        query.Select(row => new Candidate(row.Id, row.Slug, row.Title,
+            row.Description, row.CategoryId, row.Category.Name, row.Product.Name,
+            row.Product.Brand != null && row.Product.Brand.IsActive ? row.Product.BrandId : null,
+            row.Product.Brand != null && row.Product.Brand.IsActive ? row.Product.Brand.Name : null, row.FeaturedRank));
+
+    private async Task<WebCatalogProduct[]> LoadAsync(int branch, IReadOnlyList<Candidate> rows, bool withAttributes,
+        CancellationToken token)
+    {
+        if (rows.Count == 0)
+        {
+            return [];
+        }
+
+        var ids = rows.Select(row => row.Id).ToArray();
+        var eligible = listings.Eligible(branch);
+        var options = await (from item in db.WebListingVariants.AsNoTracking()
+                             join variant in eligible on item.VariantId equals variant.Id
+                             where item.BranchId == branch && item.IsVisible && ids.Contains(item.ListingId)
+                             orderby item.SortOrder, item.Id
+                             select new { item.ListingId, ListingVariantId = item.Id, variant.Id, variant.DisplayName,
+                                 variant.Product.IsSerialTracked }).ToListAsync(token);
+        var variants = options.DistinctBy(row => row.Id).ToDictionary(row => row.Id, row => row.IsSerialTracked);
+        var variantIds = variants.Keys.ToArray();
+        var prices = await pricing.CatalogPricesAsync(branch, variantIds, token);
+        var availability = await stock.AvailableAsync(branch, variants, token);
+        var attributes = withAttributes
+            ? (await db.ProductVariantValues.AsNoTracking().Where(row => variantIds.Contains(row.VariantId))
+                .OrderBy(row => row.Attribute.DisplayOrder).ThenBy(row => row.AttributeId)
+                .Select(row => new { row.VariantId, row.Attribute.Name, row.Value.Value }).ToListAsync(token))
+                .ToLookup(row => row.VariantId, row => new WebCatalogAttribute(row.Name, row.Value))
+            : null;
+        var coverRows = await images.PublicImages(branch).Where(row => ids.Contains(row.ListingId))
+            .OrderByDescending(row => row.IsCover && row.ListingVariantId == null).ThenByDescending(row => row.IsCover)
+            .ThenBy(row => row.SortOrder).ThenBy(row => row.Id).Select(row => new { row.ListingId, row.Id }).ToListAsync(token);
+        var covers = coverRows.GroupBy(row => row.ListingId).ToDictionary(group => group.Key, group => group.First().Id);
+        var lookup = options.ToLookup(item => item.ListingId);
+        return rows.Select(row =>
+        {
+            var choices = lookup[row.Id].Where(item => prices.ContainsKey(item.Id)).Select(item =>
+                new WebCatalogVariant(item.Id, item.DisplayName, availability.GetValueOrDefault(item.Id) > 0)
+                {
+                    ListingVariantId = item.ListingVariantId, BasePrice = prices[item.Id].BasePrice, UnitPrice = prices[item.Id].UnitPrice,
+                    Attributes = attributes?[item.Id].ToArray() ?? [],
+                }).ToArray();
+            return new WebCatalogProduct(row.Id, row.Slug, row.Title, row.Description, row.CategoryId, choices)
+            {
+                BrandId = row.BrandId, BrandName = row.BrandName, FromPrice = choices.Min(item => item.UnitPrice),
+                CoverImageId = covers.TryGetValue(row.Id, out var cover) ? cover : null,
+            };
+        }).ToArray();
+    }
+
+    private static List<Match> Rank(IReadOnlyList<Candidate> rows, string? query)
+    {
+        var normalized = SearchNormalizer.Normalize(query ?? string.Empty);
+        var exact = Matches(rows, normalized, false);
+        return exact.Count != 0 ? exact : Matches(rows, normalized, true);
+    }
+
+    private static List<Match> Matches(IEnumerable<Candidate> rows, string query, bool fuzzy) => rows
+        .Select(row => new { Row = row, Score = WebSearchMatching.Score(query, row.Title, row.ProductName, row.CategoryName, fuzzy) })
+        .Where(item => item.Score != null).Select(item => new Match(item.Row, item.Score!.Value)).ToList();
+
+    private static IOrderedEnumerable<Match> Order(IEnumerable<Match> rows, WebCatalogSort sort) => sort switch
+    {
+        WebCatalogSort.Featured => rows.OrderBy(item => item.Row.FeaturedRank ?? int.MaxValue).ThenBy(item => item.Score).ThenBy(item => item.Row.Id),
+        WebCatalogSort.BestSelling => rows.OrderBy(item => item.Row.Id),
+        _ => rows.OrderBy(item => item.Score).ThenBy(item => item.Row.Title, StringComparer.Ordinal).ThenBy(item => item.Row.Id),
+    };
+
+    private static readonly Error NotFound = Error.NotFound("منتج المتجر غير موجود.", "web_product_not_found");
+    private sealed record Candidate(long Id, string Slug, string Title, string? Description, long CategoryId,
+        string CategoryName, string ProductName, int? BrandId, string? BrandName, int? FeaturedRank);
+    private sealed record Match(Candidate Row, int Score);
+}

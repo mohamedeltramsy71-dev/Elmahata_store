@@ -149,7 +149,7 @@ public sealed class WebProductImages(IAppDbContext db, IClock clock, WebCatalogL
         image.IsCover = requested || old is null;
     }
 
-    private IQueryable<WebProductImage> PublicImages(int branch)
+    internal IQueryable<WebProductImage> PublicImages(int branch)
     {
         var published = listings.PublishedListings(branch);
         var eligible = listings.Eligible(branch);

@@ -93,6 +93,7 @@ builder.Services.AddScoped<WebStaffDirectory>();
 builder.Services.AddScoped<WebCatalogScope>();
 builder.Services.AddScoped<WebCatalogCategories>();
 builder.Services.AddScoped<WebCatalogListings>();
+builder.Services.AddScoped<WebCatalogDiscovery>();
 builder.Services.AddScoped<WebProductImages>();
 builder.Services.AddScoped<WebPaymentProofMedia>();
 builder.Services.AddSingleton<ICustomerGoogleVerifier, GoogleCustomerVerifier>();

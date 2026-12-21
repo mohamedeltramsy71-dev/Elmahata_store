@@ -23,6 +23,19 @@ public sealed class WebCartPricing(
     internal static readonly Error Invalid = Error.Validation("راجع بيانات السلة والطلب.", "web_cart_invalid");
     internal static readonly Error LoginRequired = Error.Unauthorized("سجل الدخول لاستخدام القسيمة أو متابعة هذا الحساب.", "web_login_required");
 
+    internal async Task<Dictionary<int, CatalogDisplayPrice>> CatalogPricesAsync(int branchId, int[] ids, CancellationToken token)
+    {
+        if (ids.Length == 0) return [];
+        var context = new PromotionContext(PromotionChannel.Web, branchId, null,
+            new DateTimeOffset(DateTime.SpecifyKind(clock.UtcNow, DateTimeKind.Utc)));
+        var prices = await catalog.PricesAsync(context.Channel, ids, token);
+        var offers = (await promotions.ProductOffersAsync(context, ids, token, trustedWebOrder: true)).ToLookup(offer => offer.VariantId);
+        return prices.ToDictionary(row => row.Key, row => new CatalogDisplayPrice(row.Value.Base,
+            PromotionCalculator.BestUnitPrice(context, row.Key, row.Value.Base, row.Value.Minimum, offers[row.Key]).UnitPrice));
+    }
+
+    internal sealed record CatalogDisplayPrice(decimal BasePrice, decimal UnitPrice);
+
     public async Task<Result<WebCartQuote>> QuoteCartAsync(WebOrderSubject subject, WebCartRequest cart, CancellationToken token)
     {
         var context = await ContextAsync(subject, token);
