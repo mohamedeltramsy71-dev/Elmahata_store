@@ -43,6 +43,10 @@ public partial class PlatformQualityTests : AccessTest
         "GET api/v1/store/suggestions",
         "GET api/v1/store/products/{listingid:long}/images",
         "GET api/v1/store/images/{id:long}",
+        "GET api/v1/store/cart",
+        "GET api/v1/store/cart/suggestions",
+        "PUT api/v1/store/cart/items/{id:long}",
+        "DELETE api/v1/store/cart/items/{id:long}",
     ];
 
     // The only endpoints that need no permission, just a signed-in user.

@@ -55,18 +55,26 @@ public sealed class WebStoreIdentity(IAppDbContext db, WebStoreConfiguration sto
             return Result<WebStoreAccess>.Failure(Unavailable);
         }
 
-        var hash = Hash(secret);
-        var now = clock.UtcNow;
-        var session = await db.WebGuestSessions.IgnoreQueryFilters().AsNoTracking().SingleOrDefaultAsync(row =>
-            row.BranchId == settings.BranchId && row.SessionHash == hash &&
-            row.RevokedAtUtc == null && row.ExpiresAtUtc > now, token);
-        if (session is null)
+        var sessionId = await FindGuestSessionAsync(settings.BranchId, secret, token);
+        return sessionId is long id
+            ? Result<WebStoreAccess>.Success(scope.Bind(new WebStoreAccess(
+                settings.BranchId, WebPrincipalKind.Guest, id, customerId: null)))
+            : Result<WebStoreAccess>.Failure(InvalidIdentity);
+    }
+
+    internal async Task<long?> FindGuestSessionAsync(int branch, string? secret, CancellationToken token)
+    {
+        if (secret is not { Length: 64 } || !secret.All(Uri.IsHexDigit))
         {
-            return Result<WebStoreAccess>.Failure(InvalidIdentity);
+            return null;
         }
 
-        return Result<WebStoreAccess>.Success(scope.Bind(new WebStoreAccess(
-            session.BranchId, WebPrincipalKind.Guest, session.Id, customerId: null)));
+        var hash = Hash(secret);
+        var now = clock.UtcNow;
+        return await db.WebGuestSessions.IgnoreQueryFilters().AsNoTracking()
+            .Where(row => row.BranchId == branch && row.SessionHash == hash &&
+                row.RevokedAtUtc == null && row.ExpiresAtUtc > now)
+            .Select(row => (long?)row.Id).SingleOrDefaultAsync(token);
     }
 
     // The caller supplies the account ID from the verified customer authentication scheme.

@@ -45,6 +45,9 @@ public sealed class AppDbContext : DbContext, IAppDbContext
     public DbSet<WebGuestSession> WebGuestSessions => Set<WebGuestSession>();
     public DbSet<WebRequestKey> WebRequestKeys => Set<WebRequestKey>();
     public DbSet<WebCategory> WebCategories => Set<WebCategory>();
+    public DbSet<WebCart> WebCarts => Set<WebCart>();
+    public DbSet<WebCartItem> WebCartItems => Set<WebCartItem>();
+    public DbSet<WebFavorite> WebFavorites => Set<WebFavorite>();
     public DbSet<WebListing> WebListings => Set<WebListing>();
     public DbSet<WebListingVariant> WebListingVariants => Set<WebListingVariant>();
     public DbSet<WebMedia> WebMedia => Set<WebMedia>();
@@ -282,6 +285,12 @@ public sealed class AppDbContext : DbContext, IAppDbContext
         modelBuilder.Entity<WebRequestKey>().HasQueryFilter(
             row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
         modelBuilder.Entity<WebCategory>().HasQueryFilter(
+            row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
+        modelBuilder.Entity<WebCart>().HasQueryFilter(
+            row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
+        modelBuilder.Entity<WebCartItem>().HasQueryFilter(
+            row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
+        modelBuilder.Entity<WebFavorite>().HasQueryFilter(
             row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
         modelBuilder.Entity<WebListing>().HasQueryFilter(
             row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
