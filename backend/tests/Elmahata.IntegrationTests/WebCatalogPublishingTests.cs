@@ -25,6 +25,7 @@ public sealed class WebCatalogPublishingTests(ApiFactory factory) : AccessTest(f
     private const string AdminCategories = "/api/v1/web-admin/categories";
     private const string AdminProducts = "/api/v1/web-admin/products";
     private const string PublicProducts = "/api/v1/store/products";
+    private const string Png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/lK3Z1wAAAABJRU5ErkJggg==";
 
     [Fact]
     public async Task Purchased_product_requires_explicit_publication_and_only_sellable_stock_counts()
@@ -54,15 +55,70 @@ public sealed class WebCatalogPublishingTests(ApiFactory factory) : AccessTest(f
         listing.PublishedAtUtc.ShouldBeNull();
         (await shopper.GetFromJsonAsync<PagedResult<WebCatalogProduct>>(PublicProducts, Token))!.Items.ShouldBeEmpty();
 
+        using var noImage = await admin.PostAsync(AdminProducts + $"/{listing.Id}/publish", null, Token);
+        noImage.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        var variant = listing.Variants.Single(option => option.VariantId == available);
+        using var invalid = await UploadAsync(admin, listing.Id, variant.ListingVariantId, [1, 2, 3]);
+        invalid.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        using var upload = await UploadAsync(admin, listing.Id, variant.ListingVariantId, Convert.FromBase64String(Png));
+        upload.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var photo = (await upload.Content.ReadFromJsonAsync<WebProductImageDetails>(Token))!;
+        photo.IsCover.ShouldBeTrue();
+        using var unpublishedImage = await shopper.GetAsync($"/api/v1/store/images/{photo.Id}", Token);
+        unpublishedImage.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+
         using var published = await admin.PostAsync(AdminProducts + $"/{listing.Id}/publish", null, Token);
         published.StatusCode.ShouldBe(HttpStatusCode.NoContent);
         var results = (await shopper.GetFromJsonAsync<PagedResult<WebCatalogProduct>>(PublicProducts, Token))!;
         var item = results.Items.Single();
         item.Variants.Select(row => row.Available).ShouldBe(new[] { true, false });
+        var photos = (await shopper.GetFromJsonAsync<WebProductImageDetails[]>(PublicProducts + $"/{listing.Id}/images", Token))!;
+        photos.Single().ListingVariantId.ShouldBe(variant.ListingVariantId);
+        using var read = await shopper.GetAsync($"/api/v1/store/images/{photo.Id}", Token);
+        read.StatusCode.ShouldBe(HttpStatusCode.OK);
+        read.Content.Headers.ContentType?.MediaType.ShouldBe("image/png");
+        using var secondUpload = await UploadAsync(admin, listing.Id, variant.ListingVariantId, Convert.FromBase64String(Png));
+        secondUpload.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var second = (await secondUpload.Content.ReadFromJsonAsync<WebProductImageDetails>(Token))!;
+        second.IsCover.ShouldBeFalse();
+        using var changeCover = await admin.PutAsJsonAsync(AdminProducts + $"/{listing.Id}/images/{second.Id}",
+            new { altText = "Second colour image", sortOrder = 1, isCover = true }, Token);
+        changeCover.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var reordered = (await shopper.GetFromJsonAsync<WebProductImageDetails[]>(PublicProducts + $"/{listing.Id}/images", Token))!;
+        reordered.Select(row => row.Id).ShouldBe(new[] { photo.Id, second.Id });
+        reordered.Single(row => row.IsCover).Id.ShouldBe(second.Id);
+        using var removeSecond = await admin.DeleteAsync(AdminProducts + $"/{listing.Id}/images/{second.Id}", Token);
+        removeSecond.StatusCode.ShouldBe(HttpStatusCode.NoContent);
+        using var deleteLast = await admin.DeleteAsync(AdminProducts + $"/{listing.Id}/images/{photo.Id}", Token);
+        deleteLast.StatusCode.ShouldBe(HttpStatusCode.Conflict);
 
         using var hidden = await admin.DeleteAsync(AdminProducts + $"/{listing.Id}", Token);
         hidden.StatusCode.ShouldBe(HttpStatusCode.NoContent);
         (await shopper.GetFromJsonAsync<PagedResult<WebCatalogProduct>>(PublicProducts, Token))!.Items.ShouldBeEmpty();
+        using var hiddenImage = await shopper.GetAsync($"/api/v1/store/images/{photo.Id}", Token);
+        hiddenImage.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task Proof_content_is_visible_only_to_its_store_identity_and_has_no_public_route()
+    {
+        await SeedAsync();
+        await EnableStoreAsync();
+        await using var owner = CreateScope();
+        var ownerIdentity = owner.ServiceProvider.GetRequiredService<WebStoreIdentity>();
+        var guest = (await ownerIdentity.CreateGuestAsync(Token)).Value;
+        var ownerMedia = owner.ServiceProvider.GetRequiredService<WebPaymentProofMedia>();
+        var bytes = Convert.FromBase64String(Png);
+        var id = (await ownerMedia.StoreAsync(guest.Access, bytes, Token)).Value;
+        (await ownerMedia.ReadAsync(guest.Access, id, Token)).Value.Bytes.ShouldBe(bytes);
+
+        await using var other = CreateScope();
+        var wrong = (await other.ServiceProvider.GetRequiredService<WebStoreIdentity>().CreateGuestAsync(Token)).Value;
+        var otherMedia = other.ServiceProvider.GetRequiredService<WebPaymentProofMedia>();
+        (await otherMedia.ReadAsync(wrong.Access, id, Token)).Error!.Code.ShouldBe("web_media_not_found");
+        using var shopper = Factory.CreateClient();
+        using var read = await shopper.GetAsync($"/api/v1/store/images/{id}", Token);
+        read.StatusCode.ShouldBe(HttpStatusCode.NotFound);
     }
 
     [Fact]
@@ -162,6 +218,14 @@ public sealed class WebCatalogPublishingTests(ApiFactory factory) : AccessTest(f
 
     private static WebCategoryRequest Category(string name, long? parent = null) =>
         new() { Name = name, Slug = name, ParentId = parent };
+
+    private static async Task<HttpResponseMessage> UploadAsync(HttpClient client, long listing, long variant, byte[] bytes)
+    {
+        using var form = new MultipartFormDataContent();
+        form.Add(new ByteArrayContent(bytes), "file", "photo.png");
+        form.Add(new StringContent(variant.ToString(System.Globalization.CultureInfo.InvariantCulture)), "listingVariantId");
+        return await client.PostAsync(AdminProducts + $"/{listing}/images", form, Token);
+    }
 
     private static ProductVariant Variant(int product, string label) => new()
     {

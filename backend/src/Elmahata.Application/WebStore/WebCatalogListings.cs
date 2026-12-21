@@ -15,6 +15,7 @@ public sealed class WebCatalogListings(IAppDbContext db, IClock clock, CashierSt
 {
     private static readonly Error Ineligible = Error.Validation(
         "اختر متغيرات نشطة تابعة للمنتج ولها شراء معتمد في الفرع.", "web_listing_variant_ineligible");
+    private static readonly Error ImageRequired = Error.Conflict("يتطلب النشر صورة صالحة واحدة على الأقل.", "web_listing_image_required");
 
     public async Task<PagedResult<WebPublicationCandidate>> CandidatesAsync(int branch, WebCatalogPage page, CancellationToken token)
     {
@@ -29,7 +30,7 @@ public sealed class WebCatalogListings(IAppDbContext db, IClock clock, CashierSt
         var ids = rows.Select(row => row.Id).ToArray();
         var variants = await eligible.Where(row => ids.Contains(row.ProductId))
             .OrderBy(row => row.DisplayName).ThenBy(row => row.Id)
-            .Select(row => new Option(row.ProductId, row.Id, row.DisplayName, row.Product.IsSerialTracked)).ToListAsync(token);
+            .Select(row => new Option(row.ProductId, row.Id, row.DisplayName, row.Product.IsSerialTracked, null)).ToListAsync(token);
         var availability = await stock.AvailableAsync(branch, variants.ToDictionary(row => row.Id, row => row.SerialTracked), token);
         var byProduct = variants.ToLookup(row => row.GroupId);
         var result = rows.Select(row => new WebPublicationCandidate(row.Id, row.Name,
@@ -53,9 +54,7 @@ public sealed class WebCatalogListings(IAppDbContext db, IClock clock, CashierSt
     {
         await using var transaction = await db.BeginConsistentReadAsync(token);
         var eligible = Eligible(branch);
-        var published = Listings(branch, page.CategoryId).AsNoTracking().Where(row => row.PublishedAtUtc != null &&
-            row.HiddenAtUtc == null && row.Category.IsActive && row.Product.IsActive &&
-            row.Variants.Any(item => item.IsVisible && eligible.Any(variant => variant.Id == item.VariantId)));
+        var published = PublishedListings(branch, page.CategoryId);
         var total = await published.CountAsync(token);
         var rows = await published.OrderBy(row => row.Title).ThenBy(row => row.Id)
             .Skip((page.Page - 1) * page.PageSize).Take(page.PageSize)
@@ -65,7 +64,7 @@ public sealed class WebCatalogListings(IAppDbContext db, IClock clock, CashierSt
                              join variant in eligible on item.VariantId equals variant.Id
                              where item.BranchId == branch && ids.Contains(item.ListingId) && item.IsVisible
                              orderby item.SortOrder, item.Id
-                             select new Option(item.ListingId, variant.Id, variant.DisplayName, variant.Product.IsSerialTracked))
+                             select new Option(item.ListingId, variant.Id, variant.DisplayName, variant.Product.IsSerialTracked, item.Id))
             .ToListAsync(token);
         var stockByVariant = await stock.AvailableAsync(branch, options.DistinctBy(row => row.Id)
             .ToDictionary(row => row.Id, row => row.SerialTracked), token);
@@ -139,6 +138,12 @@ public sealed class WebCatalogListings(IAppDbContext db, IClock clock, CashierSt
         }
 
         await db.SaveChangesAsync(token);
+        if (listing.PublishedAtUtc != null && listing.HiddenAtUtc == null &&
+            !await ValidListingImages(branch, listing.Id).AnyAsync(token))
+        {
+            return Result<WebListingDetails>.Failure(ImageRequired);
+        }
+
         await transaction.CommitAsync(token);
         return Result<WebListingDetails>.Success(Details(listing));
     }
@@ -160,6 +165,11 @@ public sealed class WebCatalogListings(IAppDbContext db, IClock clock, CashierSt
                 !await HasEligibleVariantsAsync(branch, listing.ProductId, variants, token))
             {
                 return Result.Failure(Error.Conflict("يتطلب النشر قسمًا نشطًا ومتغيرات لها شراء معتمد.", "web_listing_not_publishable"));
+            }
+
+            if (!await ValidListingImages(branch, id).AnyAsync(token))
+            {
+                return Result.Failure(ImageRequired);
             }
 
             listing.PublishedAtUtc ??= clock.UtcNow;
@@ -185,7 +195,24 @@ public sealed class WebCatalogListings(IAppDbContext db, IClock clock, CashierSt
         return Result.Success();
     }
 
-    private IQueryable<ProductVariant> Eligible(int branch) => db.ProductVariants.AsNoTracking()
+    internal IQueryable<WebListing> PublishedListings(int branch, long? category = null)
+    {
+        var eligible = Eligible(branch);
+        return Listings(branch, category).AsNoTracking().Where(row => row.PublishedAtUtc != null &&
+            row.HiddenAtUtc == null && row.Category.IsActive && row.Product.IsActive &&
+            row.Variants.Any(item => item.IsVisible && eligible.Any(variant => variant.Id == item.VariantId)));
+    }
+
+    internal IQueryable<WebProductImage> ValidListingImages(int branch, long listing)
+    {
+        var eligible = Eligible(branch);
+        return db.WebProductImages.AsNoTracking().Where(image => image.BranchId == branch && image.ListingId == listing &&
+            db.WebCatalogImageContents.Any(content => content.MediaId == image.MediaId && content.Media.Purpose == WebMediaPurpose.Catalog) &&
+            (image.ListingVariantId == null || db.WebListingVariants.Any(item => item.Id == image.ListingVariantId &&
+                item.IsVisible && eligible.Any(variant => variant.Id == item.VariantId))));
+    }
+
+    internal IQueryable<ProductVariant> Eligible(int branch) => db.ProductVariants.AsNoTracking()
         .Where(variant => variant.IsActive && variant.Product.IsActive &&
             db.PurchaseInvoiceLines.Any(line => line.VariantId == variant.Id &&
                 line.PurchaseInvoice.BranchId == branch && line.PurchaseInvoice.Status == PurchaseInvoiceStatus.Posted));
@@ -200,13 +227,17 @@ public sealed class WebCatalogListings(IAppDbContext db, IClock clock, CashierSt
     private IQueryable<WebListing> Listings(int branch, long? category = null) =>
         db.WebListings.Where(row => row.BranchId == branch && (category == null || row.CategoryId == category));
 
-    private static WebListingDetails Details(WebListing row) => new(row.Id, row.ProductId, row.CategoryId, row.Slug,
-        row.Title, row.Description, row.PublishedAtUtc, row.HiddenAtUtc, row.Variants.Where(item => item.IsVisible)
-            .OrderBy(item => item.SortOrder).Select(item => item.VariantId).ToArray());
+    private static WebListingDetails Details(WebListing row)
+    {
+        var variants = row.Variants.Where(item => item.IsVisible).OrderBy(item => item.SortOrder)
+            .Select(item => new WebListingVariantDetails(item.Id, item.VariantId)).ToArray();
+        return new(row.Id, row.ProductId, row.CategoryId, row.Slug, row.Title, row.Description,
+            row.PublishedAtUtc, row.HiddenAtUtc, variants.Select(item => item.VariantId).ToArray()) { Variants = variants };
+    }
 
     private static WebCatalogVariant ToVariant(Option row, IReadOnlyDictionary<int, int> available) =>
-        new(row.Id, row.Name, available.GetValueOrDefault(row.Id) > 0);
+        new(row.Id, row.Name, available.GetValueOrDefault(row.Id) > 0) { ListingVariantId = row.ListingVariantId };
 
     private static Error NotFound() => Error.NotFound("عرض المتجر غير موجود.", "web_listing_not_found");
-    private sealed record Option(long GroupId, int Id, string Name, bool SerialTracked);
+    private sealed record Option(long GroupId, int Id, string Name, bool SerialTracked, long? ListingVariantId);
 }

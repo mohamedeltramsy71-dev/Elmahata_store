@@ -48,8 +48,15 @@ public sealed class WebCatalogPage
 
 public sealed record WebCategoryDetails(long Id, long? ParentId, string Name, string Slug, int SortOrder, bool IsActive);
 public sealed record WebListingDetails(long Id, int ProductId, long CategoryId, string Slug, string Title,
-    string? Description, DateTime? PublishedAtUtc, DateTime? HiddenAtUtc, IReadOnlyList<int> VariantIds);
-public sealed record WebCatalogVariant(int Id, string Name, bool Available);
+    string? Description, DateTime? PublishedAtUtc, DateTime? HiddenAtUtc, IReadOnlyList<int> VariantIds)
+{
+    public IReadOnlyList<WebListingVariantDetails> Variants { get; init; } = [];
+}
+public sealed record WebListingVariantDetails(long ListingVariantId, int VariantId);
+public sealed record WebCatalogVariant(int Id, string Name, bool Available)
+{
+    public long? ListingVariantId { get; init; }
+}
 public sealed record WebCatalogProduct(long Id, string Slug, string Title, string? Description, long CategoryId,
     IReadOnlyList<WebCatalogVariant> Variants);
 public sealed record WebPublicationCandidate(int ProductId, string Name, IReadOnlyList<WebCatalogVariant> Variants);
