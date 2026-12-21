@@ -35,6 +35,9 @@ public interface IAppDbContext
     DbSet<WebGuestSession> WebGuestSessions { get; }
     DbSet<WebRequestKey> WebRequestKeys { get; }
     DbSet<WebCategory> WebCategories { get; }
+    DbSet<WebCart> WebCarts { get; }
+    DbSet<WebCartItem> WebCartItems { get; }
+    DbSet<WebFavorite> WebFavorites { get; }
     DbSet<WebListing> WebListings { get; }
     DbSet<WebListingVariant> WebListingVariants { get; }
     DbSet<WebMedia> WebMedia { get; }

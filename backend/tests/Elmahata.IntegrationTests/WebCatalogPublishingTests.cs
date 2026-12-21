@@ -21,7 +21,7 @@ using Shouldly;
 namespace Elmahata.IntegrationTests;
 
 [Collection(DatabaseTestGroup.Name)]
-public sealed class WebCatalogPublishingTests(ApiFactory factory) : AccessTest(factory)
+public sealed partial class WebCatalogPublishingTests(ApiFactory factory) : AccessTest(factory)
 {
     private const string AdminCategories = "/api/v1/web-admin/categories";
     private const string AdminProducts = "/api/v1/web-admin/products";
