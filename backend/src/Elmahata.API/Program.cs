@@ -88,6 +88,8 @@ builder.Services.AddScoped<WebRequestReplay>();
 builder.Services.AddScoped<CustomerAccounts>();
 builder.Services.AddScoped<CustomerSessions>();
 builder.Services.AddScoped<CustomerAddresses>();
+builder.Services.AddScoped<WebDashboard>();
+builder.Services.AddScoped<WebStaffDirectory>();
 builder.Services.AddSingleton<ICustomerGoogleVerifier, GoogleCustomerVerifier>();
 builder.Services.AddHttpClient<ICustomerProofDelivery, CustomerProofDelivery>(client =>
     client.Timeout = TimeSpan.FromSeconds(10))
