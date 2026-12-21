@@ -113,6 +113,8 @@ public interface IAppDbContext
     DbSet<CustomerAccount> CustomerAccounts { get; }
 
     DbSet<CustomerPasswordReset> CustomerPasswordResets { get; }
+    DbSet<CustomerSignup> CustomerSignups { get; }
+    DbSet<WebAddress> WebAddresses { get; }
 
     DbSet<Terminal> Terminals { get; }
 

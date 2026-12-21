@@ -123,6 +123,8 @@ public sealed class AppDbContext : DbContext, IAppDbContext
     public DbSet<CustomerAccount> CustomerAccounts => Set<CustomerAccount>();
 
     public DbSet<CustomerPasswordReset> CustomerPasswordResets => Set<CustomerPasswordReset>();
+    public DbSet<CustomerSignup> CustomerSignups => Set<CustomerSignup>();
+    public DbSet<WebAddress> WebAddresses => Set<WebAddress>();
 
     public DbSet<Terminal> Terminals => Set<Terminal>();
 

@@ -1,0 +1,63 @@
+using Elmahata.Application.WebStore;
+using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Protocols;
+using Microsoft.IdentityModel.Protocols.OpenIdConnect;
+using Microsoft.IdentityModel.Tokens;
+
+namespace Elmahata.API.Security;
+
+internal sealed class GoogleCustomerVerifier(IConfiguration settings) : ICustomerGoogleVerifier
+{
+    private readonly ConfigurationManager<OpenIdConnectConfiguration> _metadata = new(
+        "https://accounts.google.com/.well-known/openid-configuration", new OpenIdConnectConfigurationRetriever());
+
+    public async Task<CustomerGoogleIdentity?> VerifyAsync(string token, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(settings["WebGoogle:ClientId"]) || token is not { Length: > 0 and <= 8192 })
+        {
+            return null;
+        }
+
+        OpenIdConnectConfiguration configuration;
+        try
+        {
+            configuration = await _metadata.GetConfigurationAsync(cancellationToken);
+        }
+        catch (InvalidOperationException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return null;
+        }
+
+        var validator = new JsonWebTokenHandler();
+        var result = await validator.ValidateTokenAsync(token, new TokenValidationParameters
+        {
+            RequireSignedTokens = true,
+            RequireExpirationTime = true,
+            ValidateLifetime = true,
+            ValidateAudience = true,
+            ValidIssuers = ["https://accounts.google.com", "accounts.google.com"],
+            ValidAudience = settings["WebGoogle:ClientId"],
+            ValidAlgorithms = [SecurityAlgorithms.RsaSha256],
+            IssuerSigningKeys = configuration.SigningKeys,
+            ValidateIssuerSigningKey = true,
+            ClockSkew = TimeSpan.FromMinutes(1),
+        });
+
+        if (result.Exception is SecurityTokenSignatureKeyNotFoundException)
+        {
+            _metadata.RequestRefresh();
+        }
+
+        if (!result.IsValid || result.ClaimsIdentity is not { } identity ||
+            !string.Equals(identity.FindFirst("email_verified")?.Value, "true", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var subject = identity.FindFirst("sub")?.Value;
+        var email = identity.FindFirst("email")?.Value;
+        return subject is { Length: > 0 and <= 100 } && email is { Length: > 0 and <= 256 }
+            ? new CustomerGoogleIdentity(subject, email)
+            : null;
+    }
+}
