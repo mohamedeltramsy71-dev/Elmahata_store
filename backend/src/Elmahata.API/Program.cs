@@ -93,6 +93,8 @@ builder.Services.AddScoped<WebStaffDirectory>();
 builder.Services.AddScoped<WebCatalogScope>();
 builder.Services.AddScoped<WebCatalogCategories>();
 builder.Services.AddScoped<WebCatalogListings>();
+builder.Services.AddScoped<WebProductImages>();
+builder.Services.AddScoped<WebPaymentProofMedia>();
 builder.Services.AddSingleton<ICustomerGoogleVerifier, GoogleCustomerVerifier>();
 builder.Services.AddHttpClient<ICustomerProofDelivery, CustomerProofDelivery>(client =>
     client.Timeout = TimeSpan.FromSeconds(10))

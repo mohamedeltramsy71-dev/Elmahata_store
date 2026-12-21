@@ -37,6 +37,10 @@ public interface IAppDbContext
     DbSet<WebCategory> WebCategories { get; }
     DbSet<WebListing> WebListings { get; }
     DbSet<WebListingVariant> WebListingVariants { get; }
+    DbSet<WebMedia> WebMedia { get; }
+    DbSet<WebProductImage> WebProductImages { get; }
+    DbSet<WebCatalogImageContent> WebCatalogImageContents { get; }
+    DbSet<WebPaymentProofContent> WebPaymentProofContents { get; }
 
     DbSet<ServiceCompany> ServiceProviders { get; }
     DbSet<ServiceMachine> ServiceMachines { get; }

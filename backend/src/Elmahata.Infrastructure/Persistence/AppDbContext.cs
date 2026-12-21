@@ -47,6 +47,10 @@ public sealed class AppDbContext : DbContext, IAppDbContext
     public DbSet<WebCategory> WebCategories => Set<WebCategory>();
     public DbSet<WebListing> WebListings => Set<WebListing>();
     public DbSet<WebListingVariant> WebListingVariants => Set<WebListingVariant>();
+    public DbSet<WebMedia> WebMedia => Set<WebMedia>();
+    public DbSet<WebProductImage> WebProductImages => Set<WebProductImage>();
+    public DbSet<WebCatalogImageContent> WebCatalogImageContents => Set<WebCatalogImageContent>();
+    public DbSet<WebPaymentProofContent> WebPaymentProofContents => Set<WebPaymentProofContent>();
 
     public DbSet<ServiceCompany> ServiceProviders => Set<ServiceCompany>();
     public DbSet<ServiceMachine> ServiceMachines => Set<ServiceMachine>();
@@ -283,6 +287,14 @@ public sealed class AppDbContext : DbContext, IAppDbContext
             row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
         modelBuilder.Entity<WebListingVariant>().HasQueryFilter(
             row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
+        modelBuilder.Entity<WebMedia>().HasQueryFilter(
+            row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
+        modelBuilder.Entity<WebProductImage>().HasQueryFilter(
+            row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
+        modelBuilder.Entity<WebCatalogImageContent>().HasQueryFilter(
+            row => HasAllBranchAccess || (CurrentBranchId != null && row.Media.BranchId == CurrentBranchId));
+        modelBuilder.Entity<WebPaymentProofContent>().HasQueryFilter(
+            row => HasAllBranchAccess || (CurrentBranchId != null && row.Media.BranchId == CurrentBranchId));
     }
 
     private void ApplyServiceProviderFilters(ModelBuilder modelBuilder)

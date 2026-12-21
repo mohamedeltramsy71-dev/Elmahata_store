@@ -6174,6 +6174,20 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                     b.ToTable("Terminals");
                 });
 
+            modelBuilder.Entity("Elmahata.Domain.WebStore.WebCatalogImageContent", b =>
+                {
+                    b.Property<long>("MediaId")
+                        .HasColumnType("bigint");
+
+                    b.Property<byte[]>("Bytes")
+                        .IsRequired()
+                        .HasColumnType("varbinary(max)");
+
+                    b.HasKey("MediaId");
+
+                    b.ToTable("WebCatalogImageContents");
+                });
+
             modelBuilder.Entity("Elmahata.Domain.WebStore.WebCategory", b =>
                 {
                     b.Property<long>("Id")
@@ -6293,8 +6307,6 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasAlternateKey("BranchId", "Id");
-
                     b.HasIndex("SessionHash")
                         .IsUnique();
 
@@ -6392,6 +6404,121 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                         .IsUnique();
 
                     b.ToTable("WebListingVariants");
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.WebStore.WebMedia", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("ContentType")
+                        .IsRequired()
+                        .HasMaxLength(40)
+                        .HasColumnType("nvarchar(40)");
+
+                    b.Property<Guid>("ObjectKey")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<int?>("OwnerAccountId")
+                        .HasColumnType("int");
+
+                    b.Property<long?>("OwnerSessionId")
+                        .HasColumnType("bigint");
+
+                    b.Property<byte>("Purpose")
+                        .HasColumnType("tinyint");
+
+                    b.Property<int>("SizeBytes")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("UploadedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ObjectKey")
+                        .IsUnique();
+
+                    b.HasIndex("OwnerAccountId");
+
+                    b.HasIndex("BranchId", "OwnerSessionId");
+
+                    b.ToTable("WebMedia", t =>
+                        {
+                            t.HasCheckConstraint("CK_WebMedia_Owner", "([Purpose] = 1 AND [OwnerAccountId] IS NULL AND [OwnerSessionId] IS NULL)\nOR ([Purpose] = 2 AND (\n    ([OwnerAccountId] IS NOT NULL AND [OwnerSessionId] IS NULL)\n    OR ([OwnerAccountId] IS NULL AND [OwnerSessionId] IS NOT NULL)))");
+
+                            t.HasCheckConstraint("CK_WebMedia_Size", "[SizeBytes] BETWEEN 1 AND 5242880");
+                        });
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.WebStore.WebPaymentProofContent", b =>
+                {
+                    b.Property<long>("MediaId")
+                        .HasColumnType("bigint");
+
+                    b.Property<byte[]>("Bytes")
+                        .IsRequired()
+                        .HasColumnType("varbinary(max)");
+
+                    b.HasKey("MediaId");
+
+                    b.ToTable("WebPaymentProofContents");
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.WebStore.WebProductImage", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("AltText")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<int>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("IsCover")
+                        .HasColumnType("bit");
+
+                    b.Property<long>("ListingId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long?>("ListingVariantId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("MediaId")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasAlternateKey("BranchId", "Id");
+
+                    b.HasIndex("MediaId")
+                        .IsUnique();
+
+                    b.HasIndex("BranchId", "ListingId")
+                        .IsUnique()
+                        .HasFilter("[IsCover] = 1 AND [ListingVariantId] IS NULL");
+
+                    b.HasIndex("BranchId", "MediaId");
+
+                    b.HasIndex("BranchId", "ListingId", "ListingVariantId")
+                        .IsUnique()
+                        .HasFilter("[IsCover] = 1 AND [ListingVariantId] IS NOT NULL");
+
+                    b.ToTable("WebProductImages");
                 });
 
             modelBuilder.Entity("Elmahata.Domain.WebStore.WebRequestKey", b =>
@@ -8683,6 +8810,17 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                     b.Navigation("Branch");
                 });
 
+            modelBuilder.Entity("Elmahata.Domain.WebStore.WebCatalogImageContent", b =>
+                {
+                    b.HasOne("Elmahata.Domain.WebStore.WebMedia", "Media")
+                        .WithOne()
+                        .HasForeignKey("Elmahata.Domain.WebStore.WebCatalogImageContent", "MediaId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Media");
+                });
+
             modelBuilder.Entity("Elmahata.Domain.WebStore.WebCategory", b =>
                 {
                     b.HasOne("Elmahata.Domain.Branches.Branch", null)
@@ -8766,6 +8904,60 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                     b.Navigation("Listing");
 
                     b.Navigation("Variant");
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.WebStore.WebMedia", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Branches.Branch", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Customers.CustomerAccount", null)
+                        .WithMany()
+                        .HasForeignKey("OwnerAccountId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Elmahata.Domain.WebStore.WebGuestSession", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId", "OwnerSessionId")
+                        .HasPrincipalKey("BranchId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.WebStore.WebPaymentProofContent", b =>
+                {
+                    b.HasOne("Elmahata.Domain.WebStore.WebMedia", "Media")
+                        .WithOne()
+                        .HasForeignKey("Elmahata.Domain.WebStore.WebPaymentProofContent", "MediaId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Media");
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.WebStore.WebProductImage", b =>
+                {
+                    b.HasOne("Elmahata.Domain.WebStore.WebListing", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId", "ListingId")
+                        .HasPrincipalKey("BranchId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.WebStore.WebMedia", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId", "MediaId")
+                        .HasPrincipalKey("BranchId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.WebStore.WebListingVariant", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId", "ListingId", "ListingVariantId")
+                        .HasPrincipalKey("BranchId", "ListingId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("Elmahata.Domain.WebStore.WebRequestKey", b =>
