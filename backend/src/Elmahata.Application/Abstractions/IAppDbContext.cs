@@ -34,6 +34,9 @@ public interface IAppDbContext
     DbSet<WebDeliveryRoute> WebDeliveryRoutes { get; }
     DbSet<WebGuestSession> WebGuestSessions { get; }
     DbSet<WebRequestKey> WebRequestKeys { get; }
+    DbSet<WebCategory> WebCategories { get; }
+    DbSet<WebListing> WebListings { get; }
+    DbSet<WebListingVariant> WebListingVariants { get; }
 
     DbSet<ServiceCompany> ServiceProviders { get; }
     DbSet<ServiceMachine> ServiceMachines { get; }
