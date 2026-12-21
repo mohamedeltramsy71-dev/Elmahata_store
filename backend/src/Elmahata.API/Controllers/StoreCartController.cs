@@ -9,7 +9,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace Elmahata.API.Controllers;
 
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-public sealed class StoreCartController(WebStoreIdentity identity, WebCarts carts) : ApiControllerBase
+public sealed class StoreCartController(WebStoreIdentity identity, WebCarts carts, WebCheckout checkout) : ApiControllerBase
 {
     private const string Path = "~/api/v1/store/cart";
     private const string GuestCookie = "elmahata_store_guest";
@@ -92,6 +92,42 @@ public sealed class StoreCartController(WebStoreIdentity identity, WebCarts cart
 
         var result = await carts.MergeAsync(account.Value, Request.Cookies[GuestCookie], request, token);
         return result.IsSuccess ? result.Value : result.Error.ToResponse();
+    }
+
+    [AllowAnonymous]
+    [HttpPost("~/api/v1/store/checkout/quote")]
+    public async Task<ActionResult<WebCheckoutDetails>> Quote(WebCheckoutRequest request, CancellationToken token)
+    {
+        var owner = await OwnerAsync(createGuest: false, token);
+        if (owner.IsFailure)
+        {
+            return owner.Error.ToResponse();
+        }
+
+        var result = await checkout.QuoteAsync(owner.Value, request, token);
+        return result.IsSuccess ? result.Value : result.Error.ToResponse();
+    }
+
+    [AllowAnonymous]
+    [HttpPost("~/api/v1/store/checkout/quote/{id:guid}/validate")]
+    public async Task<ActionResult<WebCheckoutDetails>> ValidateQuote(Guid id, CancellationToken token)
+    {
+        var owner = await OwnerAsync(createGuest: false, token);
+        if (owner.IsFailure)
+        {
+            return owner.Error.ToResponse();
+        }
+
+        var result = await checkout.ValidateAsync(owner.Value, id, token);
+        return result.IsSuccess ? result.Value : result.Error.ToResponse();
+    }
+
+    [CustomerSessionRequired]
+    [HttpGet("~/api/v1/store/me/coupons")]
+    public async Task<ActionResult<IReadOnlyList<WebAssignedCoupon>>> Coupons(CancellationToken token)
+    {
+        var owner = await identity.ResolveCustomerAsync(CustomerSessionAuthentication.AccountId(User), token);
+        return owner.IsSuccess ? Ok(await checkout.AssignedCouponsAsync(owner.Value, token)) : owner.Error.ToResponse();
     }
 
     private async Task<Result<WebStoreAccess>> OwnerAsync(bool createGuest, CancellationToken token)

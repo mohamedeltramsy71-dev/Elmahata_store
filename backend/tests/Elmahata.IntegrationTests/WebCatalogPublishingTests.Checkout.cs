@@ -1,0 +1,93 @@
+using System.Net;
+using System.Net.Http.Json;
+using Elmahata.Application.WebStore;
+using Elmahata.Domain.Shipping;
+using Elmahata.Domain.WebStore;
+using Elmahata.Infrastructure.Persistence;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Shouldly;
+
+namespace Elmahata.IntegrationTests;
+
+public sealed partial class WebCatalogPublishingTests
+{
+    [Fact]
+    public async Task Checkout_quote_uses_server_rate_and_rejects_foreign_and_stale_quotes()
+    {
+        await SeedAsync();
+        var staff = await ReadyOwnerAsync();
+        var (_, variant, stockVariant) = await ArrangeCartListingAsync();
+        await using var scope = CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var branch = await db.Branches.SingleAsync(row => row.IsMain, Token);
+        var governorate = await db.Governorates.FirstAsync(row => row.IsActive, Token);
+        var company = new ShippingCompany { Name = "Checkout carrier", NormalizedName = "CHECKOUT CARRIER" };
+        db.ShippingCompanies.Add(company);
+        await db.SaveChangesAsync(Token);
+        var now = Factory.Clock.UtcNow;
+        var rate = new ShippingRate
+        {
+            CompanyId = company.Id, GovernorateId = governorate.Id, Amount = 25m, CreatedById = staff.Id,
+            CreatedAtUtc = now, EffectiveFromUtc = now,
+        };
+        db.ShippingRates.Add(rate);
+        await db.SaveChangesAsync(Token);
+        using var guest = Factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false });
+        using var opened = await guest.GetAsync(CartRoute, Token);
+        guest.DefaultRequestHeaders.Add("Cookie", opened.Headers.GetValues("Set-Cookie")
+            .Single(value => value.StartsWith("elmahata_store_guest=")).Split(';')[0]);
+        guest.DefaultRequestHeaders.Add("X-Client-Type", "web");
+        using var added = await guest.PutAsJsonAsync(CartRoute + $"/items/{variant}", new { quantity = 1 }, Token);
+        added.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var cart = (await added.Content.ReadFromJsonAsync<WebCartDetails>(Token))!;
+        const string route = "/api/v1/store/checkout/quote";
+        var address = new { recipientName = "Recipient", phone = "01012345678", whatsApp = "01012345678",
+            governorateId = governorate.Id, city = "City", address = "Street" };
+        using var noRoute = await guest.PostAsJsonAsync(route, new { cartVersion = cart.Version, address }, Token);
+        noRoute.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        db.WebDeliveryRoutes.Add(new WebDeliveryRoute
+        {
+            BranchId = branch.Id, GovernorateId = governorate.Id, CompanyId = company.Id, IsActive = true,
+        });
+        await db.SaveChangesAsync(Token);
+        using var denied = await guest.PostAsJsonAsync(route, new { cartVersion = cart.Version, address, couponCode = "guest" }, Token);
+        denied.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+
+        using var response = await guest.PostAsJsonAsync(route, new { cartVersion = cart.Version, address }, Token);
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var quote = (await response.Content.ReadFromJsonAsync<WebCheckoutDetails>(Token))!;
+        quote.Shipping.RateId.ShouldBe(rate.Id);
+        quote.Shipping.Fee.ShouldBe(25m);
+        quote.Total.ShouldBe(45m);
+        var validation = route + $"/{quote.Id}/validate";
+        using var valid = await guest.PostAsync(validation, null, Token);
+        valid.StatusCode.ShouldBe(HttpStatusCode.OK);
+        using var other = Factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false });
+        using var otherSession = await other.GetAsync(CartRoute, Token);
+        other.DefaultRequestHeaders.Add("Cookie", otherSession.Headers.GetValues("Set-Cookie")
+            .Single(value => value.StartsWith("elmahata_store_guest=")).Split(';')[0]);
+        other.DefaultRequestHeaders.Add("X-Client-Type", "web");
+        using var foreign = await other.PostAsync(validation, null, Token);
+        foreign.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+
+        Factory.Clock.Advance(TimeSpan.FromMinutes(1));
+        rate.EffectiveToUtc = Factory.Clock.UtcNow;
+        await db.SaveChangesAsync(Token);
+        db.ShippingRates.Add(new ShippingRate
+        {
+            CompanyId = company.Id, GovernorateId = governorate.Id, Amount = 35m, CreatedById = staff.Id,
+            CreatedAtUtc = Factory.Clock.UtcNow, EffectiveFromUtc = Factory.Clock.UtcNow,
+        });
+        await db.SaveChangesAsync(Token);
+        using var stale = await guest.PostAsync(validation, null, Token);
+        stale.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        var stock = await db.StockLevels.IgnoreQueryFilters().SingleAsync(row => row.VariantId == stockVariant, Token);
+        stock.ReservedQuantity.ShouldBe(1);
+        using var removal = await guest.DeleteAsync(CartRoute + $"/items/{variant}", Token);
+        removal.StatusCode.ShouldBe(HttpStatusCode.NoContent);
+        using var staleCart = await guest.PostAsJsonAsync(route, new { cartVersion = cart.Version, address }, Token);
+        staleCart.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+    }
+}

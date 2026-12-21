@@ -196,7 +196,7 @@ public sealed class WebCarts(IAppDbContext db, IClock clock, WebBranchScope scop
     private IQueryable<WebCart> Active(int branch) =>
         db.WebCarts.Where(row => row.BranchId == branch && row.Status == WebCartStatus.Active).Include(row => row.Items);
 
-    private IQueryable<WebCart> Owned(WebStoreAccess owner) => owner.PrincipalKind == WebPrincipalKind.Customer
+    internal IQueryable<WebCart> Owned(WebStoreAccess owner) => owner.PrincipalKind == WebPrincipalKind.Customer
         ? Active(owner.BranchId).Where(row => row.AccountId == (int)owner.PrincipalKey)
         : Active(owner.BranchId).Where(row => row.GuestSessionId == owner.PrincipalKey);
 
@@ -245,7 +245,7 @@ public sealed class WebCarts(IAppDbContext db, IClock clock, WebBranchScope scop
         return new(cart.Id, cart.RowVersion, lines);
     }
 
-    private Task<Dictionary<long, Option>> OptionsAsync(int branch, long[] ids, CancellationToken token)
+    internal Task<Dictionary<long, Option>> OptionsAsync(int branch, long[] ids, CancellationToken token)
     {
         var options = from row in db.WebListingVariants.AsNoTracking()
                       join listing in catalog.PublishedListings(branch) on row.ListingId equals listing.Id
@@ -256,11 +256,11 @@ public sealed class WebCarts(IAppDbContext db, IClock clock, WebBranchScope scop
         return ids.Length == 0 ? Task.FromResult(new Dictionary<long, Option>()) : options.ToDictionaryAsync(row => row.Id, token);
     }
 
-    private Task<Dictionary<int, int>> AvailableAsync(int branch, IEnumerable<Option> options, CancellationToken token) =>
+    internal Task<Dictionary<int, int>> AvailableAsync(int branch, IEnumerable<Option> options, CancellationToken token) =>
         stock.AvailableAsync(branch, options.DistinctBy(row => row.VariantId)
             .ToDictionary(row => row.VariantId, row => row.SerialTracked), token);
 
-    private void EnsureAccess(WebStoreAccess owner)
+    internal void EnsureAccess(WebStoreAccess owner)
     {
         if (!ReferenceEquals(scope.Access, owner))
         {
@@ -281,5 +281,5 @@ public sealed class WebCarts(IAppDbContext db, IClock clock, WebBranchScope scop
         ? expected is null
         : expected is not null && current.AsSpan().SequenceEqual(expected);
 
-    private sealed record Option(long Id, long ListingId, string Title, int VariantId, string Name, bool SerialTracked);
+    internal sealed record Option(long Id, long ListingId, string Title, int VariantId, string Name, bool SerialTracked);
 }
