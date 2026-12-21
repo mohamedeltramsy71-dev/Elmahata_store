@@ -44,6 +44,9 @@ public sealed class AppDbContext : DbContext, IAppDbContext
     public DbSet<WebDeliveryRoute> WebDeliveryRoutes => Set<WebDeliveryRoute>();
     public DbSet<WebGuestSession> WebGuestSessions => Set<WebGuestSession>();
     public DbSet<WebRequestKey> WebRequestKeys => Set<WebRequestKey>();
+    public DbSet<WebCategory> WebCategories => Set<WebCategory>();
+    public DbSet<WebListing> WebListings => Set<WebListing>();
+    public DbSet<WebListingVariant> WebListingVariants => Set<WebListingVariant>();
 
     public DbSet<ServiceCompany> ServiceProviders => Set<ServiceCompany>();
     public DbSet<ServiceMachine> ServiceMachines => Set<ServiceMachine>();
@@ -273,6 +276,12 @@ public sealed class AppDbContext : DbContext, IAppDbContext
         modelBuilder.Entity<WebGuestSession>().HasQueryFilter(
             row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
         modelBuilder.Entity<WebRequestKey>().HasQueryFilter(
+            row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
+        modelBuilder.Entity<WebCategory>().HasQueryFilter(
+            row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
+        modelBuilder.Entity<WebListing>().HasQueryFilter(
+            row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
+        modelBuilder.Entity<WebListingVariant>().HasQueryFilter(
             row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
     }
 

@@ -40,4 +40,5 @@ public static class ActivityEntityTypes
     public const string CustomerPayment = "CustomerPayment";
     public const string SaleReturn = "SaleReturn";
     public const string Exchange = "Exchange";
+    public const string WebListing = "WebListing";
 }

@@ -90,6 +90,9 @@ builder.Services.AddScoped<CustomerSessions>();
 builder.Services.AddScoped<CustomerAddresses>();
 builder.Services.AddScoped<WebDashboard>();
 builder.Services.AddScoped<WebStaffDirectory>();
+builder.Services.AddScoped<WebCatalogScope>();
+builder.Services.AddScoped<WebCatalogCategories>();
+builder.Services.AddScoped<WebCatalogListings>();
 builder.Services.AddSingleton<ICustomerGoogleVerifier, GoogleCustomerVerifier>();
 builder.Services.AddHttpClient<ICustomerProofDelivery, CustomerProofDelivery>(client =>
     client.Timeout = TimeSpan.FromSeconds(10))

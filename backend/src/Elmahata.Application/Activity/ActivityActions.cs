@@ -126,4 +126,6 @@ public static class ActivityActions
     public const string SaleReturnPosted = "SaleReturn.Posted";
     public const string ExchangePosted = "Exchange.Posted";
     public const string SaleInvoiceCancelled = "SaleInvoice.Cancelled";
+    public const string WebListingPublished = "WebListing.Published";
+    public const string WebListingHidden = "WebListing.Hidden";
 }

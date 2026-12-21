@@ -6174,6 +6174,52 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                     b.ToTable("Terminals");
                 });
 
+            modelBuilder.Entity("Elmahata.Domain.WebStore.WebCategory", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(150)
+                        .HasColumnType("nvarchar(150)");
+
+                    b.Property<long?>("ParentId")
+                        .HasColumnType("bigint");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<string>("Slug")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("nvarchar(120)");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BranchId", "ParentId");
+
+                    b.HasIndex("BranchId", "Slug")
+                        .IsUnique();
+
+                    b.ToTable("WebCategories");
+                });
+
             modelBuilder.Entity("Elmahata.Domain.WebStore.WebDeliveryRoute", b =>
                 {
                     b.Property<long>("Id")
@@ -6253,6 +6299,99 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                         .IsUnique();
 
                     b.ToTable("WebGuestSessions");
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.WebStore.WebListing", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<long>("CategoryId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<DateTime?>("HiddenAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("ProductId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("PublishedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<string>("Slug")
+                        .IsRequired()
+                        .HasMaxLength(120)
+                        .HasColumnType("nvarchar(120)");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProductId");
+
+                    b.HasIndex("BranchId", "CategoryId");
+
+                    b.HasIndex("BranchId", "ProductId")
+                        .IsUnique();
+
+                    b.HasIndex("BranchId", "Slug")
+                        .IsUnique();
+
+                    b.ToTable("WebListings");
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.WebStore.WebListingVariant", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("IsVisible")
+                        .HasColumnType("bit");
+
+                    b.Property<long>("ListingId")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("SortOrder")
+                        .HasColumnType("int");
+
+                    b.Property<int>("VariantId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasAlternateKey("BranchId", "Id");
+
+                    b.HasIndex("VariantId");
+
+                    b.HasIndex("BranchId", "ListingId", "VariantId")
+                        .IsUnique();
+
+                    b.ToTable("WebListingVariants");
                 });
 
             modelBuilder.Entity("Elmahata.Domain.WebStore.WebRequestKey", b =>
@@ -8544,6 +8683,21 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                     b.Navigation("Branch");
                 });
 
+            modelBuilder.Entity("Elmahata.Domain.WebStore.WebCategory", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Branches.Branch", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.WebStore.WebCategory", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId", "ParentId")
+                        .HasPrincipalKey("BranchId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+                });
+
             modelBuilder.Entity("Elmahata.Domain.WebStore.WebDeliveryRoute", b =>
                 {
                     b.HasOne("Elmahata.Domain.WebStore.WebStoreSettings", null)
@@ -8572,6 +8726,46 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                         .HasForeignKey("BranchId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.WebStore.WebListing", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Catalog.Product", "Product")
+                        .WithMany()
+                        .HasForeignKey("ProductId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.WebStore.WebCategory", "Category")
+                        .WithMany()
+                        .HasForeignKey("BranchId", "CategoryId")
+                        .HasPrincipalKey("BranchId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Category");
+
+                    b.Navigation("Product");
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.WebStore.WebListingVariant", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Catalog.ProductVariant", "Variant")
+                        .WithMany()
+                        .HasForeignKey("VariantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.WebStore.WebListing", "Listing")
+                        .WithMany("Variants")
+                        .HasForeignKey("BranchId", "ListingId")
+                        .HasPrincipalKey("BranchId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Listing");
+
+                    b.Navigation("Variant");
                 });
 
             modelBuilder.Entity("Elmahata.Domain.WebStore.WebRequestKey", b =>
@@ -8680,6 +8874,11 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                     b.Navigation("BranchBalances");
 
                     b.Navigation("Identity");
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.WebStore.WebListing", b =>
+                {
+                    b.Navigation("Variants");
                 });
 #pragma warning restore 612, 618
         }
