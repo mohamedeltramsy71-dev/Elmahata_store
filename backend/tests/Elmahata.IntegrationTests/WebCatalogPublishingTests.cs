@@ -8,6 +8,7 @@ using Elmahata.Domain.Branches;
 using Elmahata.Domain.Catalog;
 using Elmahata.Domain.Identity;
 using Elmahata.Domain.Inventory;
+using Elmahata.Domain.Promotions;
 using Elmahata.Domain.Purchasing;
 using Elmahata.Domain.Suppliers;
 using Elmahata.Domain.WebStore;
@@ -25,6 +26,7 @@ public sealed class WebCatalogPublishingTests(ApiFactory factory) : AccessTest(f
     private const string AdminCategories = "/api/v1/web-admin/categories";
     private const string AdminProducts = "/api/v1/web-admin/products";
     private const string PublicProducts = "/api/v1/store/products";
+    private const string PublicSuggestions = "/api/v1/store/suggestions";
     private const string Png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/lK3Z1wAAAABJRU5ErkJggg==";
 
     [Fact]
@@ -148,6 +150,113 @@ public sealed class WebCatalogPublishingTests(ApiFactory factory) : AccessTest(f
         wrongBranch.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
         using var correctBranch = await admin.PostAsJsonAsync(AdminCategories + $"?branchId={branch}", Category("allowed"), Token);
         correctBranch.StatusCode.ShouldBe(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task Discovery_uses_public_web_prices_and_stable_arabic_results()
+    {
+        await SeedAsync();
+        var owner = await ReadyOwnerAsync();
+        var (product, variant, _, _) = await ArrangeProductAsync();
+        var (relatedProduct, relatedVariant, brand) = await ArrangeDiscoveryAsync(owner.Id, product, variant);
+        using var admin = Factory.CreateClient();
+        using var shopper = Factory.CreateClient();
+        await UseTokenAsync(admin, owner);
+        var category = await CreateCategoryAsync(admin, "phones");
+        var first = await CreatePublishedAsync(admin, new()
+        {
+            ProductId = product, CategoryId = category.Id, Slug = "iphone", Title = "أيفون برو",
+            FeaturedRank = 2, VariantIds = [variant],
+        });
+        var similar = await CreatePublishedAsync(admin, new()
+        {
+            ProductId = relatedProduct, CategoryId = category.Id, Slug = "charger", Title = "شاحن سريع",
+            FeaturedRank = 1, VariantIds = [relatedVariant],
+        });
+
+        var typo = Uri.EscapeDataString("ايفنو");
+        var suggestions = (await shopper.GetFromJsonAsync<WebCatalogSuggestions>(PublicSuggestions + $"?q={typo}", Token))!;
+        suggestions.Search.Single().ListingId.ShouldBe(first.Id);
+        var prefix = Uri.EscapeDataString("ايف");
+        var matches = (await shopper.GetFromJsonAsync<PagedResult<WebCatalogProduct>>(
+            PublicProducts + $"?q={prefix}&brandId={brand}&categoryId={category.Id}&maxPrice=16", Token))!;
+        matches.Items.Single().FromPrice.ShouldBe(15m);
+
+        using var response = await shopper.GetAsync(PublicProducts + "/iphone", Token);
+        response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var payload = await response.Content.ReadAsStringAsync(Token);
+        payload.Contains("cost", StringComparison.OrdinalIgnoreCase).ShouldBeFalse();
+        payload.Contains("minimum", StringComparison.OrdinalIgnoreCase).ShouldBeFalse();
+        var detail = (await response.Content.ReadFromJsonAsync<WebCatalogProductDetail>(Token))!;
+        detail.Product.Variants.Single().BasePrice.ShouldBe(24m);
+        detail.Product.Variants.Single().UnitPrice.ShouldBe(15m);
+        detail.Images.Single().ListingVariantId.ShouldBe(detail.Product.Variants.Single().ListingVariantId);
+
+        var featured = (await shopper.GetFromJsonAsync<PagedResult<WebCatalogProduct>>(
+            PublicProducts + "?sort=Featured&pageSize=1", Token))!;
+        featured.Items.Single().Id.ShouldBe(similar.Id);
+        var byPrice = (await shopper.GetFromJsonAsync<PagedResult<WebCatalogProduct>>(
+            PublicProducts + "?sort=PriceAscending&pageSize=1", Token))!;
+        byPrice.Items.Single().Id.ShouldBe(first.Id);
+        var related = (await shopper.GetFromJsonAsync<WebCatalogSuggestions>(PublicSuggestions + $"?listingId={first.Id}", Token))!;
+        related.Related.Single().Id.ShouldBe(similar.Id);
+        var excluded = (await shopper.GetFromJsonAsync<WebCatalogSuggestions>(
+            PublicSuggestions + $"?listingId={first.Id}&excludeListingIds={similar.Id}", Token))!;
+        excluded.Related.ShouldBeEmpty();
+
+        Factory.Clock.Advance(TimeSpan.FromMinutes(31));
+        var expired = (await shopper.GetFromJsonAsync<WebCatalogProductDetail>(PublicProducts + "/iphone", Token))!;
+        expired.Product.Variants.Single().UnitPrice.ShouldBe(24m);
+    }
+
+    private async Task<(int Product, int Variant, int Brand)> ArrangeDiscoveryAsync(int actor, int product, int variant)
+    {
+        await using var scope = CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var branch = await db.Branches.SingleAsync(row => row.IsMain, Token);
+        var supplier = await db.Suppliers.SingleAsync(Token);
+        var current = await db.Products.SingleAsync(row => row.Id == product, Token);
+        var currentVariant = await db.ProductVariants.SingleAsync(row => row.Id == variant, Token);
+        var brand = new Brand { Name = "Test brand" };
+        var similar = new Product { Name = "Charger", SearchText = "charger", Brand = brand };
+        current.Brand = brand;
+        currentVariant.WebPrice = 24m;
+        db.Add(similar);
+        await db.SaveChangesAsync(Token);
+        var extra = Variant(similar.Id, "charger");
+        db.Add(extra);
+        await db.SaveChangesAsync(Token);
+        var now = Factory.Clock.UtcNow;
+        var purchase = new PurchaseInvoice
+        {
+            Number = "C3-02", BranchId = branch.Id, SupplierId = supplier.Id, InvoiceDateUtc = now, Total = 20m,
+        };
+        purchase.Lines.Add(Line(extra.Id, StockLocation.Goods));
+        db.AddRange(purchase, new StockLevel { BranchId = branch.Id, VariantId = extra.Id, Quantity = 2, UpdatedAtUtc = now });
+        db.PromotionTargets.Add(new()
+        {
+            VariantId = variant, Mode = OfferPriceMode.FixedPrice, Value = 15m,
+            Version = new()
+            {
+                Promotion = new() { Channel = PromotionChannel.Web, BranchId = branch.Id, Kind = PromotionKind.Product, Status = CampaignStatus.Enabled },
+                VersionNo = 1, Name = "Web public price", StartsAtUtc = now, EndsAtUtc = now.AddMinutes(30),
+                CreatedAtUtc = now, CreatedById = actor, PublishedAtUtc = now, DisplayPeriod = PromotionDisplayPeriod.Custom,
+            },
+        });
+        await db.SaveChangesAsync(Token);
+        return (similar.Id, extra.Id, brand.Id);
+    }
+
+    private static async Task<WebListingDetails> CreatePublishedAsync(HttpClient client, WebListingRequest request)
+    {
+        using var draft = await client.PostAsJsonAsync(AdminProducts, request, Token);
+        draft.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var listing = (await draft.Content.ReadFromJsonAsync<WebListingDetails>(Token))!;
+        using var upload = await UploadAsync(client, listing.Id, listing.Variants.Single().ListingVariantId, Convert.FromBase64String(Png));
+        upload.StatusCode.ShouldBe(HttpStatusCode.OK);
+        using var published = await client.PostAsync(AdminProducts + $"/{listing.Id}/publish", null, Token);
+        published.StatusCode.ShouldBe(HttpStatusCode.NoContent);
+        return listing;
     }
 
     private async Task<(int Product, int Available, int Unavailable, int Unpurchased)> ArrangeProductAsync()

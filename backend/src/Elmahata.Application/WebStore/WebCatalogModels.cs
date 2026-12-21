@@ -31,11 +31,14 @@ public sealed class WebListingRequest
     [MaxLength(1000, ErrorMessage = ValidationMessages.MaxLength)]
     public string? Description { get; init; }
 
+    [Range(1, int.MaxValue, ErrorMessage = ValidationMessages.Range)]
+    public int? FeaturedRank { get; init; }
+
     [Required(ErrorMessage = ValidationMessages.Required)]
     public IReadOnlyList<int> VariantIds { get; init; } = [];
 }
 
-public sealed class WebCatalogPage
+public class WebCatalogPage
 {
     [Range(1, 1_000_000, ErrorMessage = ValidationMessages.Range)]
     public int Page { get; init; } = 1;
@@ -51,12 +54,22 @@ public sealed record WebListingDetails(long Id, int ProductId, long CategoryId, 
     string? Description, DateTime? PublishedAtUtc, DateTime? HiddenAtUtc, IReadOnlyList<int> VariantIds)
 {
     public IReadOnlyList<WebListingVariantDetails> Variants { get; init; } = [];
+    public int? FeaturedRank { get; init; }
 }
 public sealed record WebListingVariantDetails(long ListingVariantId, int VariantId);
 public sealed record WebCatalogVariant(int Id, string Name, bool Available)
 {
     public long? ListingVariantId { get; init; }
+    public decimal? BasePrice { get; init; }
+    public decimal? UnitPrice { get; init; }
+    public IReadOnlyList<WebCatalogAttribute> Attributes { get; init; } = [];
 }
 public sealed record WebCatalogProduct(long Id, string Slug, string Title, string? Description, long CategoryId,
-    IReadOnlyList<WebCatalogVariant> Variants);
+    IReadOnlyList<WebCatalogVariant> Variants)
+{
+    public int? BrandId { get; init; }
+    public string? BrandName { get; init; }
+    public decimal? FromPrice { get; init; }
+    public long? CoverImageId { get; init; }
+}
 public sealed record WebPublicationCandidate(int ProductId, string Name, IReadOnlyList<WebCatalogVariant> Variants);

@@ -6331,6 +6331,9 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                         .HasMaxLength(1000)
                         .HasColumnType("nvarchar(1000)");
 
+                    b.Property<int?>("FeaturedRank")
+                        .HasColumnType("int");
+
                     b.Property<DateTime?>("HiddenAtUtc")
                         .HasColumnType("datetime2");
 

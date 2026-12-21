@@ -26,6 +26,7 @@ public sealed class WebListing : IBranchOwned
     public string Slug { get; set; } = string.Empty;
     public string Title { get; set; } = string.Empty;
     public string? Description { get; set; }
+    public int? FeaturedRank { get; set; }
     public DateTime? PublishedAtUtc { get; set; }
     public DateTime? HiddenAtUtc { get; set; }
     public byte[] RowVersion { get; set; } = [];
