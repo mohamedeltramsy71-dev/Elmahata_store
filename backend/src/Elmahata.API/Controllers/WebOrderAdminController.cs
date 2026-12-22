@@ -7,7 +7,8 @@ using Microsoft.AspNetCore.Mvc;
 namespace Elmahata.API.Controllers;
 
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-public sealed class WebOrderAdminController(WebCatalogScope scope, WebOrderLifecycle lifecycle, WebOrderFulfillment fulfillment) : ApiControllerBase
+public sealed class WebOrderAdminController(WebCatalogScope scope, WebOrderLifecycle lifecycle,
+    WebOrderFulfillment fulfillment, WebDeliveredReturns returns) : ApiControllerBase
 {
     private const string Path = "~/api/v1/web-admin/orders";
 
@@ -52,6 +53,29 @@ public sealed class WebOrderAdminController(WebCatalogScope scope, WebOrderLifec
         if (branch.IsFailure) return branch.Error.ToResponse();
         var result = await fulfillment.ConfirmAsync(branch.Value, id, request, token);
         return result.IsSuccess ? result.Value : result.Error.ToResponse();
+    }
+
+    [HttpGet(Path + "/{id:long}/returns")]
+    [HasPermission("WebReturns.View")]
+    public async Task<ActionResult<IReadOnlyList<WebReturnDetails>>> Returns(long id, [FromQuery] int? branchId,
+        [FromQuery] long? afterId, CancellationToken token)
+    {
+        var branch = await scope.AdminAsync(branchId, token);
+        if (branch.IsFailure) return branch.Error.ToResponse();
+        var result = await returns.ListAsync(branch.Value, id, afterId, token);
+        return result.IsSuccess ? Ok(result.Value) : result.Error.ToResponse();
+    }
+
+    [HttpPost(Path + "/{id:long}/returns")]
+    [HasPermission("WebReturns.Create")]
+    [Idempotent]
+    public async Task<ActionResult<WebReturnDetails>> PostReturn(long id, PostWebReturnRequest request,
+        [FromQuery] int? branchId, CancellationToken token)
+    {
+        var branch = await scope.AdminAsync(branchId, token);
+        if (branch.IsFailure) return branch.Error.ToResponse();
+        var result = await returns.PostAsync(branch.Value, id, request, token);
+        return result.IsSuccess ? Ok(result.Value) : result.Error.ToResponse();
     }
 
     [HttpPost(Path + "/{id:long}/reject")]

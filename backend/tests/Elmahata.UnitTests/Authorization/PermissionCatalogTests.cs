@@ -20,7 +20,9 @@ public class PermissionCatalogTests
         var all = PermissionCatalog.All;
 
         all.Count(permission => permission.Scope == PermissionScope.Desktop).ShouldBe(153);
-        all.Count(permission => permission.Scope == PermissionScope.Web).ShouldBe(44);
+        all.Count(permission => permission.Scope == PermissionScope.Web).ShouldBe(46);
+        all.ShouldContain(permission => permission.Scope == PermissionScope.Web && permission.Code == "WebReturns.View");
+        all.ShouldContain(permission => permission.Scope == PermissionScope.Web && permission.Code == "WebReturns.Create");
     }
 
     [Fact]

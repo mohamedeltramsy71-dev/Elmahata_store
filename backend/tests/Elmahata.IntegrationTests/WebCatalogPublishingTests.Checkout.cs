@@ -535,7 +535,7 @@ public sealed partial class WebCatalogPublishingTests
         cashierRow.OpenBalance.ShouldBe(0m);
 
         async Task<(WebOrderDetails Order, SaleShipment Shipment, long OrderId)> FulfillForClosureAsync(string key, decimal prepaid,
-            long? productUnitId = null)
+            long[]? productUnitIds = null)
         {
             var placed = await SubmitAgainAsync(key);
             var id = await db.WebOrders.IgnoreQueryFilters().Where(row => row.PublicId == placed.Id)
@@ -552,10 +552,10 @@ public sealed partial class WebCatalogPublishingTests
             }
 
             IReadOnlyList<WebFulfillmentSelection> serials = [];
-            if (productUnitId is long unitId)
+            if (productUnitIds is { Length: > 0 })
             {
                 var lines = await admin.GetFromJsonAsync<WebFulfillmentLineDetails[]>($"/api/v1/web-admin/orders/{id}/fulfillment-lines", OrderJson, Token);
-                serials = [new() { PriceLineId = lines!.Single().PriceLineId, ProductUnitIds = [unitId] }];
+                serials = [new() { PriceLineId = lines!.Single().PriceLineId, ProductUnitIds = productUnitIds }];
             }
             SetAdminKey($"{key}-fulfill");
             using var response = await admin.PostAsJsonAsync($"/api/v1/web-admin/orders/{id}/confirm",
@@ -602,7 +602,7 @@ public sealed partial class WebCatalogPublishingTests
         };
         db.ProductUnits.Add(piece);
         await db.SaveChangesAsync(Token);
-        var refusedOrder = await FulfillForClosureAsync("refuse-web-shipment", 35m, piece.Id);
+        var refusedOrder = await FulfillForClosureAsync("refuse-web-shipment", 35m, [piece.Id]);
         var beforeRefusal = await GoodsAsync();
         var refusedId = refusedOrder.Shipment.Id;
         SetAdminKey("dispatch-for-refusal");
@@ -655,5 +655,109 @@ public sealed partial class WebCatalogPublishingTests
         var refusal = await db.ShipmentReturns.IgnoreQueryFilters().SingleAsync(row => row.ShippingOrderId == refusedId, Token);
         refusal.WebCorrectionKey.ShouldBe($"web-shipment-return:{refusedId}");
         (await db.WebRefundDues.IgnoreQueryFilters().CountAsync(row => row.OrderId == refusedOrder.OrderId, Token)).ShouldBe(1);
+
+        await db.Products.Where(row => row.Id == productId)
+            .ExecuteUpdateAsync(set => set.SetProperty(row => row.ReturnAllowed, true).SetProperty(row => row.ReturnDays, 7), Token);
+        var firstPiece = new ProductUnit
+        {
+            BranchId = branch.Id, VariantId = stockVariant, Location = StockLocation.Goods, Status = ProductUnitStatus.InStock,
+            Condition = ProductUnitCondition.New, Serial1 = "WEB-DELIVERED-1", Serial2 = "WEB-DELIVERED-2", UnitCost = 8m,
+        };
+        var secondPiece = new ProductUnit
+        {
+            BranchId = branch.Id, VariantId = stockVariant, Location = StockLocation.Goods, Status = ProductUnitStatus.InStock,
+            Condition = ProductUnitCondition.New, Serial1 = "WEB-DELIVERED-3", Serial2 = "WEB-DELIVERED-4", UnitCost = 9m,
+        };
+        db.ProductUnits.AddRange(firstPiece, secondPiece);
+        await db.SaveChangesAsync(Token);
+        await db.StockLevels.IgnoreQueryFilters().Where(row => row.BranchId == branch.Id && row.VariantId == stockVariant)
+            .ExecuteUpdateAsync(set => set.SetProperty(row => row.Quantity, row => row.Quantity + 2), Token);
+        using var twoPieces = await guest.PutAsJsonAsync(CartRoute + $"/items/{variant}", new { quantity = 2 }, Token);
+        twoPieces.StatusCode.ShouldBe(HttpStatusCode.OK);
+        updatedCart = (await twoPieces.Content.ReadFromJsonAsync<WebCartDetails>(Token))!;
+
+        var completed = await FulfillForClosureAsync("delivered-web-return", 0m, [firstPiece.Id, secondPiece.Id]);
+        var saleId = completed.OrderId;
+        var completedParcel = completed.Shipment.Id;
+        var lineInfo = (await admin.GetFromJsonAsync<WebFulfillmentLineDetails[]>(
+            $"/api/v1/web-admin/orders/{saleId}/fulfillment-lines", OrderJson, Token))!.Single();
+        string returnRoute = $"/api/v1/web-admin/orders/{saleId}/returns";
+        var beforeReturn = await GoodsAsync();
+
+        async Task<HttpResponseMessage> PostReturnAsync(string key, PostWebReturnRequest request)
+        {
+            SetAdminKey(key);
+            return await admin.PostAsJsonAsync(returnRoute, request, Token);
+        }
+
+        PostWebReturnRequest ReturnRequest(Guid key, string serial1, string? serial2, SaleReturnDisposition disposition, decimal delivery) => new()
+        {
+            CorrectionKey = key, Reason = "Inspected delivered return", DeliveryFeeRefund = delivery,
+            DeliveryRefundReason = delivery > 0m ? "Approved shipping refund" : null,
+            Lines = [new()
+            {
+                PriceLineId = lineInfo.PriceLineId, Quantity = 1, Disposition = disposition,
+                Units = [new() { Serial1 = serial1, Serial2 = serial2 }],
+            }],
+        };
+
+        var firstReturn = ReturnRequest(Guid.NewGuid(), firstPiece.Serial1, firstPiece.Serial2, SaleReturnDisposition.Sellable, 15m);
+        using var beforeDelivery = await PostReturnAsync("before-delivery-return", firstReturn);
+        beforeDelivery.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        SetAdminKey("dispatch-delivered-return");
+        await DispatchAsync(completedParcel, "WEB-TO-RETURN");
+        using var completedDelivery = await DeliverAsync(completedParcel, "deliver-web-to-return", 80m);
+        completedDelivery.StatusCode.ShouldBe(HttpStatusCode.OK);
+
+        // A catalog edit after purchase must not change the agreed return policy.
+        await db.Products.Where(row => row.Id == productId)
+            .ExecuteUpdateAsync(set => set.SetProperty(row => row.ReturnAllowed, false), Token);
+        var wrongUnit = ReturnRequest(Guid.NewGuid(), firstPiece.Serial1, secondPiece.Serial2, SaleReturnDisposition.Sellable, 0m);
+        using var incorrectPair = await PostReturnAsync("return-wrong-pair", wrongUnit);
+        incorrectPair.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        (await GoodsAsync()).ShouldBe(beforeReturn);
+
+        using var firstResponse = await PostReturnAsync("first-delivered-return", firstReturn);
+        firstResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var firstPosted = (await firstResponse.Content.ReadFromJsonAsync<WebReturnDetails>(OrderJson, Token))!;
+        firstPosted.GoodsRefund.ShouldBe(20m);
+        firstPosted.RefundDue.ShouldBe(35m);
+        using var firstReplay = await PostReturnAsync("first-delivered-return", firstReturn);
+        firstReplay.StatusCode.ShouldBe(HttpStatusCode.OK);
+        using var businessReplay = await PostReturnAsync("replay-first-with-new-header", firstReturn);
+        businessReplay.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await businessReplay.Content.ReadFromJsonAsync<WebReturnDetails>(OrderJson, Token))!.Id.ShouldBe(firstPosted.Id);
+        (await GoodsAsync()).ShouldBe(beforeReturn + 1);
+
+        var repeatUnit = ReturnRequest(Guid.NewGuid(), firstPiece.Serial1, firstPiece.Serial2, SaleReturnDisposition.Sellable, 0m);
+        using var repeated = await PostReturnAsync("same-unit-new-return", repeatUnit);
+        repeated.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        var excessiveFee = ReturnRequest(Guid.NewGuid(), secondPiece.Serial1, secondPiece.Serial2, SaleReturnDisposition.Damaged, 26m);
+        using var excessFeeResponse = await PostReturnAsync("too-much-delivery-refund", excessiveFee);
+        excessFeeResponse.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        var secondReturn = ReturnRequest(Guid.NewGuid(), secondPiece.Serial1, secondPiece.Serial2, SaleReturnDisposition.Damaged, 25m);
+        using var secondResponse = await PostReturnAsync("second-delivered-return", secondReturn);
+        secondResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var secondPosted = (await secondResponse.Content.ReadFromJsonAsync<WebReturnDetails>(OrderJson, Token))!;
+        secondPosted.RefundDue.ShouldBe(45m);
+        var altered = ReturnRequest(secondReturn.CorrectionKey, secondPiece.Serial1, secondPiece.Serial2, SaleReturnDisposition.Damaged, 24m);
+        using var changedReplay = await PostReturnAsync("changed-correction-payload", altered);
+        changedReplay.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+
+        (await GoodsAsync()).ShouldBe(beforeReturn + 1);
+        (await db.ProductUnits.IgnoreQueryFilters().Where(row => row.Id == secondPiece.Id).Select(row => row.Status).SingleAsync(Token))
+            .ShouldBe(ProductUnitStatus.Defective);
+        var effects = await db.WebRefundDues.IgnoreQueryFilters().Where(row => row.OrderId == saleId)
+            .OrderBy(row => row.Id).Select(row => new { row.CorrectionId, row.DueAmount }).ToArrayAsync(Token);
+        effects.Select(row => row.DueAmount).ShouldBe(new[] { 35m, 45m });
+        effects.Select(row => row.CorrectionId).ShouldBe(new long?[] { firstPosted.Id, secondPosted.Id });
+        (await db.WebPriceReturns.IgnoreQueryFilters().Where(row => row.PriceLineId == lineInfo.PriceLineId)
+            .Select(row => row.Quantity).ToArrayAsync(Token)).ShouldBe(new[] { 1, 1 });
+        var finalOrder = (await guest.GetFromJsonAsync<WebOrderDetails>(orders + $"/{completed.Order.Id}", OrderJson, Token))!;
+        finalOrder.Shipment!.Status.ShouldBe(ShippingStatus.Delivered);
+        finalOrder.Payments!.RefundDue.ShouldBe(80m);
+        finalOrder.Payments.Applied.ShouldBe(0m);
+        (await admin.GetFromJsonAsync<WebReturnDetails[]>(returnRoute, OrderJson, Token))!
+            .Select(row => row.Id).ShouldBe(new[] { firstPosted.Id, secondPosted.Id });
     }
 }
