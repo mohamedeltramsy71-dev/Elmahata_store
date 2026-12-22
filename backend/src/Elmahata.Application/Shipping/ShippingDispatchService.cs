@@ -68,7 +68,7 @@ public sealed class ShippingDispatchService(IAppDbContext db, StockBranchResolve
         order.TrackingNo = trackingNo;
         order.DispatchedAtUtc = at;
         order.LastEventAtUtc = at;
-        db.ShippingEvents.Add(new ShippingEvent
+        var shippingEvent = new ShippingEvent
         {
             BranchId = order.BranchId,
             ShippingOrderId = order.Id,
@@ -79,7 +79,8 @@ public sealed class ShippingDispatchService(IAppDbContext db, StockBranchResolve
             ActorId = actorId,
             EventKey = "dispatch",
             ExternalReference = trackingNo,
-        });
+        };
+        db.ShippingEvents.Add(shippingEvent);
         activity.Add(new ActivityEntry(ActivityActions.ShippingOrderDispatched, ActivityEntityTypes.ShippingOrder,
             order.Id.ToString(CultureInfo.InvariantCulture))
         {
@@ -91,6 +92,7 @@ public sealed class ShippingDispatchService(IAppDbContext db, StockBranchResolve
         try
         {
             await db.SaveChangesAsync(token);
+            await orders.RecordWebEventAsync(order, shippingEvent, token);
             await tx.CommitAsync(token);
         }
         catch (DbUpdateException exception) when (conflicts.Detect(exception) == SaveConflict.DuplicateValue)

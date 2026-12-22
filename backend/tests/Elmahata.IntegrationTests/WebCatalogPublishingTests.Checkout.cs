@@ -8,6 +8,9 @@ using Elmahata.Domain.Numbering;
 using Elmahata.Application.Shipping;
 using Elmahata.Domain.Payments;
 using Elmahata.Domain.Shipping;
+using Elmahata.Domain.Sales;
+using Elmahata.Domain.Shifts;
+using Elmahata.Domain.Terminals;
 using Elmahata.Domain.WebStore;
 using Elmahata.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -151,13 +154,13 @@ public sealed partial class WebCatalogPublishingTests
         var proofRoute = orders + $"/{order.Id}/payment-proofs";
         var wallets = await guest.GetFromJsonAsync<WebProofWallet[]>(orders + $"/{order.Id}/payment-wallets", Token);
         wallets!.Single(item => item.Id == wallet.Id).Destination.ShouldBe(wallet.WalletKey);
-        async Task<HttpResponseMessage> UploadProofAsync(string key, string reference = "Transfer-001")
+        async Task<HttpResponseMessage> UploadProofAsync(string key, string reference = "Transfer-001", decimal amount = 35m)
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, proofRoute);
             request.Headers.Add("Idempotency-Key", key);
             using var form = new MultipartFormDataContent();
             form.Add(new StringContent(wallet.Id.ToString(System.Globalization.CultureInfo.InvariantCulture)), "walletId");
-            form.Add(new StringContent("35.00"), "amount");
+            form.Add(new StringContent(amount.ToString(System.Globalization.CultureInfo.InvariantCulture)), "amount");
             form.Add(new StringContent(reference), "transferReference");
             form.Add(new ByteArrayContent(Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAIHRFWHRDb21tZW50AFBSSVZBVEVfRklYVFVSRV9NRVRBREFUQe5VLHsAAABPSURBVHgBAUQAu/8AEECA/xBAgP8QQID/EECA/wAQQID/EECA/xBAgP8QQID/ABBAgP8QQID/EECA/xBAgP8AEECA/xBAgP8QQID/EECA/7/pHPErAqBJAAAAAElFTkSuQmCC")), "file", "receipt.png");
             request.Content = form;
@@ -404,5 +407,130 @@ public sealed partial class WebCatalogPublishingTests
         (await db.ShippingOrders.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(1);
         (await db.StockMovements.IgnoreQueryFilters().CountAsync(row =>
             row.SourceType == DocumentType.WebOrder && row.SourceId == deliveryId, Token)).ShouldBe(1);
+        void SetAdminKey(string key)
+        {
+            admin.DefaultRequestHeaders.Remove("Idempotency-Key");
+            admin.DefaultRequestHeaders.Add("Idempotency-Key", key);
+        }
+
+        async Task DispatchAsync(long shipmentId, string tracking)
+        {
+            using var response = await admin.PostAsJsonAsync($"/api/v1/shipping-orders/{shipmentId}/dispatch",
+                new { trackingNo = tracking }, Token);
+            response.StatusCode.ShouldBe(HttpStatusCode.OK);
+        }
+
+        async Task<HttpResponseMessage> DeliverAsync(long shipmentId, string key, decimal collected)
+        {
+            SetAdminKey(key);
+            return await admin.PostAsJsonAsync($"/api/v1/shipping-orders/{shipmentId}/deliver",
+                new { codCollected = collected }, Token);
+        }
+
+        var webShipment = result.Shipment.Id;
+        await DispatchAsync(webShipment, "WEB-TRACK-001");
+        using var review = await DeliverAsync(webShipment, "web-review", 26m);
+        review.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        using var reviewReplay = await DeliverAsync(webShipment, "web-review", 26m);
+        reviewReplay.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        (await db.CarrierEntries.IgnoreQueryFilters().AnyAsync(row => row.ShippingOrderId == webShipment, Token)).ShouldBeFalse();
+        using var delivered = await DeliverAsync(webShipment, "web-deliver", 25m);
+        delivered.StatusCode.ShouldBe(HttpStatusCode.OK);
+        using var deliveredAgain = await DeliverAsync(webShipment, "web-deliver", 25m);
+        deliveredAgain.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var tracking = (await guest.GetFromJsonAsync<WebOrderDetails>(orders + $"/{deliverable.Id}", OrderJson, Token))!.Shipment!;
+        tracking.Number.ShouldBe(result.Shipment.Number);
+        tracking.Status.ShouldBe(ShippingStatus.Delivered);
+        tracking.TrackingNo.ShouldBe("WEB-TRACK-001");
+        tracking.DeliveredAtUtc.ShouldNotBeNull();
+        var webEvents = await db.WebOrderEvents.IgnoreQueryFilters().Where(row => row.OrderId == deliveryId &&
+            row.EventKey.StartsWith("shipping-event:")).OrderBy(row => row.Id).Select(row => row.Kind).ToArrayAsync(Token);
+        webEvents.ShouldBe(new[] { "ShippingDispatched", "ShippingDeliveryReview", "ShippingDelivered" });
+
+        // Exercise the three other prepayment shapes using the same order and dispatch APIs.
+        await db.StockLevels.IgnoreQueryFilters().Where(row => row.BranchId == branch.Id && row.VariantId == stockVariant)
+            .ExecuteUpdateAsync(set => set.SetProperty(row => row.Quantity, row => row.Quantity + 3), Token);
+        foreach (var (prepaid, cod) in new[] { (0m, 60m), (40m, 20m), (60m, 0m) })
+        {
+            var another = await SubmitAgainAsync($"shipping-order-{prepaid}");
+            proofRoute = orders + $"/{another.Id}/payment-proofs";
+            guest.DefaultRequestHeaders.Remove("Idempotency-Key");
+            if (prepaid > 0m)
+            {
+                var reference = $"shipping-proof-{prepaid}";
+                using var attachment = await UploadProofAsync(reference, reference, prepaid);
+                attachment.StatusCode.ShouldBe(HttpStatusCode.Created);
+                var evidence = (await attachment.Content.ReadFromJsonAsync<WebProofDetails>(OrderJson, Token))!;
+                using var receiptForShipment = await ApproveProofAsync(evidence.Id, $"shipping-paid-{prepaid}", reference, prepaid);
+                receiptForShipment.StatusCode.ShouldBe(HttpStatusCode.OK);
+            }
+
+            var nextId = await db.WebOrders.IgnoreQueryFilters().Where(row => row.PublicId == another.Id)
+                .Select(row => row.Id).SingleAsync(Token);
+            SetAdminKey($"shipping-fulfill-{prepaid}");
+            using var nextFulfillment = await admin.PostAsJsonAsync($"/api/v1/web-admin/orders/{nextId}/confirm", new { }, Token);
+            nextFulfillment.StatusCode.ShouldBe(HttpStatusCode.OK);
+            var next = (await nextFulfillment.Content.ReadFromJsonAsync<WebFulfillmentResult>(OrderJson, Token))!.Shipment!;
+            next.PaidAtDispatch.ShouldBe(prepaid);
+            next.CodExpected.ShouldBe(cod);
+            await DispatchAsync(next.Id, $"WEB-TRACK-{nextId}");
+            using var nextDelivery = await DeliverAsync(next.Id, $"shipping-deliver-{prepaid}", cod);
+            nextDelivery.StatusCode.ShouldBe(HttpStatusCode.OK);
+            (await db.CarrierEntries.IgnoreQueryFilters().Where(row => row.ShippingOrderId == next.Id)
+                .SumAsync(row => row.SignedAmount, Token)).ShouldBe(cod - 40m);
+        }
+
+        // Use a regular posted cashier source alongside the fulfilled web order.
+        var webParcel = await db.ShippingOrders.IgnoreQueryFilters().AsNoTracking().SingleAsync(row => row.Id == webShipment, Token);
+        var terminal = new Terminal { BranchId = branch.Id, Name = "Mixed carrier test", MachineKey = "mixed-carrier-test" };
+        db.Terminals.Add(terminal);
+        await db.SaveChangesAsync(Token);
+        var shift = Shift.Open(branch.Id, terminal.Id, staff.Id, Factory.Clock.UtcNow, 0m);
+        db.Shifts.Add(shift);
+        await db.SaveChangesAsync(Token);
+        var cashierInvoice = new SaleInvoice
+        {
+            BranchId = branch.Id, Number = "S-MIXED-1", ShiftId = shift.Id, PostedById = staff.Id,
+            PostedAtUtc = Factory.Clock.UtcNow, CustomerId = webParcel.CustomerId, IsDelivery = true,
+            ShippingRateId = webParcel.RateId, GrossGoods = 20m, GoodsNet = 20m, DeliveryFee = 40m,
+            Total = 60m, DueAtPosting = 60m,
+        };
+        db.SaleInvoices.Add(cashierInvoice);
+        await db.SaveChangesAsync(Token);
+        var cashierParcel = new ShippingOrder
+        {
+            BranchId = branch.Id, Number = "SH-MIXED-1", SaleInvoiceId = cashierInvoice.Id,
+            CustomerId = webParcel.CustomerId, SourceKind = ShippingSourceKind.Cashier,
+            CompanyId = company.Id, RateId = webParcel.RateId, GovernorateId = governorate.Id,
+            Status = ShippingStatus.Ready, CompanyNameSnapshot = company.Name, GovernorateSnapshot = governorate.NameAr,
+            City = "City", Address = "Street", RecipientName = "Recipient", RecipientPhone = "01012345678",
+            GoodsNet = 20m, DeliveryFee = 40m, Total = 60m, CodExpected = 60m,
+            CreatedAtUtc = Factory.Clock.UtcNow, LastEventAtUtc = Factory.Clock.UtcNow, CreatedById = staff.Id,
+        };
+        db.ShippingOrders.Add(cashierParcel);
+        await db.SaveChangesAsync(Token);
+        await DispatchAsync(cashierParcel.Id, "POS-TRACK-001");
+        using var cashierDelivery = await DeliverAsync(cashierParcel.Id, "cashier-mixed-deliver", 60m);
+        cashierDelivery.StatusCode.ShouldBe(HttpStatusCode.OK);
+
+        SetAdminKey("mixed-carrier-settlement");
+        using var settlement = await admin.PostAsJsonAsync("/api/v1/shipping-settlements", new PostCarrierSettlementRequest
+        {
+            BranchId = branch.Id, CompanyId = company.Id, ClientSettlementKey = Guid.NewGuid(), AccountId = wallet.Id,
+            Lines = [new(webShipment, -15m), new(cashierParcel.Id, 20m)],
+        }, Token);
+        settlement.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var posted = (await settlement.Content.ReadFromJsonAsync<PostedCarrierSettlement>(OrderJson, Token))!;
+        posted.NetAmount.ShouldBe(5m);
+        posted.Lines.Count.ShouldBe(2);
+        posted.MoneyTransactionId.ShouldNotBeNull();
+        var statement = (await admin.GetFromJsonAsync<CarrierStatement>(
+            $"/api/v1/shipping-companies/{company.Id}/statement?branchId={branch.Id}", OrderJson, Token))!;
+        var webRow = statement.Shipments.Items.Single(row => row.ShippingOrderId == webShipment);
+        var cashierRow = statement.Shipments.Items.Single(row => row.ShippingOrderId == cashierParcel.Id);
+        webRow.WebOrderNumber.ShouldBe(deliverable.Number);
+        cashierRow.SaleInvoiceNumber.ShouldBe(cashierInvoice.Number);
+        webRow.OpenBalance.ShouldBe(0m);
+        cashierRow.OpenBalance.ShouldBe(0m);
     }
 }

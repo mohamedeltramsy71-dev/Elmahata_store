@@ -33,7 +33,7 @@ public sealed record CarrierStatementEntry(long Id, long ShippingOrderId, string
 
 public sealed record CarrierShipmentBalance(long ShippingOrderId, string ShippingNumber, long? SaleInvoiceId,
     string? SaleInvoiceNumber, Guid? WebOrderKey, ShippingStatus Status, decimal CodExpected, decimal? CodCollected,
-    decimal OpenBalance);
+    decimal OpenBalance, string? WebOrderNumber = null);
 
 public sealed record CarrierStatementTotals(decimal OpeningBalance, decimal ClosingBalance, decimal CurrentBalance,
     decimal CodCollected, decimal OutboundFees, decimal ReturnFees, decimal SettlementAdjustment,
