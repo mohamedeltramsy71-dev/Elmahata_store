@@ -49,4 +49,4 @@ public sealed record ShippingReturnInspectionLine(int SourceLineNo, int Quantity
 
 public sealed record ShippingReturnInspection(SaleShipment Shipment, long ReturnId, DateTime? ReceivedAtUtc, int? ReceivedById,
     DateTime? InspectedAtUtc, RefusalLossBearer? LossBearer, int? DecidedById, DateTime? CostsConfirmedAtUtc,
-    IReadOnlyList<ShippingReturnInspectionLine> Lines);
+    IReadOnlyList<ShippingReturnInspectionLine> Lines, decimal? CustomerChargeForReview = null);

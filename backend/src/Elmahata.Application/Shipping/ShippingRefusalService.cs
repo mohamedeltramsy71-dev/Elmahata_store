@@ -102,6 +102,7 @@ public sealed class ShippingRefusalService(IAppDbContext db, StockBranchResolver
             var refused = AddEvent(order, ShippingEventKind.Refused, from, "refused", at, actorId, reason);
             Record(ActivityActions.ShippingOrderRefused, order, actorId, new { order.Number, order.Status }, reason);
             await db.SaveChangesAsync(token);
+            await locks.RecordWebEventAsync(order, refused, token);
             shipmentReturn = new ShipmentReturn
             {
                 BranchId = order.BranchId, ShippingOrderId = order.Id, RefusalEventId = refused.Id,
@@ -143,6 +144,7 @@ public sealed class ShippingRefusalService(IAppDbContext db, StockBranchResolver
             await db.SaveChangesAsync(token);
             await carrierLedger.PostAsync(order, confirmed, token,
                 (CarrierEntryKind.OutboundFee, costs.CarrierOutboundEntry), (CarrierEntryKind.ReturnFee, costs.CarrierReturnEntry));
+            await locks.RecordWebEventAsync(order, confirmed, token);
         }
         else
         {

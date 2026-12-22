@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Elmahata.Application.WebStore;
 using Elmahata.Domain.Finance;
+using Elmahata.Domain.Inventory;
 using Elmahata.Domain.Numbering;
 using Elmahata.Application.Shipping;
 using Elmahata.Domain.Payments;
@@ -532,5 +533,127 @@ public sealed partial class WebCatalogPublishingTests
         cashierRow.SaleInvoiceNumber.ShouldBe(cashierInvoice.Number);
         webRow.OpenBalance.ShouldBe(0m);
         cashierRow.OpenBalance.ShouldBe(0m);
+
+        async Task<(WebOrderDetails Order, SaleShipment Shipment, long OrderId)> FulfillForClosureAsync(string key, decimal prepaid,
+            long? productUnitId = null)
+        {
+            var placed = await SubmitAgainAsync(key);
+            var id = await db.WebOrders.IgnoreQueryFilters().Where(row => row.PublicId == placed.Id)
+                .Select(row => row.Id).SingleAsync(Token);
+            if (prepaid > 0m)
+            {
+                proofRoute = orders + $"/{placed.Id}/payment-proofs";
+                guest.DefaultRequestHeaders.Remove("Idempotency-Key");
+                using var proofResponse = await UploadProofAsync($"{key}-proof", key, prepaid);
+                proofResponse.StatusCode.ShouldBe(HttpStatusCode.Created);
+                var proof = (await proofResponse.Content.ReadFromJsonAsync<WebProofDetails>(OrderJson, Token))!;
+                using var receipt = await ApproveProofAsync(proof.Id, $"{key}-paid", key, prepaid);
+                receipt.StatusCode.ShouldBe(HttpStatusCode.OK);
+            }
+
+            IReadOnlyList<WebFulfillmentSelection> serials = [];
+            if (productUnitId is long unitId)
+            {
+                var lines = await admin.GetFromJsonAsync<WebFulfillmentLineDetails[]>($"/api/v1/web-admin/orders/{id}/fulfillment-lines", OrderJson, Token);
+                serials = [new() { PriceLineId = lines!.Single().PriceLineId, ProductUnitIds = [unitId] }];
+            }
+            SetAdminKey($"{key}-fulfill");
+            using var response = await admin.PostAsJsonAsync($"/api/v1/web-admin/orders/{id}/confirm",
+                new WebFulfillmentRequest { Serials = serials }, Token);
+            response.StatusCode.ShouldBe(HttpStatusCode.OK);
+            return (placed, (await response.Content.ReadFromJsonAsync<WebFulfillmentResult>(OrderJson, Token))!.Shipment!, id);
+        }
+
+        async Task<HttpResponseMessage> ChangeShippingAsync(long id, string action, string key, object body)
+        {
+            SetAdminKey(key);
+            return await admin.PostAsJsonAsync($"/api/v1/shipping-orders/{id}/{action}", body, Token);
+        }
+
+        async Task<int> GoodsAsync() => await db.StockLevels.IgnoreQueryFilters()
+            .Where(row => row.BranchId == branch.Id && row.VariantId == stockVariant).Select(row => row.Quantity).SingleAsync(Token);
+
+        await db.StockLevels.IgnoreQueryFilters().Where(row => row.BranchId == branch.Id && row.VariantId == stockVariant)
+            .ExecuteUpdateAsync(set => set.SetProperty(row => row.Quantity, row => row.Quantity + 1), Token);
+        var ready = await FulfillForClosureAsync("cancel-web-shipment", 35m);
+        var beforeCancel = await GoodsAsync();
+        var closeRequest = new { reason = "Customer cancelled" };
+        using var aborted = await ChangeShippingAsync(ready.Shipment.Id, "cancel-web", "cancel-ready", closeRequest);
+        aborted.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var cancellation = (await aborted.Content.ReadFromJsonAsync<ClosedWebShipment>(OrderJson, Token))!;
+        cancellation.Shipment.Status.ShouldBe(ShippingStatus.Cancelled);
+        cancellation.RefundDue.ShouldBe(35m);
+        using var cancelledReplay = await ChangeShippingAsync(ready.Shipment.Id, "cancel-web", "cancel-ready", closeRequest);
+        cancelledReplay.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await GoodsAsync()).ShouldBe(beforeCancel + 1);
+        using var closedDispatch = await ChangeShippingAsync(ready.Shipment.Id, "dispatch", "dispatch-cancelled", new { trackingNo = "CLOSED-1" });
+        closedDispatch.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        (await db.CarrierEntries.IgnoreQueryFilters().AnyAsync(row => row.ShippingOrderId == ready.Shipment.Id, Token)).ShouldBeFalse();
+
+        // Reuse the fixture's available quantity with an actual serialized unit for the refusal path.
+        var productId = await db.ProductVariants.Where(row => row.Id == stockVariant).Select(row => row.ProductId).SingleAsync(Token);
+        await db.Products.Where(row => row.Id == productId)
+            .ExecuteUpdateAsync(set => set.SetProperty(row => row.IsSerialTracked, true), Token);
+        var piece = new ProductUnit
+        {
+            BranchId = branch.Id, VariantId = stockVariant, Location = StockLocation.Goods,
+            Status = ProductUnitStatus.InStock, Condition = ProductUnitCondition.New,
+            Serial1 = "WEB-REFUSAL-SERIAL-1", Serial2 = "WEB-REFUSAL-SERIAL-2", UnitCost = 8m,
+        };
+        db.ProductUnits.Add(piece);
+        await db.SaveChangesAsync(Token);
+        var refusedOrder = await FulfillForClosureAsync("refuse-web-shipment", 35m, piece.Id);
+        var beforeRefusal = await GoodsAsync();
+        var refusedId = refusedOrder.Shipment.Id;
+        SetAdminKey("dispatch-for-refusal");
+        await DispatchAsync(refusedId, "REFUSED-WEB-1");
+        using var refuse = await ChangeShippingAsync(refusedId, "refuse", "record-refusal",
+            new { reason = "Refused at the door", outboundActual = 10m, returnActual = 5m });
+        refuse.StatusCode.ShouldBe(HttpStatusCode.OK);
+
+        using var tooSoon = await ChangeShippingAsync(refusedId, "confirm-web-return", "return-too-soon", closeRequest);
+        tooSoon.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        (await GoodsAsync()).ShouldBe(beforeRefusal);
+        (await db.DamagedStockLevels.IgnoreQueryFilters().AnyAsync(row => row.VariantId == stockVariant, Token)).ShouldBeFalse();
+
+        using var receive = await ChangeShippingAsync(refusedId, "receive-return", "receive-refusal", new { });
+        receive.StatusCode.ShouldBe(HttpStatusCode.OK);
+        object Inspection(string serial) => new
+        {
+            lines = new[] { new { sourceLineNo = 1, quantity = 1, disposition = "Damaged",
+                units = new[] { new { serial1 = serial, serial2 = piece.Serial2 } } } },
+        };
+        using var wrong = await ChangeShippingAsync(refusedId, "inspect-return", "inspect-wrong-serial", Inspection("WRONG-UNIT"));
+        wrong.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        using var correct = await ChangeShippingAsync(refusedId, "inspect-return", "inspect-damaged", Inspection(piece.Serial1));
+        correct.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await GoodsAsync()).ShouldBe(beforeRefusal);
+        (await db.ProductUnits.IgnoreQueryFilters().Where(row => row.Id == piece.Id).Select(row => row.Status).SingleAsync(Token))
+            .ShouldBe(ProductUnitStatus.Sold);
+        using var assign = await ChangeShippingAsync(refusedId, "assign-refusal-loss", "assign-web-loss", new { lossBearer = "Customer" });
+        assign.StatusCode.ShouldBe(HttpStatusCode.OK);
+        using var returned = await ChangeShippingAsync(refusedId, "confirm-web-return", "return-refused-web", closeRequest);
+        returned.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var closed = (await returned.Content.ReadFromJsonAsync<ClosedWebShipment>(OrderJson, Token))!;
+        closed.Shipment.Status.ShouldBe(ShippingStatus.Returned);
+        closed.RefundDue.ShouldBe(20m);
+        closed.CustomerChargeForReview.ShouldBe(0m);
+        using var replayReturn = await ChangeShippingAsync(refusedId, "confirm-web-return", "return-refused-web", closeRequest);
+        replayReturn.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var returnedUnit = await db.ProductUnits.IgnoreQueryFilters().AsNoTracking().SingleAsync(row => row.Id == piece.Id, Token);
+        returnedUnit.Status.ShouldBe(ProductUnitStatus.Defective);
+        returnedUnit.Location.ShouldBe(StockLocation.Damaged);
+        returnedUnit.SoldAtUtc.ShouldBeNull();
+        (await GoodsAsync()).ShouldBe(beforeRefusal);
+        (await db.DamagedStockLevels.IgnoreQueryFilters().Where(row => row.VariantId == stockVariant)
+            .Select(row => row.Quantity).SingleAsync(Token)).ShouldBe(1);
+        (await db.CarrierEntries.IgnoreQueryFilters().Where(row => row.ShippingOrderId == refusedId)
+            .OrderBy(row => row.Id).Select(row => row.SignedAmount).ToArrayAsync(Token)).ShouldBe(new[] { -10m, -5m });
+        var refusedTracking = (await guest.GetFromJsonAsync<WebOrderDetails>(orders + $"/{refusedOrder.Order.Id}", OrderJson, Token))!;
+        refusedTracking.Shipment!.Status.ShouldBe(ShippingStatus.Returned);
+        refusedTracking.Payments!.RefundDue.ShouldBe(20m);
+        var refusal = await db.ShipmentReturns.IgnoreQueryFilters().SingleAsync(row => row.ShippingOrderId == refusedId, Token);
+        refusal.WebCorrectionKey.ShouldBe($"web-shipment-return:{refusedId}");
+        (await db.WebRefundDues.IgnoreQueryFilters().CountAsync(row => row.OrderId == refusedOrder.OrderId, Token)).ShouldBe(1);
     }
 }
