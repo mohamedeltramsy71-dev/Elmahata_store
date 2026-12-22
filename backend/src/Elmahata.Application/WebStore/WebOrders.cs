@@ -5,6 +5,7 @@ using Elmahata.Application.Customers;
 using Elmahata.Application.Numbering;
 using Elmahata.Application.Promotions;
 using Elmahata.Domain.Numbering;
+using Elmahata.Domain.Shipping;
 using Elmahata.Domain.WebStore;
 using Microsoft.EntityFrameworkCore;
 
@@ -17,7 +18,10 @@ public sealed class WebSubmitOrderRequest
 
 public sealed record WebOrderDetails(Guid Id, string Number, WebOrderStatus Status, DateTime SubmittedAtUtc,
     DateTime ExpiresAtUtc, WebCheckoutAddress Address, WebCheckoutShipping Shipping,
-    IReadOnlyList<WebCheckoutLine> Lines, decimal GoodsNet, decimal Total, WebCheckoutDetails? ProposedQuote = null, WebOrderMoney? Payments = null);
+    IReadOnlyList<WebCheckoutLine> Lines, decimal GoodsNet, decimal Total, WebCheckoutDetails? ProposedQuote = null, WebOrderMoney? Payments = null, WebShipmentTracking? Shipment = null);
+
+public sealed record WebShipmentTracking(string Number, ShippingStatus Status, string? TrackingNo,
+    DateTime? DispatchedAtUtc, DateTime? DeliveredAtUtc);
 
 public sealed class WebOrders(IAppDbContext db, WebCarts carts, WebCheckout checkout, WebStoreConfiguration store,
     WebRequestReplay replay, WebOrderBenefits benefits, CustomerService customers, IDocumentNumberService numbering, WebOrderPayments payments)
@@ -197,7 +201,13 @@ public sealed class WebOrders(IAppDbContext db, WebCarts carts, WebCheckout chec
                 .Select(row => row.Snapshot).SingleOrDefaultAsync(token)
             : null;
         var money = await payments.ReadAsync(owner.BranchId, record.Id, token);
+        var shipment = await (from fulfillment in db.WebFulfillments.AsNoTracking()
+                              join parcel in db.ShippingOrders.AsNoTracking() on fulfillment.ShippingOrderId equals parcel.Id
+                              where fulfillment.BranchId == owner.BranchId && fulfillment.OrderId == record.Id &&
+                                  parcel.BranchId == owner.BranchId
+                              select new WebShipmentTracking(parcel.Number, parcel.Status, parcel.TrackingNo,
+                                  parcel.DispatchedAtUtc, parcel.DeliveredAtUtc)).SingleOrDefaultAsync(token);
         return Result<WebOrderDetails>.Success(new(record.PublicId, record.Number, record.Status, record.SubmittedAtUtc,
-            record.ExpiresAtUtc, snapshot.Address, snapshot.Shipping, snapshot.Lines, snapshot.GoodsNet, snapshot.Total, proposal is null ? null : JsonSerializer.Deserialize<WebCheckoutDetails>(proposal), money));
+            record.ExpiresAtUtc, snapshot.Address, snapshot.Shipping, snapshot.Lines, snapshot.GoodsNet, snapshot.Total, proposal is null ? null : JsonSerializer.Deserialize<WebCheckoutDetails>(proposal), money, shipment));
     }
 }

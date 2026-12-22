@@ -42,6 +42,17 @@ public sealed class ShippingRowLocks(AppDbContext context) : IShippingRowLocks
         }
     }
 
+    public async Task WebOrdersAsync(int branchId, IEnumerable<long> orderIds, CancellationToken cancellationToken)
+    {
+        RequireTransaction();
+        foreach (var id in OrderedIds(branchId, orderIds))
+        {
+            await context.Database.ExecuteSqlAsync(
+                $"SELECT 1 FROM [dbo].[WebOrders] WITH (UPDLOCK, HOLDLOCK) WHERE [Id] = {id} AND [BranchId] = {branchId}",
+                cancellationToken);
+        }
+    }
+
     public async Task SettlementsAsync(int branchId, IEnumerable<long> settlementIds, CancellationToken cancellationToken)
     {
         RequireTransaction();

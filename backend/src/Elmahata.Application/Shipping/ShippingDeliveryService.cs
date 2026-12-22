@@ -114,6 +114,7 @@ public sealed class ShippingDeliveryService(IAppDbContext db, StockBranchResolve
             shippingEvent.Reason = $"COD reported {amountText}; expected {order.CodExpected.ToString("F2", CultureInfo.InvariantCulture)}.";
             RecordActivity(ActivityActions.ShippingDeliveryReviewed, order, actorId, new { Reported = collected, order.CodExpected });
             await db.SaveChangesAsync(token);
+            await orders.RecordWebEventAsync(order, shippingEvent, token);
             await tx.CommitAsync(token);
             return Result<SaleShipment>.Failure(Review);
         }
@@ -128,6 +129,7 @@ public sealed class ShippingDeliveryService(IAppDbContext db, StockBranchResolve
         RecordActivity(ActivityActions.ShippingOrderDelivered, order, actorId,
             new { order.Number, order.Status, amounts.CodCollected, amounts.CarrierFee });
         await db.SaveChangesAsync(token);
+        await orders.RecordWebEventAsync(order, shippingEvent, token);
         await carrierLedger.PostAsync(order, shippingEvent, token,
             (CarrierEntryKind.CodCollected, amounts.CodCollected), (CarrierEntryKind.OutboundFee, -amounts.CarrierFee));
         await tx.CommitAsync(token);

@@ -12,7 +12,7 @@ using Microsoft.EntityFrameworkCore;
 namespace Elmahata.Application.Shipping;
 
 public sealed partial class CarrierSettlementService(IAppDbContext db, StockBranchResolver branches, IShippingRowLocks locks,
-    ISaleInvoiceLock invoices, IShiftRowLock shifts, MoneyPostingService money, IDocumentNumberService numbers,
+    ShippingOrderLocks sources, IShiftRowLock shifts, MoneyPostingService money, IDocumentNumberService numbers,
     IClock clock, ICurrentUser user, IActivityLogger activity, ISaveConflictDetector conflicts, IFinanceRowLocks financeLocks)
 {
     private static readonly Error InvalidAllocation = Error.Conflict(
@@ -177,14 +177,7 @@ public sealed partial class CarrierSettlementService(IAppDbContext db, StockBran
             await shifts.AcquireAsync(shiftId, token);
         }
 
-        var invoiceIds = await db.ShippingOrders.AsNoTracking().Where(row => row.BranchId == branchId &&
-                row.CompanyId == companyId && ids.Contains(row.Id) && row.SaleInvoiceId != null)
-            .Select(row => row.SaleInvoiceId!.Value).Distinct().OrderBy(id => id).ToArrayAsync(token);
-        foreach (long invoiceId in invoiceIds)
-        {
-            await invoices.AcquireAsync(invoiceId, branchId, token);
-        }
-
+        await sources.LockSourcesAsync(branchId, companyId, ids, token);
         await locks.OrdersAsync(branchId, ids, token);
     }
 

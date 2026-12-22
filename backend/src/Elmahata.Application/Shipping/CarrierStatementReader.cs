@@ -96,17 +96,23 @@ public sealed class CarrierStatementReader(IAppDbContext db, StockBranchResolver
         var byShipment = entries.GroupBy(row => row.ShippingOrderId)
             .Select(group => new { Id = group.Key, Balance = (decimal?)group.Sum(row => row.SignedAmount) });
         var invoices = db.SaleInvoices.AsNoTracking().Where(row => row.BranchId == branchId);
+        var webOrders = from fulfillment in db.WebFulfillments.AsNoTracking()
+                        join order in db.WebOrders.AsNoTracking() on fulfillment.OrderId equals order.Id
+                        where fulfillment.BranchId == branchId && order.BranchId == branchId
+                        select new { fulfillment.ShippingOrderId, order.Number };
         var shipments =
             from order in orders
             join balance in byShipment on order.Id equals balance.Id into balanceMatches
             from balance in balanceMatches.DefaultIfEmpty()
             join invoice in invoices on order.SaleInvoiceId equals (long?)invoice.Id into invoiceMatches
             from invoice in invoiceMatches.DefaultIfEmpty()
+            join web in webOrders on order.Id equals web.ShippingOrderId into webMatches
+            from web in webMatches.DefaultIfEmpty()
             let openBalance = balance.Balance ?? 0m
             where !query.OnlyOutstanding || openBalance != 0m
             orderby order.Id
             select new CarrierShipmentBalance(order.Id, order.Number, order.SaleInvoiceId, invoice.Number, order.WebOrderKey,
-                order.Status, order.CodExpected, order.CodCollected, openBalance);
+                order.Status, order.CodExpected, order.CodCollected, openBalance, web.Number);
 
         int shipmentCount = await shipments.CountAsync(token);
         if (export && shipmentCount > shipmentPageSize)
