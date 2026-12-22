@@ -6,13 +6,15 @@ using Elmahata.API.Security;
 using Elmahata.Application.Common;
 using Elmahata.Application.Sales;
 using Elmahata.Application.Shipping;
+using Elmahata.Application.WebStore;
+using Elmahata.Domain.Shipping;
 using Microsoft.AspNetCore.Mvc;
 
 namespace Elmahata.API.Controllers;
 
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class ShippingOrdersController(ShippingDispatchService dispatch, ShippingDeliveryService delivery,
-    ShippingRefusalService refusals, ShippingReturnInspectionService inspections, SaleReturnService saleReturns, SaleCancellationService cancellations, ShippingReportReader reports) : ApiControllerBase
+    ShippingRefusalService refusals, ShippingReturnInspectionService inspections, SaleReturnService saleReturns, SaleCancellationService cancellations, ShippingReportReader reports, WebShipmentClosure webClosure) : ApiControllerBase
 {
     [HttpGet]
     [HasPermission("ShippingOrders.View")]
@@ -105,6 +107,28 @@ public sealed class ShippingOrdersController(ShippingDispatchService dispatch, S
         AssignShippingRefusalLossRequest request, CancellationToken token)
     {
         var result = await inspections.AssignLossAsync(id, branchId, request, token);
+        return result.IsSuccess ? Ok(result.Value) : result.Error.ToResponse();
+    }
+
+    [HttpPost("{id:long}/cancel-web")]
+    [HasPermission("ShippingOrders.Approve")]
+    [HasPermission("WebOrders.Approve")]
+    [Idempotent]
+    public async Task<ActionResult<ClosedWebShipment>> CancelWeb(long id, [FromQuery] int? branchId,
+        CloseWebShipmentRequest request, CancellationToken token)
+    {
+        var result = await webClosure.CloseAsync(id, branchId, request.Reason, ShippingAction.Cancel, token);
+        return result.IsSuccess ? Ok(result.Value) : result.Error.ToResponse();
+    }
+
+    [HttpPost("{id:long}/confirm-web-return")]
+    [HasPermission("ShippingOrders.Approve")]
+    [HasPermission("WebOrders.Approve")]
+    [Idempotent]
+    public async Task<ActionResult<ClosedWebShipment>> ConfirmWebReturn(long id, [FromQuery] int? branchId,
+        CloseWebShipmentRequest request, CancellationToken token)
+    {
+        var result = await webClosure.CloseAsync(id, branchId, request.Reason, ShippingAction.ConfirmReturn, token);
         return result.IsSuccess ? Ok(result.Value) : result.Error.ToResponse();
     }
 

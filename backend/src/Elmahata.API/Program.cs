@@ -99,6 +99,7 @@ builder.Services.AddScoped<WebCheckout>();
 builder.Services.AddScoped<WebOrders>();
 builder.Services.AddScoped<WebOrderLifecycle>();
 builder.Services.AddScoped<WebOrderFulfillment>();
+builder.Services.AddScoped<WebShipmentClosure>();
 builder.Services.AddScoped<WebOrderRepricing>();
 if (!builder.Environment.IsEnvironment("Testing"))
 {

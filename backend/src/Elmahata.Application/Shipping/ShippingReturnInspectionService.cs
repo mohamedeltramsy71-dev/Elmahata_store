@@ -63,13 +63,15 @@ public sealed class ShippingReturnInspectionService(IAppDbContext db, StockBranc
         shipmentReturn.ReceivedAtUtc = at;
         shipmentReturn.ReceivedById = actorId;
         order.LastEventAtUtc = at;
-        db.ShippingEvents.Add(new ShippingEvent
+        var received = new ShippingEvent
         {
             BranchId = order.BranchId, ShippingOrderId = order.Id, ActorId = actorId, OccurredAtUtc = at,
             EventType = ShippingEventKind.ReturnReceived, FromStatus = from, ToStatus = order.Status, EventKey = "return-received",
-        });
+        };
+        db.ShippingEvents.Add(received);
         Record(ActivityActions.ShippingReturnReceived, order, actorId, new { ReturnId = shipmentReturn.Id });
         await db.SaveChangesAsync(token);
+        await locks.RecordWebEventAsync(order, received, token);
         return await ReadAsync(order, shipmentReturn, token);
     }
 
@@ -184,17 +186,24 @@ public sealed class ShippingReturnInspectionService(IAppDbContext db, StockBranc
             var originals = await db.SaleInvoiceLines.AsNoTracking().Where(row => row.InvoiceId == invoiceId &&
                 row.Invoice.BranchId == order.BranchId).Include(row => row.Units).ToListAsync(token);
             return originals.ToDictionary(row => row.LineNo, row => new ExpectedLine(row.Id, null, row.Quantity,
-                row.Units.Count > 0, row.Units.ToArray()));
+                row.Units.Count > 0, row.Units.Select(unit =>
+                    new ExpectedUnit(unit.ProductUnitId, unit.Serial1Snapshot, unit.Serial2Snapshot)).ToArray()));
         }
 
+        var fulfillment = await db.WebFulfillments.AsNoTracking().Include(row => row.Lines).ThenInclude(row => row.Units)
+            .SingleOrDefaultAsync(row => row.BranchId == order.BranchId && row.ShippingOrderId == order.Id, token);
+        var executed = fulfillment?.Lines.ToDictionary(row => row.PriceLineId);
         var web = await (
             from line in db.PriceLines.AsNoTracking()
             join variant in db.ProductVariants.IgnoreQueryFilters().AsNoTracking() on line.VariantId equals variant.Id
             where line.PriceDocumentId == order.PriceDocumentId && line.Document.BranchId == order.BranchId
             select new { line.Id, line.LineNo, line.Quantity, variant.Product.IsSerialTracked }).ToListAsync(token);
-        // Serialized web orders need the fulfillment snapshots owned by the web order.
-        return web.ToDictionary(row => row.LineNo, row => new ExpectedLine(null, row.Id, row.Quantity,
-            row.IsSerialTracked, []));
+        return web.ToDictionary(row => row.LineNo, row =>
+        {
+            var original = executed?.GetValueOrDefault(row.Id);
+            return new ExpectedLine(null, row.Id, original?.Quantity ?? row.Quantity, original?.SerialTracked ?? row.IsSerialTracked,
+                original?.Units.Select(unit => new ExpectedUnit(unit.ProductUnitId, unit.Serial1Snapshot, unit.Serial2Snapshot)).ToArray() ?? []);
+        });
     }
 
     private static List<ShipmentReturnLine>? MatchLines(ShipmentReturn shipmentReturn, ShippingReturnInspectionLineRequest[]? lines,
@@ -255,9 +264,16 @@ public sealed class ShippingReturnInspectionService(IAppDbContext db, StockBranc
                 row.ReturnId == shipmentReturn.Id).OrderBy(row => row.SourceLineNo).ThenBy(row => row.Disposition)
             .Select(row => new ShippingReturnInspectionLine(row.SourceLineNo, row.Quantity, row.Disposition, row.ProductUnitIds, row.Notes))
             .ToArrayAsync(token);
+        decimal? chargeForReview = null;
+        if (shipmentReturn.WebCorrectionKey is not null)
+        {
+            chargeForReview = shipmentReturn.LossBearer == RefusalLossBearer.Customer
+                ? Math.Max(0m, shipmentReturn.OutboundActual!.Value + shipmentReturn.ReturnActual!.Value - order.PaidAtDispatch)
+                : 0m;
+        }
         return Result<ShippingReturnInspection>.Success(new(SaleShipment.FromOrder(order), shipmentReturn.Id,
             shipmentReturn.ReceivedAtUtc, shipmentReturn.ReceivedById, shipmentReturn.InspectedAtUtc, shipmentReturn.LossBearer,
-            shipmentReturn.DecidedById, shipmentReturn.CostsConfirmedAtUtc, lines));
+            shipmentReturn.DecidedById, shipmentReturn.CostsConfirmedAtUtc, lines, chargeForReview));
     }
 
     private void Record(string action, ShippingOrder order, int actorId, object values) =>
@@ -274,5 +290,6 @@ public sealed class ShippingReturnInspectionService(IAppDbContext db, StockBranc
 
     private static string? Clean(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
-    private sealed record ExpectedLine(long? SaleLineId, long? PriceLineId, int Quantity, bool RequiresSerials, SaleLineUnit[] Units);
+    private sealed record ExpectedLine(long? SaleLineId, long? PriceLineId, int Quantity, bool RequiresSerials, ExpectedUnit[] Units);
+    private sealed record ExpectedUnit(long ProductUnitId, string Serial1Snapshot, string? Serial2Snapshot);
 }
