@@ -146,3 +146,13 @@ FROM (VALUES
 ) AS history(HistoryTable);
 REVERT;
 GO
+
+-- Payment proof evidence and review history. Run after the proof migration.
+IF OBJECT_ID(N'dbo.WebPaymentProofEvents', N'U') IS NOT NULL
+    DENY UPDATE, DELETE ON OBJECT::[dbo].[WebPaymentProofEvents] TO [$(AppLogin)];
+IF OBJECT_ID(N'dbo.WebPaymentProofs', N'U') IS NOT NULL
+BEGIN
+    DENY DELETE ON OBJECT::[dbo].[WebPaymentProofs] TO [$(AppLogin)];
+    DENY UPDATE ON OBJECT::[dbo].[WebPaymentProofs] ([BranchId], [OrderId], [MediaId], [DestinationWalletId],
+        [DeclaredAmount], [TransferReference], [NormalizedReference], [SubmittedAtUtc]) TO [$(AppLogin)];
+END;

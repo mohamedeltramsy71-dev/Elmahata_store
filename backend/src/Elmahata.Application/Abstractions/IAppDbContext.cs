@@ -41,6 +41,8 @@ public interface IAppDbContext
     DbSet<WebOrderAttempt> WebOrderAttempts { get; }
     DbSet<WebOrderLineSnapshot> WebOrderLineSnapshots { get; }
     DbSet<WebOrderEvent> WebOrderEvents { get; }
+    DbSet<WebPaymentProof> WebPaymentProofs { get; }
+    DbSet<WebPaymentProofEvent> WebPaymentProofEvents { get; }
     DbSet<WebCartItem> WebCartItems { get; }
     DbSet<WebFavorite> WebFavorites { get; }
     DbSet<WebListing> WebListings { get; }

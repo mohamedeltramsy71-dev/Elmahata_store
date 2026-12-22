@@ -9,7 +9,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace Elmahata.API.Controllers;
 
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-public sealed class StoreCartController(WebStoreIdentity identity, WebCarts carts, WebCheckout checkout, WebOrders orders, WebOrderLifecycle lifecycle) : ApiControllerBase
+public sealed class StoreCartController(WebStoreIdentity identity, WebCarts carts, WebCheckout checkout, WebOrders orders, WebOrderLifecycle lifecycle, WebPaymentProofs proofs) : ApiControllerBase
 {
     private const string Path = "~/api/v1/store/cart";
     private const string GuestCookie = "elmahata_store_guest";
@@ -179,6 +179,47 @@ public sealed class StoreCartController(WebStoreIdentity identity, WebCarts cart
         if (owner.IsFailure) return owner.Error.ToResponse();
         var result = await lifecycle.AcceptAsync(owner.Value, id, request.QuoteId, key ?? string.Empty, token);
         return result.IsSuccess ? result.Value : result.Error.ToResponse();
+    }
+
+    [AllowAnonymous]
+    [HttpPost("~/api/v1/store/orders/{id:guid}/payment-proofs")]
+    [Consumes("multipart/form-data")]
+    [RequestSizeLimit(WebPaymentProofs.MaxImageBytes + 65536)]
+    [RequestFormLimits(MultipartBodyLengthLimit = WebPaymentProofs.MaxImageBytes)]
+    public async Task<ActionResult<WebProofDetails>> SubmitProof(Guid id, IFormFile? file, [FromForm] long walletId,
+        [FromForm] decimal amount, [FromForm] string? transferReference,
+        [FromHeader(Name = "Idempotency-Key")] string? key, CancellationToken token)
+    {
+        var owner = await OwnerAsync(createGuest: false, token);
+        if (owner.IsFailure) return owner.Error.ToResponse();
+        if (file is null || file.Length is <= 0 or > WebPaymentProofs.MaxImageBytes)
+            return Error.Validation("ارفع صورة إثبات صالحة.", "web_image_invalid").ToResponse();
+
+        using var image = new MemoryStream((int)file.Length);
+        await file.CopyToAsync(image, token);
+        var result = await proofs.SubmitAsync(owner.Value, id, key ?? string.Empty, walletId, amount,
+            transferReference ?? string.Empty, image.ToArray(), token);
+        return result.IsSuccess ? StatusCode(StatusCodes.Status201Created, result.Value) : result.Error.ToResponse();
+    }
+
+    [AllowAnonymous]
+    [HttpGet("~/api/v1/store/orders/{id:guid}/payment-proofs")]
+    public async Task<ActionResult<IReadOnlyList<WebProofDetails>>> ListProofs(Guid id, CancellationToken token)
+    {
+        var owner = await OwnerAsync(createGuest: false, token);
+        if (owner.IsFailure) return owner.Error.ToResponse();
+        var result = await proofs.OwnerListAsync(owner.Value, id, token);
+        return result.IsSuccess ? Ok(result.Value) : result.Error.ToResponse();
+    }
+
+    [AllowAnonymous]
+    [HttpGet("~/api/v1/store/orders/{id:guid}/payment-wallets")]
+    public async Task<ActionResult<IReadOnlyList<WebProofWallet>>> ListPaymentWallets(Guid id, CancellationToken token)
+    {
+        var owner = await OwnerAsync(createGuest: false, token);
+        if (owner.IsFailure) return owner.Error.ToResponse();
+        var result = await proofs.WalletsAsync(owner.Value, id, token);
+        return result.IsSuccess ? Ok(result.Value) : result.Error.ToResponse();
     }
 
     private async Task<Result<WebStoreAccess>> OwnerAsync(bool createGuest, CancellationToken token)
