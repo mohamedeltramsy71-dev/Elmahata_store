@@ -1,0 +1,181 @@
+using System.Text.Json;
+using Elmahata.Application.Abstractions;
+using Elmahata.Application.Common;
+using Elmahata.Application.Promotions;
+using Elmahata.Domain.WebStore;
+using Microsoft.EntityFrameworkCore;
+
+namespace Elmahata.Application.WebStore;
+
+public sealed class WebOrderLifecycle(IAppDbContext db, IClock clock, ICurrentUser staff, WebBranchScope scope,
+    WebRequestReplay replay, WebOrderBenefits benefits, WebOrderRepricing repricing)
+{
+    private static readonly Error Missing = Error.NotFound("طلب المتجر غير متاح.", "web_order_not_found");
+    private static readonly Error Closed = Error.Conflict("حالة الطلب الحالية لا تسمح بالإجراء.", "web_order_state_conflict");
+
+    public async Task<Result<WebOrderChange>> CancelAsync(WebStoreAccess owner, Guid id, string key, CancellationToken token)
+    {
+        var written = await replay.ExecuteAsync(owner, $"cancel-order/{id:N}", key, id.ToByteArray(), async () =>
+        {
+            var order = await OwnedAsync(owner, id, token);
+            if (order is null) return Result<WebRequestResult>.Failure(Missing);
+            var closed = await CloseAsync(order, WebOrderStatus.Cancelled, (WebOrderActorKind)owner.PrincipalKind, null, token);
+            return closed.IsSuccess ? Result<WebRequestResult>.Success(new(order.Id, 200)) : Result<WebRequestResult>.Failure(closed.Error);
+        }, token);
+        return await ReadReplayAsync(owner, id, written, token);
+    }
+
+    public async Task<Result<WebOrderChange>> AcceptAsync(WebStoreAccess owner, Guid id, Guid quoteId, string key, CancellationToken token)
+    {
+        var written = await replay.ExecuteAsync(owner, $"accept-order/{id:N}", key, quoteId.ToByteArray(), async () =>
+        {
+            var order = await OwnedAsync(owner, id, token);
+            if (order is null) return Result<WebRequestResult>.Failure(Missing);
+            if (order.Status != WebOrderStatus.AwaitingApproval || order.ExpiresAtUtc <= clock.UtcNow || order.PendingQuoteId != quoteId)
+                return Result<WebRequestResult>.Failure(Closed);
+
+            await ClaimAsync(order, token);
+            var accepted = await repricing.AcceptAsync(order, quoteId, token);
+            if (accepted.IsFailure) return Result<WebRequestResult>.Failure(accepted.Error);
+            order.PendingQuoteId = null;
+            Move(order, WebOrderStatus.PendingReview, (WebOrderActorKind)owner.PrincipalKind, accepted.Value, null);
+            await db.SaveChangesAsync(token);
+            return Result<WebRequestResult>.Success(new(order.Id, 200));
+        }, token, consistentReads: true);
+        return await ReadReplayAsync(owner, id, written, token);
+    }
+
+    public async Task<Result<WebOrderChange>> RejectAsync(int branch, long id, string reason, CancellationToken token)
+    {
+        var order = await StaffOrderAsync(branch, id, token);
+        if (order is null) return Result<WebOrderChange>.Failure(Missing);
+        var closed = await CloseAsync(order, WebOrderStatus.Rejected, WebOrderActorKind.Staff, reason.Trim(), token);
+        return closed.IsSuccess ? Result<WebOrderChange>.Success(Details(order)) : Result<WebOrderChange>.Failure(closed.Error);
+    }
+
+    public async Task<Result<WebCheckoutDetails>> RequoteAsync(int branch, long id, WebOrderRequoteRequest request, CancellationToken token)
+    {
+        var order = await StaffOrderAsync(branch, id, token);
+        if (order is null) return Result<WebCheckoutDetails>.Failure(Missing);
+        if (!Live(order.Status) || order.ExpiresAtUtc <= clock.UtcNow) return Result<WebCheckoutDetails>.Failure(Closed);
+
+        await ClaimAsync(order, token);
+        var latest = await db.WebOrderAttempts.Where(row => row.BranchId == branch && row.OrderId == id)
+            .OrderByDescending(row => row.AttemptNo).FirstAsync(token);
+        if (latest.IsCurrent)
+        {
+            var released = await benefits.ReleaseBenefitsAsync(Key(order, latest), token);
+            if (released.IsFailure) return Result<WebCheckoutDetails>.Failure(released.Error);
+            latest.IsCurrent = false;
+        }
+
+        var proposed = await repricing.ProposeAsync(order, latest, request, token);
+        if (proposed.IsFailure) return proposed;
+
+        order.PendingQuoteId = proposed.Value.Id;
+        Move(order, WebOrderStatus.AwaitingApproval, WebOrderActorKind.Staff, latest.Id, null);
+        await db.SaveChangesAsync(token);
+        return proposed;
+    }
+
+    public async Task<IReadOnlyList<WebOrderReviewItem>> ReviewAsync(int branch, long? after, CancellationToken token)
+    {
+        if (scope.BranchId != branch || staff.UserId is null) throw new InvalidOperationException("Order review requires a staff branch.");
+        return await db.WebOrders.AsNoTracking().Where(row => row.BranchId == branch && row.Id > (after ?? 0) &&
+            (row.Status == WebOrderStatus.PendingReview || row.Status == WebOrderStatus.AwaitingApproval))
+            .OrderBy(row => row.Id).Take(100)
+            .Select(row => new WebOrderReviewItem(row.Id, row.PublicId, row.Number, row.Status, row.ExpiresAtUtc)).ToListAsync(token);
+    }
+
+    public async Task<IReadOnlyList<WebOrderExpiry>> DueAsync(CancellationToken token)
+    {
+        var now = clock.UtcNow;
+        return await db.WebOrders.IgnoreQueryFilters().AsNoTracking()
+            .Where(row => (row.Status == WebOrderStatus.PendingReview || row.Status == WebOrderStatus.AwaitingApproval)
+                && row.ExpiresAtUtc <= now)
+            .OrderBy(row => row.ExpiresAtUtc).ThenBy(row => row.Id).Take(100)
+            .Select(row => new WebOrderExpiry(row.BranchId, row.Id)).ToListAsync(token);
+    }
+
+    public async Task<Result> ExpireAsync(WebOrderExpiry item, CancellationToken token)
+    {
+        if (scope.BranchId != item.BranchId || scope.Access is not null)
+            throw new InvalidOperationException("Order expiry requires a bound worker scope.");
+
+        await using var transaction = await db.Database.BeginTransactionAsync(token);
+        var order = await db.WebOrders.SingleOrDefaultAsync(row => row.BranchId == item.BranchId && row.Id == item.OrderId, token);
+        if (order is null || !Live(order.Status) || order.ExpiresAtUtc > clock.UtcNow) return Result.Success();
+
+        var closed = await CloseAsync(order, WebOrderStatus.Expired, WebOrderActorKind.Worker, null, token);
+        if (closed.IsSuccess) await transaction.CommitAsync(token);
+        return closed;
+    }
+
+    private async Task<Result> CloseAsync(WebOrder order, WebOrderStatus target, WebOrderActorKind actor, string? reason,
+        CancellationToken token)
+    {
+        if (order.Status == target) return Result.Success();
+        if (!Live(order.Status) || (target != WebOrderStatus.Expired && order.ExpiresAtUtc <= clock.UtcNow))
+            return Result.Failure(Closed);
+
+        await ClaimAsync(order, token);
+        var current = await db.WebOrderAttempts.SingleOrDefaultAsync(row =>
+            row.BranchId == order.BranchId && row.OrderId == order.Id && row.IsCurrent, token);
+        if (current is not null)
+        {
+            var released = await benefits.ReleaseBenefitsAsync(Key(order, current), token);
+            if (released.IsFailure) return Result.Failure(released.Error);
+            current.IsCurrent = false;
+        }
+
+        order.PendingQuoteId = null;
+        Move(order, target, actor, current?.Id, reason);
+        await db.SaveChangesAsync(token);
+        return Result.Success();
+    }
+
+    private async Task ClaimAsync(WebOrder order, CancellationToken token)
+    {
+        if (db.Database.CurrentTransaction is null) throw new InvalidOperationException("Order transitions require a transaction.");
+        // Check the row version and take the order write lock before its reservation can change.
+        db.Entry(order).Property(row => row.Status).IsModified = true;
+        await db.SaveChangesAsync(token);
+    }
+
+    private void Move(WebOrder order, WebOrderStatus target, WebOrderActorKind actor, long? attempt, string? reason)
+    {
+        order.Events.Add(new WebOrderEvent
+        {
+            BranchId = order.BranchId, EventKey = Guid.NewGuid().ToString("N"), Kind = target.ToString(),
+            FromStatus = order.Status, ToStatus = target, OccurredAtUtc = clock.UtcNow,
+            ActorKind = actor, AccountId = actor == WebOrderActorKind.Customer ? order.AccountId : null,
+            StaffId = actor == WebOrderActorKind.Staff ? staff.UserId : null, AttemptId = attempt, Reason = reason,
+        });
+        order.Status = target;
+    }
+
+    private async Task<WebOrder?> OwnedAsync(WebStoreAccess owner, Guid id, CancellationToken token)
+    {
+        if (!ReferenceEquals(scope.Access, owner)) throw new InvalidOperationException("Order lifecycle requires a validated owner.");
+        var order = await db.WebOrders.SingleOrDefaultAsync(row => row.BranchId == owner.BranchId && row.PublicId == id, token);
+        return order is not null && owner.Owns(order.BranchId, order.AccountId, order.GuestSessionId) ? order : null;
+    }
+
+    private Task<WebOrder?> StaffOrderAsync(int branch, long id, CancellationToken token)
+    {
+        if (scope.BranchId != branch || staff.UserId is null) throw new InvalidOperationException("Order review requires a staff branch.");
+        return db.WebOrders.SingleOrDefaultAsync(row => row.BranchId == branch && row.Id == id, token);
+    }
+
+    private async Task<Result<WebOrderChange>> ReadReplayAsync(WebStoreAccess owner, Guid id, Result<WebRequestResult> result, CancellationToken token)
+    {
+        if (result.IsFailure) return Result<WebOrderChange>.Failure(result.Error);
+        var order = await OwnedAsync(owner, id, token);
+        return order is null ? Result<WebOrderChange>.Failure(Missing) : Result<WebOrderChange>.Success(Details(order));
+    }
+
+    private static bool Live(WebOrderStatus status) => status is WebOrderStatus.PendingReview or WebOrderStatus.AwaitingApproval;
+    private static WebOrderChange Details(WebOrder order) => new(order.PublicId, order.Status, order.ExpiresAtUtc);
+    private static WebBenefitKey Key(WebOrder order, WebOrderAttempt attempt) =>
+        new(new(order.BranchId, order.AccountId), attempt.WebOrderKey);
+}

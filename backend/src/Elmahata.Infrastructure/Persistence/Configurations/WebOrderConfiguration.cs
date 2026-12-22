@@ -68,6 +68,7 @@ internal sealed class WebOrderConfiguration : IEntityTypeConfiguration<WebOrder>
     {
         builder.Property(row => row.EventKey).HasMaxLength(100);
         builder.Property(row => row.Kind).HasMaxLength(60);
+        builder.Property(row => row.Reason).HasMaxLength(500);
         builder.HasIndex(row => new { row.OrderId, row.EventKey }).IsUnique();
         builder.HasOne<WebOrder>().WithMany(row => row.Events).HasForeignKey(row => new { row.BranchId, row.OrderId })
             .HasPrincipalKey(row => new { row.BranchId, row.Id }).OnDelete(DeleteBehavior.Restrict);

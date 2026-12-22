@@ -17,7 +17,7 @@ public sealed class WebSubmitOrderRequest
 
 public sealed record WebOrderDetails(Guid Id, string Number, WebOrderStatus Status, DateTime SubmittedAtUtc,
     DateTime ExpiresAtUtc, WebCheckoutAddress Address, WebCheckoutShipping Shipping,
-    IReadOnlyList<WebCheckoutLine> Lines, decimal GoodsNet, decimal Total);
+    IReadOnlyList<WebCheckoutLine> Lines, decimal GoodsNet, decimal Total, WebCheckoutDetails? ProposedQuote = null);
 
 public sealed class WebOrders(IAppDbContext db, WebCarts carts, WebCheckout checkout, WebStoreConfiguration store,
     WebRequestReplay replay, WebOrderBenefits benefits, CustomerService customers, IDocumentNumberService numbering)
@@ -159,7 +159,7 @@ public sealed class WebOrders(IAppDbContext db, WebCarts carts, WebCheckout chec
         order.Events.Add(new WebOrderEvent
         {
             BranchId = owner.BranchId, EventKey = "submitted", Kind = "Submitted", ToStatus = order.Status,
-            OccurredAtUtc = submitted, ActorKind = owner.PrincipalKind, AccountId = accountId,
+            OccurredAtUtc = submitted, ActorKind = (WebOrderActorKind)owner.PrincipalKind, AccountId = accountId,
         });
         db.Entry(quote).State = EntityState.Unchanged;
         quote.AcceptedAtUtc = submitted;
@@ -183,16 +183,20 @@ public sealed class WebOrders(IAppDbContext db, WebCarts carts, WebCheckout chec
         carts.EnsureAccess(owner);
         var record = await (from order in orders.AsNoTracking()
                             join attempt in db.WebOrderAttempts.AsNoTracking() on order.Id equals attempt.OrderId
-                            where attempt.BranchId == owner.BranchId && attempt.IsCurrent
+                            where attempt.BranchId == owner.BranchId && attempt.AttemptNo == order.Attempts.Max(row => row.AttemptNo)
                             select new { order.PublicId, order.Number, order.Status, order.SubmittedAtUtc,
-                                order.ExpiresAtUtc, attempt.Snapshot }).SingleOrDefaultAsync(token);
+                                order.ExpiresAtUtc, order.PendingQuoteId, attempt.Snapshot }).SingleOrDefaultAsync(token);
         if (record is null)
         {
             return Result<WebOrderDetails>.Failure(Missing);
         }
 
         var snapshot = JsonSerializer.Deserialize<WebCheckoutDetails>(record.Snapshot)!;
+        var proposal = record.PendingQuoteId is Guid pending
+            ? await db.WebCheckoutQuotes.AsNoTracking().Where(row => row.Id == pending && row.BranchId == owner.BranchId)
+                .Select(row => row.Snapshot).SingleOrDefaultAsync(token)
+            : null;
         return Result<WebOrderDetails>.Success(new(record.PublicId, record.Number, record.Status, record.SubmittedAtUtc,
-            record.ExpiresAtUtc, snapshot.Address, snapshot.Shipping, snapshot.Lines, snapshot.GoodsNet, snapshot.Total));
+            record.ExpiresAtUtc, snapshot.Address, snapshot.Shipping, snapshot.Lines, snapshot.GoodsNet, snapshot.Total, proposal is null ? null : JsonSerializer.Deserialize<WebCheckoutDetails>(proposal)));
     }
 }
