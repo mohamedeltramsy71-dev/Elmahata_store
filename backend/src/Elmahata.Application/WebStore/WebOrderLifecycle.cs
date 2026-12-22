@@ -8,7 +8,7 @@ using Microsoft.EntityFrameworkCore;
 namespace Elmahata.Application.WebStore;
 
 public sealed class WebOrderLifecycle(IAppDbContext db, IClock clock, ICurrentUser staff, WebBranchScope scope,
-    WebRequestReplay replay, WebOrderBenefits benefits, WebOrderRepricing repricing)
+    WebRequestReplay replay, WebOrderBenefits benefits, WebOrderRepricing repricing, WebOrderPayments payments)
 {
     private static readonly Error Missing = Error.NotFound("طلب المتجر غير متاح.", "web_order_not_found");
     private static readonly Error Closed = Error.Conflict("حالة الطلب الحالية لا تسمح بالإجراء.", "web_order_state_conflict");
@@ -38,7 +38,14 @@ public sealed class WebOrderLifecycle(IAppDbContext db, IClock clock, ICurrentUs
             var accepted = await repricing.AcceptAsync(order, quoteId, token);
             if (accepted.IsFailure) return Result<WebRequestResult>.Failure(accepted.Error);
             order.PendingQuoteId = null;
-            Move(order, WebOrderStatus.PendingReview, (WebOrderActorKind)owner.PrincipalKind, accepted.Value, null);
+            var source = Move(order, WebOrderStatus.PendingReview, (WebOrderActorKind)owner.PrincipalKind, accepted.Value, null);
+            await db.SaveChangesAsync(token);
+            var paid = await payments.ReadAsync(order.BranchId, order.Id, token);
+            var total = await (from attempt in db.WebOrderAttempts.AsNoTracking()
+                               join document in db.PriceDocuments.IgnoreQueryFilters().AsNoTracking() on attempt.PriceDocumentId equals document.Id
+                               where attempt.Id == accepted.Value && attempt.BranchId == order.BranchId
+                               select document.Total).SingleAsync(token);
+            payments.AddDue(order, source, paid.Applied - total, WebRefundDueReason.PriceReduced);
             await db.SaveChangesAsync(token);
             return Result<WebRequestResult>.Success(new(order.Id, 200));
         }, token, consistentReads: true);
@@ -129,7 +136,10 @@ public sealed class WebOrderLifecycle(IAppDbContext db, IClock clock, ICurrentUs
         }
 
         order.PendingQuoteId = null;
-        Move(order, target, actor, current?.Id, reason);
+        var source = Move(order, target, actor, current?.Id, reason);
+        await db.SaveChangesAsync(token);
+        var paid = await payments.ReadAsync(order.BranchId, order.Id, token);
+        payments.AddDue(order, source, paid.Applied, WebRefundDueReason.OrderClosed);
         await db.SaveChangesAsync(token);
         return Result.Success();
     }
@@ -142,16 +152,18 @@ public sealed class WebOrderLifecycle(IAppDbContext db, IClock clock, ICurrentUs
         await db.SaveChangesAsync(token);
     }
 
-    private void Move(WebOrder order, WebOrderStatus target, WebOrderActorKind actor, long? attempt, string? reason)
+    private WebOrderEvent Move(WebOrder order, WebOrderStatus target, WebOrderActorKind actor, long? attempt, string? reason)
     {
-        order.Events.Add(new WebOrderEvent
+        var entry = new WebOrderEvent
         {
             BranchId = order.BranchId, EventKey = Guid.NewGuid().ToString("N"), Kind = target.ToString(),
             FromStatus = order.Status, ToStatus = target, OccurredAtUtc = clock.UtcNow,
             ActorKind = actor, AccountId = actor == WebOrderActorKind.Customer ? order.AccountId : null,
             StaffId = actor == WebOrderActorKind.Staff ? staff.UserId : null, AttemptId = attempt, Reason = reason,
-        });
+        };
+        order.Events.Add(entry);
         order.Status = target;
+        return entry;
     }
 
     private async Task<WebOrder?> OwnedAsync(WebStoreAccess owner, Guid id, CancellationToken token)

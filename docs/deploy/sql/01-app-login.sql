@@ -156,3 +156,9 @@ BEGIN
     DENY UPDATE ON OBJECT::[dbo].[WebPaymentProofs] ([BranchId], [OrderId], [MediaId], [DestinationWalletId],
         [DeclaredAmount], [TransferReference], [NormalizedReference], [SubmittedAtUtc]) TO [$(AppLogin)];
 END;
+
+-- Web receipts and refund obligations are immutable after posting.
+IF OBJECT_ID(N'dbo.WebReceipts', N'U') IS NOT NULL
+    DENY UPDATE, DELETE ON OBJECT::[dbo].[WebReceipts] TO [$(AppLogin)];
+IF OBJECT_ID(N'dbo.WebRefundDues', N'U') IS NOT NULL
+    DENY UPDATE, DELETE ON OBJECT::[dbo].[WebRefundDues] TO [$(AppLogin)];

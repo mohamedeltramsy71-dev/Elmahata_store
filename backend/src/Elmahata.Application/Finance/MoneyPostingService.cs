@@ -74,6 +74,40 @@ public sealed class MoneyPostingService(
         return Result<MoneyTransaction>.Success(header);
     }
 
+    internal async Task<Result<MoneyTransaction>> PostWebReceiptAsync(int branchId, long walletId, decimal amount,
+        string normalizedReference, string orderNumber, CancellationToken token)
+    {
+        var route = new AccountRoute(walletId);
+        LockedBatch batch;
+        PostingPlan plan;
+        try
+        {
+            batch = await PrepareAsync(branchId, "WebPaymentProofs.Approve", [route], token);
+            var wallet = batch.Accounts[walletId];
+            if (wallet.Kind != AccountKind.Wallet || !wallet.IsActive)
+                return Result<MoneyTransaction>.Failure(Error.Conflict("محفظة الاستلام غير متاحة.", "web_receipt_wallet_unavailable"));
+
+            plan = FinanceRules.Movement(branchId, batch.Target(route), amount);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return Result<MoneyTransaction>.Failure(Error.Forbidden("لا توجد صلاحية لاعتماد القبض."));
+        }
+        catch (Exception error) when (error is InvalidOperationException or ArgumentException)
+        {
+            return Result<MoneyTransaction>.Failure(Error.Conflict("راجع تفعيل الفرع والمحفظة.", "web_receipt_wallet_unavailable"));
+        }
+
+        if (await db.WebReceipts.AsNoTracking().AnyAsync(row => row.BranchId == branchId &&
+            row.WalletAccountId == walletId && row.NormalizedReference == normalizedReference, token))
+        {
+            return Result<MoneyTransaction>.Failure(Error.Conflict("مرجع التحويل اتسجّل على المحفظة بالفعل.", "web_receipt_reference_used"));
+        }
+
+        return Result<MoneyTransaction>.Success(await WriteAsync(batch, plan, MoneyTransactionKind.WebReceipt,
+            $"Web order {orderNumber}", token, reference: normalizedReference));
+    }
+
     public async Task<Result<MoneyTransaction>> PostExpenseAsync(int branchId, AccountRoute route, int categoryId,
         decimal amount, string reason, CancellationToken token)
     {

@@ -17,10 +17,10 @@ public sealed class WebSubmitOrderRequest
 
 public sealed record WebOrderDetails(Guid Id, string Number, WebOrderStatus Status, DateTime SubmittedAtUtc,
     DateTime ExpiresAtUtc, WebCheckoutAddress Address, WebCheckoutShipping Shipping,
-    IReadOnlyList<WebCheckoutLine> Lines, decimal GoodsNet, decimal Total, WebCheckoutDetails? ProposedQuote = null);
+    IReadOnlyList<WebCheckoutLine> Lines, decimal GoodsNet, decimal Total, WebCheckoutDetails? ProposedQuote = null, WebOrderMoney? Payments = null);
 
 public sealed class WebOrders(IAppDbContext db, WebCarts carts, WebCheckout checkout, WebStoreConfiguration store,
-    WebRequestReplay replay, WebOrderBenefits benefits, CustomerService customers, IDocumentNumberService numbering)
+    WebRequestReplay replay, WebOrderBenefits benefits, CustomerService customers, IDocumentNumberService numbering, WebOrderPayments payments)
 {
     private static readonly Error Missing = Error.NotFound("طلب المتجر غير متاح.", "web_order_not_found");
     private static readonly Error Changed = Error.Conflict("معاينة الطلب اتغيرت. اطلب معاينة جديدة.", "web_quote_changed");
@@ -184,7 +184,7 @@ public sealed class WebOrders(IAppDbContext db, WebCarts carts, WebCheckout chec
         var record = await (from order in orders.AsNoTracking()
                             join attempt in db.WebOrderAttempts.AsNoTracking() on order.Id equals attempt.OrderId
                             where attempt.BranchId == owner.BranchId && attempt.AttemptNo == order.Attempts.Max(row => row.AttemptNo)
-                            select new { order.PublicId, order.Number, order.Status, order.SubmittedAtUtc,
+                            select new { order.Id, order.PublicId, order.Number, order.Status, order.SubmittedAtUtc,
                                 order.ExpiresAtUtc, order.PendingQuoteId, attempt.Snapshot }).SingleOrDefaultAsync(token);
         if (record is null)
         {
@@ -196,7 +196,8 @@ public sealed class WebOrders(IAppDbContext db, WebCarts carts, WebCheckout chec
             ? await db.WebCheckoutQuotes.AsNoTracking().Where(row => row.Id == pending && row.BranchId == owner.BranchId)
                 .Select(row => row.Snapshot).SingleOrDefaultAsync(token)
             : null;
+        var money = await payments.ReadAsync(owner.BranchId, record.Id, token);
         return Result<WebOrderDetails>.Success(new(record.PublicId, record.Number, record.Status, record.SubmittedAtUtc,
-            record.ExpiresAtUtc, snapshot.Address, snapshot.Shipping, snapshot.Lines, snapshot.GoodsNet, snapshot.Total, proposal is null ? null : JsonSerializer.Deserialize<WebCheckoutDetails>(proposal)));
+            record.ExpiresAtUtc, snapshot.Address, snapshot.Shipping, snapshot.Lines, snapshot.GoodsNet, snapshot.Total, proposal is null ? null : JsonSerializer.Deserialize<WebCheckoutDetails>(proposal), money));
     }
 }

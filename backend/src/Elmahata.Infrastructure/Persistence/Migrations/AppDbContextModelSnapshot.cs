@@ -1569,7 +1569,7 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
 
                     b.ToTable("MoneyTransactions", t =>
                         {
-                            t.HasCheckConstraint("CK_MoneyTransactions_Kind", "[Kind] BETWEEN 1 AND 13");
+                            t.HasCheckConstraint("CK_MoneyTransactions_Kind", "[Kind] BETWEEN 1 AND 14");
 
                             t.HasCheckConstraint("CK_MoneyTransactions_Number", "[Number] IS NULL OR LEN([Number]) > 0");
 
@@ -7114,6 +7114,110 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                     b.ToTable("WebProductImages");
                 });
 
+            modelBuilder.Entity("Elmahata.Domain.WebStore.WebReceipt", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<int>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<long>("MoneyTransactionId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("NormalizedReference")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)")
+                        .UseCollation("Latin1_General_100_BIN2");
+
+                    b.Property<long>("OrderId")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTime>("PostedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<long>("ProofId")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("VerifiedById")
+                        .HasColumnType("int");
+
+                    b.Property<long>("WalletAccountId")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("MoneyTransactionId")
+                        .IsUnique();
+
+                    b.HasIndex("ProofId")
+                        .IsUnique();
+
+                    b.HasIndex("VerifiedById");
+
+                    b.HasIndex("BranchId", "MoneyTransactionId");
+
+                    b.HasIndex("BranchId", "OrderId");
+
+                    b.HasIndex("BranchId", "ProofId");
+
+                    b.HasIndex("WalletAccountId", "NormalizedReference")
+                        .IsUnique();
+
+                    b.ToTable("WebReceipts", t =>
+                        {
+                            t.HasCheckConstraint("CK_WebReceipts_Amount", "[Amount] > 0");
+                        });
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.WebStore.WebRefundDue", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<decimal>("DueAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<long>("OrderId")
+                        .HasColumnType("bigint");
+
+                    b.Property<byte>("ReasonKind")
+                        .HasColumnType("tinyint");
+
+                    b.Property<long>("SourceEventId")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BranchId", "OrderId");
+
+                    b.HasIndex("SourceEventId", "ReasonKind")
+                        .IsUnique();
+
+                    b.ToTable("WebRefundDues", t =>
+                        {
+                            t.HasCheckConstraint("CK_WebRefundDues_Amount", "[DueAmount] > 0");
+                        });
+                });
+
             modelBuilder.Entity("Elmahata.Domain.WebStore.WebRequestKey", b =>
                 {
                     b.Property<long>("Id")
@@ -9769,6 +9873,58 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                         .HasForeignKey("BranchId", "ListingId", "ListingVariantId")
                         .HasPrincipalKey("BranchId", "ListingId", "Id")
                         .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.WebStore.WebReceipt", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Identity.User", null)
+                        .WithMany()
+                        .HasForeignKey("VerifiedById")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Finance.MoneyAccount", null)
+                        .WithMany()
+                        .HasForeignKey("WalletAccountId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Finance.MoneyTransaction", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId", "MoneyTransactionId")
+                        .HasPrincipalKey("BranchId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.WebStore.WebOrder", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId", "OrderId")
+                        .HasPrincipalKey("BranchId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.WebStore.WebPaymentProof", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId", "ProofId")
+                        .HasPrincipalKey("BranchId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.WebStore.WebRefundDue", b =>
+                {
+                    b.HasOne("Elmahata.Domain.WebStore.WebOrderEvent", null)
+                        .WithMany()
+                        .HasForeignKey("SourceEventId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.WebStore.WebOrder", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId", "OrderId")
+                        .HasPrincipalKey("BranchId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Elmahata.Domain.WebStore.WebRequestKey", b =>

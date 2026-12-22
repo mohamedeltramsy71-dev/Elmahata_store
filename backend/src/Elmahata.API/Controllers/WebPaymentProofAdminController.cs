@@ -7,7 +7,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace Elmahata.API.Controllers;
 
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-public sealed class WebPaymentProofAdminController(WebCatalogScope scope, WebPaymentProofs proofs) : ApiControllerBase
+public sealed class WebPaymentProofAdminController(WebCatalogScope scope, WebPaymentProofs proofs, WebReceiptPosting receipts, WebOrderPayments payments) : ApiControllerBase
 {
     private const string Path = "~/api/v1/web-admin/proofs";
 
@@ -30,6 +30,27 @@ public sealed class WebPaymentProofAdminController(WebCatalogScope scope, WebPay
         if (result.IsFailure) return result.Error.ToResponse();
         Response.Headers["X-Content-Type-Options"] = "nosniff";
         return File(result.Value.Bytes, result.Value.ContentType);
+    }
+
+    [HttpGet("~/api/v1/web-admin/refunds")]
+    [HasPermission("WebPaymentProofs.View")]
+    public async Task<ActionResult<IReadOnlyList<WebRefundDueDetails>>> Refunds([FromQuery] int? branchId, [FromQuery] long? afterId,
+        CancellationToken token)
+    {
+        var branch = await scope.AdminAsync(branchId, token);
+        return branch.IsFailure ? branch.Error.ToResponse() : Ok(await payments.ReviewAsync(branch.Value, afterId, token));
+    }
+
+    [HttpPost(Path + "/{id:long}/approve")]
+    [HasPermission("WebPaymentProofs.Approve")]
+    [Idempotent]
+    public async Task<ActionResult<WebReceiptDetails>> Approve(long id, WebProofApproveRequest request, [FromQuery] int? branchId,
+        CancellationToken token)
+    {
+        var branch = await scope.AdminAsync(branchId, token);
+        if (branch.IsFailure) return branch.Error.ToResponse();
+        var result = await receipts.ApproveAsync(branch.Value, id, request, token);
+        return result.IsSuccess ? result.Value : result.Error.ToResponse();
     }
 
     [HttpPost(Path + "/{id:long}/reject")]
