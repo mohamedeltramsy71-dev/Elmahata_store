@@ -6469,6 +6469,154 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                     b.ToTable("WebFavorites");
                 });
 
+            modelBuilder.Entity("Elmahata.Domain.WebStore.WebFulfillment", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<long>("AttemptId")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("ExecutedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int>("ExecutedById")
+                        .HasColumnType("int");
+
+                    b.Property<long>("OrderId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("ShippingOrderId")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AttemptId")
+                        .IsUnique();
+
+                    b.HasIndex("ExecutedById");
+
+                    b.HasIndex("OrderId")
+                        .IsUnique();
+
+                    b.HasIndex("ShippingOrderId")
+                        .IsUnique();
+
+                    b.HasIndex("BranchId", "AttemptId");
+
+                    b.HasIndex("BranchId", "OrderId");
+
+                    b.ToTable("WebFulfillments");
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.WebStore.WebFulfillmentLine", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("CostUnknown")
+                        .HasColumnType("bit");
+
+                    b.Property<long>("FulfillmentId")
+                        .HasColumnType("bigint");
+
+                    b.Property<decimal>("NetAmount")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<long>("PriceLineId")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("Quantity")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("SerialTracked")
+                        .HasColumnType("bit");
+
+                    b.Property<decimal>("TotalCost")
+                        .HasPrecision(28, 4)
+                        .HasColumnType("decimal(28,4)");
+
+                    b.Property<int>("VariantId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PriceLineId")
+                        .IsUnique();
+
+                    b.HasIndex("VariantId");
+
+                    b.ToTable("WebFulfillmentLines", t =>
+                        {
+                            t.HasCheckConstraint("CK_WebFulfillmentLines_Amounts", "[Quantity] > 0 AND [NetAmount] >= 0 AND [TotalCost] >= 0");
+                        });
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.WebStore.WebFulfillmentUnit", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<decimal>("ActualCost")
+                        .HasPrecision(18, 4)
+                        .HasColumnType("decimal(18,4)");
+
+                    b.Property<int>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<long>("FulfillmentId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("FulfillmentLineId")
+                        .HasColumnType("bigint");
+
+                    b.Property<decimal>("NetShare")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<long>("ProductUnitId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Serial1Snapshot")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("Serial2Snapshot")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProductUnitId");
+
+                    b.HasIndex("FulfillmentId", "ProductUnitId")
+                        .IsUnique();
+
+                    b.HasIndex("BranchId", "FulfillmentId", "FulfillmentLineId");
+
+                    b.ToTable("WebFulfillmentUnits", t =>
+                        {
+                            t.HasCheckConstraint("CK_WebFulfillmentUnits_Amounts", "[ActualCost] >= 0 AND [NetShare] >= 0");
+                        });
+                });
+
             modelBuilder.Entity("Elmahata.Domain.WebStore.WebGuestSession", b =>
                 {
                     b.Property<long>("Id")
@@ -9642,6 +9790,73 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Elmahata.Domain.WebStore.WebFulfillment", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Identity.User", null)
+                        .WithMany()
+                        .HasForeignKey("ExecutedById")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Shipping.ShippingOrder", null)
+                        .WithMany()
+                        .HasForeignKey("ShippingOrderId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.WebStore.WebOrderAttempt", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId", "AttemptId")
+                        .HasPrincipalKey("BranchId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.WebStore.WebOrder", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId", "OrderId")
+                        .HasPrincipalKey("BranchId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.WebStore.WebFulfillmentLine", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Promotions.PriceLine", null)
+                        .WithMany()
+                        .HasForeignKey("PriceLineId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Catalog.ProductVariant", null)
+                        .WithMany()
+                        .HasForeignKey("VariantId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.WebStore.WebFulfillment", null)
+                        .WithMany("Lines")
+                        .HasForeignKey("BranchId", "FulfillmentId")
+                        .HasPrincipalKey("BranchId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.WebStore.WebFulfillmentUnit", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Inventory.ProductUnit", null)
+                        .WithMany()
+                        .HasForeignKey("ProductUnitId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.WebStore.WebFulfillmentLine", null)
+                        .WithMany("Units")
+                        .HasForeignKey("BranchId", "FulfillmentId", "FulfillmentLineId")
+                        .HasPrincipalKey("BranchId", "FulfillmentId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Elmahata.Domain.WebStore.WebGuestSession", b =>
                 {
                     b.HasOne("Elmahata.Domain.Branches.Branch", null)
@@ -10038,6 +10253,16 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
             modelBuilder.Entity("Elmahata.Domain.WebStore.WebCart", b =>
                 {
                     b.Navigation("Items");
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.WebStore.WebFulfillment", b =>
+                {
+                    b.Navigation("Lines");
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.WebStore.WebFulfillmentLine", b =>
+                {
+                    b.Navigation("Units");
                 });
 
             modelBuilder.Entity("Elmahata.Domain.WebStore.WebListing", b =>

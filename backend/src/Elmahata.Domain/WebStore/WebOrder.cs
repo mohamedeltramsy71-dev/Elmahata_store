@@ -9,6 +9,7 @@ public enum WebOrderStatus : byte
     Rejected = 3,
     Cancelled = 4,
     Expired = 5,
+    Fulfilled = 6,
 }
 
 public sealed class WebOrder : IBranchOwned

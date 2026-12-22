@@ -4,6 +4,8 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using Elmahata.Application.WebStore;
 using Elmahata.Domain.Finance;
+using Elmahata.Domain.Numbering;
+using Elmahata.Application.Shipping;
 using Elmahata.Domain.Payments;
 using Elmahata.Domain.Shipping;
 using Elmahata.Domain.WebStore;
@@ -347,5 +349,60 @@ public sealed partial class WebCatalogPublishingTests
         rejection.Reason.ShouldBe("Unable to deliver");
         (await db.StockLevels.IgnoreQueryFilters().AsNoTracking().SingleAsync(row => row.VariantId == stockVariant, Token))
             .ReservedQuantity.ShouldBe(1);
+        var deliverable = await SubmitAgainAsync("new-for-fulfillment");
+        var deliveryId = await db.WebOrders.IgnoreQueryFilters().Where(row => row.PublicId == deliverable.Id)
+            .Select(row => row.Id).SingleAsync(Token);
+        proofRoute = orders + $"/{deliverable.Id}/payment-proofs";
+        guest.DefaultRequestHeaders.Remove("Idempotency-Key");
+        using var paidProof = await UploadProofAsync("proof-for-fulfillment", "Transfer-004");
+        paidProof.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var paid = (await paidProof.Content.ReadFromJsonAsync<WebProofDetails>(OrderJson, Token))!;
+        using var approvedPayment = await ApproveProofAsync(paid.Id, "receipt-for-fulfillment", "Transfer-004");
+        approvedPayment.StatusCode.ShouldBe(HttpStatusCode.OK);
+
+        var confirmRoute = $"/api/v1/web-admin/orders/{deliveryId}/confirm";
+        var sequence = await db.DocumentSequences.IgnoreQueryFilters().SingleAsync(row =>
+            row.BranchId == branch.Id && row.DocType == DocumentType.ShippingOrder && row.Year == 0, Token);
+        var previousNumber = sequence.LastNumber;
+        sequence.LastNumber = long.MaxValue;
+        await db.SaveChangesAsync(Token);
+        admin.DefaultRequestHeaders.Remove("Idempotency-Key");
+        admin.DefaultRequestHeaders.Add("Idempotency-Key", "fulfill-integration");
+        using var failedFulfillment = await admin.PostAsJsonAsync(confirmRoute, new { }, Token);
+        failedFulfillment.StatusCode.ShouldBe(HttpStatusCode.InternalServerError);
+        (await db.WebFulfillments.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(0);
+        (await db.ShippingOrders.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(0);
+        var rolledBack = await db.StockLevels.IgnoreQueryFilters().AsNoTracking()
+            .SingleAsync(row => row.VariantId == stockVariant, Token);
+        rolledBack.ReservedQuantity.ShouldBe(2);
+        rolledBack.Quantity.ShouldBe(2);
+        (await guest.GetFromJsonAsync<WebOrderDetails>(orders + $"/{deliverable.Id}", OrderJson, Token))!.Status
+            .ShouldBe(WebOrderStatus.PendingReview);
+        (await db.DocumentSequences.IgnoreQueryFilters().AsNoTracking().SingleAsync(row =>
+            row.BranchId == branch.Id && row.DocType == DocumentType.ShippingOrder && row.Year == 0, Token))
+            .LastNumber.ShouldBe(long.MaxValue);
+        sequence.LastNumber = previousNumber;
+        await db.SaveChangesAsync(Token);
+
+        using var fulfilled = await admin.PostAsJsonAsync(confirmRoute, new { }, Token);
+        fulfilled.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var result = (await fulfilled.Content.ReadFromJsonAsync<WebFulfillmentResult>(OrderJson, Token))!;
+        result.Status.ShouldBe(WebOrderStatus.Fulfilled);
+        result.Shipment!.Number.ShouldStartWith("SH");
+        result.Shipment.Status.ShouldBe(ShippingStatus.Ready);
+        result.Shipment.PaidAtDispatch.ShouldBe(35m);
+        result.Shipment.CodExpected.ShouldBe(25m);
+        using var fulfilledAgain = await admin.PostAsJsonAsync(confirmRoute, new { }, Token);
+        fulfilledAgain.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await fulfilledAgain.Content.ReadFromJsonAsync<WebFulfillmentResult>(OrderJson, Token))!.Shipment!.Id
+            .ShouldBe(result.Shipment.Id);
+        var finalStock = await db.StockLevels.IgnoreQueryFilters().AsNoTracking()
+            .SingleAsync(row => row.VariantId == stockVariant, Token);
+        finalStock.ReservedQuantity.ShouldBe(1);
+        finalStock.Quantity.ShouldBe(1);
+        (await db.WebFulfillmentLines.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(1);
+        (await db.ShippingOrders.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(1);
+        (await db.StockMovements.IgnoreQueryFilters().CountAsync(row =>
+            row.SourceType == DocumentType.WebOrder && row.SourceId == deliveryId, Token)).ShouldBe(1);
     }
 }

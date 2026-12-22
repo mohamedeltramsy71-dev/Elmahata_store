@@ -162,3 +162,11 @@ IF OBJECT_ID(N'dbo.WebReceipts', N'U') IS NOT NULL
     DENY UPDATE, DELETE ON OBJECT::[dbo].[WebReceipts] TO [$(AppLogin)];
 IF OBJECT_ID(N'dbo.WebRefundDues', N'U') IS NOT NULL
     DENY UPDATE, DELETE ON OBJECT::[dbo].[WebRefundDues] TO [$(AppLogin)];
+
+-- The physical execution and serial snapshots are permanent.
+IF OBJECT_ID(N'dbo.WebFulfillments', N'U') IS NOT NULL
+    DENY UPDATE, DELETE ON OBJECT::[dbo].[WebFulfillments] TO [$(AppLogin)];
+IF OBJECT_ID(N'dbo.WebFulfillmentLines', N'U') IS NOT NULL
+    DENY UPDATE, DELETE ON OBJECT::[dbo].[WebFulfillmentLines] TO [$(AppLogin)];
+IF OBJECT_ID(N'dbo.WebFulfillmentUnits', N'U') IS NOT NULL
+    DENY UPDATE, DELETE ON OBJECT::[dbo].[WebFulfillmentUnits] TO [$(AppLogin)];

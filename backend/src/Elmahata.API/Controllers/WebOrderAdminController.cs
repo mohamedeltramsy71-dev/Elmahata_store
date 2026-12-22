@@ -7,7 +7,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace Elmahata.API.Controllers;
 
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-public sealed class WebOrderAdminController(WebCatalogScope scope, WebOrderLifecycle lifecycle) : ApiControllerBase
+public sealed class WebOrderAdminController(WebCatalogScope scope, WebOrderLifecycle lifecycle, WebOrderFulfillment fulfillment) : ApiControllerBase
 {
     private const string Path = "~/api/v1/web-admin/orders";
 
@@ -18,6 +18,40 @@ public sealed class WebOrderAdminController(WebCatalogScope scope, WebOrderLifec
     {
         var branch = await scope.AdminAsync(branchId, token);
         return branch.IsFailure ? branch.Error.ToResponse() : Ok(await lifecycle.ReviewAsync(branch.Value, afterId, token));
+    }
+
+    [HttpGet(Path + "/{id:long}/fulfillment-lines")]
+    [HasPermission("WebOrders.View")]
+    public async Task<ActionResult<IReadOnlyList<WebFulfillmentLineDetails>>> FulfillmentLines(long id, [FromQuery] int? branchId,
+        CancellationToken token)
+    {
+        var branch = await scope.AdminAsync(branchId, token);
+        if (branch.IsFailure) return branch.Error.ToResponse();
+        var result = await fulfillment.LinesAsync(branch.Value, id, token);
+        return result.IsSuccess ? Ok(result.Value) : result.Error.ToResponse();
+    }
+
+    [HttpGet(Path + "/{id:long}/fulfillment-lines/{priceLineId:long}/units")]
+    [HasPermission("WebOrders.Approve")]
+    public async Task<ActionResult<IReadOnlyList<WebFulfillmentUnitOption>>> UnitOptions(long id, long priceLineId,
+        [FromQuery] int? branchId, [FromQuery] long? afterId, CancellationToken token)
+    {
+        var branch = await scope.AdminAsync(branchId, token);
+        if (branch.IsFailure) return branch.Error.ToResponse();
+        var result = await fulfillment.UnitOptionsAsync(branch.Value, id, priceLineId, afterId, token);
+        return result.IsSuccess ? Ok(result.Value) : result.Error.ToResponse();
+    }
+
+    [HttpPost(Path + "/{id:long}/confirm")]
+    [HasPermission("WebOrders.Approve")]
+    [Idempotent]
+    public async Task<ActionResult<WebFulfillmentResult>> Confirm(long id, WebFulfillmentRequest request, [FromQuery] int? branchId,
+        CancellationToken token)
+    {
+        var branch = await scope.AdminAsync(branchId, token);
+        if (branch.IsFailure) return branch.Error.ToResponse();
+        var result = await fulfillment.ConfirmAsync(branch.Value, id, request, token);
+        return result.IsSuccess ? result.Value : result.Error.ToResponse();
     }
 
     [HttpPost(Path + "/{id:long}/reject")]

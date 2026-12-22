@@ -44,6 +44,9 @@ public interface IAppDbContext
     DbSet<WebPaymentProof> WebPaymentProofs { get; }
     DbSet<WebRefundDue> WebRefundDues { get; }
     DbSet<WebReceipt> WebReceipts { get; }
+    DbSet<WebFulfillment> WebFulfillments { get; }
+    DbSet<WebFulfillmentLine> WebFulfillmentLines { get; }
+    DbSet<WebFulfillmentUnit> WebFulfillmentUnits { get; }
     DbSet<WebPaymentProofEvent> WebPaymentProofEvents { get; }
     DbSet<WebCartItem> WebCartItems { get; }
     DbSet<WebFavorite> WebFavorites { get; }

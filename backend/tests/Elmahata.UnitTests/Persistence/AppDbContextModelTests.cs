@@ -28,7 +28,7 @@ public class AppDbContextModelTests
     {
         using var context = CreateContext();
 
-        GetModel(context).GetEntityTypes().Count().ShouldBe(132);
+        GetModel(context).GetEntityTypes().Count().ShouldBe(135);
     }
 
     [Fact]
@@ -41,7 +41,7 @@ public class AppDbContextModelTests
             .Where(entity => typeof(IBranchOwned).IsAssignableFrom(entity.ClrType))
             .ToList();
 
-        branchOwned.Count.ShouldBe(70);
+        branchOwned.Count.ShouldBe(73);
         branchOwned.ShouldAllBe(entity => entity.GetQueryFilter() != null);
     }
 
