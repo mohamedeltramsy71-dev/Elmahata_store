@@ -64,7 +64,7 @@ internal sealed class FinanceConfigurations :
     {
         builder.ToTable(table =>
         {
-            table.HasCheckConstraint("CK_MoneyTransactions_Kind", "[Kind] BETWEEN 1 AND 13");
+            table.HasCheckConstraint("CK_MoneyTransactions_Kind", "[Kind] BETWEEN 1 AND 14");
             table.HasCheckConstraint("CK_MoneyTransactions_Source", """
                 ([Kind] = 5 AND [CustomerPaymentId] IS NOT NULL AND [SupplierPaymentId] IS NULL AND [SourceEvent] IS NULL)
                 OR ([Kind] = 6 AND [CustomerPaymentId] IS NULL AND [SupplierPaymentId] IS NOT NULL AND [SourceEvent] IS NOT NULL AND [SourceEvent] IN (1, 2))

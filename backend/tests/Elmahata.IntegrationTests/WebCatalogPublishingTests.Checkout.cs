@@ -149,14 +149,14 @@ public sealed partial class WebCatalogPublishingTests
         var proofRoute = orders + $"/{order.Id}/payment-proofs";
         var wallets = await guest.GetFromJsonAsync<WebProofWallet[]>(orders + $"/{order.Id}/payment-wallets", Token);
         wallets!.Single(item => item.Id == wallet.Id).Destination.ShouldBe(wallet.WalletKey);
-        async Task<HttpResponseMessage> UploadProofAsync(string key)
+        async Task<HttpResponseMessage> UploadProofAsync(string key, string reference = "Transfer-001")
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, proofRoute);
             request.Headers.Add("Idempotency-Key", key);
             using var form = new MultipartFormDataContent();
             form.Add(new StringContent(wallet.Id.ToString(System.Globalization.CultureInfo.InvariantCulture)), "walletId");
             form.Add(new StringContent("35.00"), "amount");
-            form.Add(new StringContent("Transfer-001"), "transferReference");
+            form.Add(new StringContent(reference), "transferReference");
             form.Add(new ByteArrayContent(Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAIHRFWHRDb21tZW50AFBSSVZBVEVfRklYVFVSRV9NRVRBREFUQe5VLHsAAABPSURBVHgBAUQAu/8AEECA/xBAgP8QQID/EECA/wAQQID/EECA/xBAgP8QQID/ABBAgP8QQID/EECA/xBAgP8AEECA/xBAgP8QQID/EECA/7/pHPErAqBJAAAAAElFTkSuQmCC")), "file", "receipt.png");
             request.Content = form;
             return await guest.SendAsync(request, Token);
@@ -190,11 +190,56 @@ public sealed partial class WebCatalogPublishingTests
         history!.Single().DecisionReason.ShouldBe("Reference unreadable");
         using var resubmittedProof = await UploadProofAsync("proof-second");
         resubmittedProof.StatusCode.ShouldBe(HttpStatusCode.Created);
-        (await resubmittedProof.Content.ReadFromJsonAsync<WebProofDetails>(OrderJson, Token))!.Id.ShouldNotBe(proof.Id);
+        var readyProof = (await resubmittedProof.Content.ReadFromJsonAsync<WebProofDetails>(OrderJson, Token))!;
+        readyProof.Id.ShouldNotBe(proof.Id);
         (await db.WebPaymentProofEvents.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(3);
         (await db.MoneyTransactions.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(transactionsBefore);
         (await db.MoneyAccounts.IgnoreQueryFilters().AsNoTracking().SingleAsync(row => row.Id == wallet.Id, Token))
             .Balance.ShouldBe(0m);
+        if (!await db.FinanceActivations.IgnoreQueryFilters().AnyAsync(row => row.BranchId == branch.Id, Token))
+        {
+            db.FinanceActivations.Add(new FinanceActivation
+            {
+                BranchId = branch.Id, ActivatedById = staff.Id, StartedAtUtc = Factory.Clock.UtcNow, Reason = "Receipt integration",
+            });
+            await db.SaveChangesAsync(Token);
+        }
+
+        async Task<HttpResponseMessage> ApproveProofAsync(long id, string key, string reference, decimal amount = 35m)
+        {
+            reviewer.DefaultRequestHeaders.Remove("Idempotency-Key");
+            reviewer.DefaultRequestHeaders.Add("Idempotency-Key", key);
+            return await reviewer.PostAsJsonAsync($"/api/v1/web-admin/proofs/{id}/approve",
+                new { walletId = wallet.Id, amount, transferReference = reference }, Token);
+        }
+
+        using var mismatch = await ApproveProofAsync(readyProof.Id, "receipt-mismatch", "Transfer-001", 30m);
+        mismatch.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        using var firstReceipt = await ApproveProofAsync(readyProof.Id, "receipt-first", "TRANSFER-001");
+        firstReceipt.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var receipt = (await firstReceipt.Content.ReadFromJsonAsync<WebReceiptDetails>(Token))!;
+        receipt.RefundDue.ShouldBe(0m);
+        using var receiptReplay = await ApproveProofAsync(readyProof.Id, "receipt-first", "TRANSFER-001");
+        receiptReplay.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await receiptReplay.Content.ReadFromJsonAsync<WebReceiptDetails>(Token))!.Id.ShouldBe(receipt.Id);
+
+        using var reusedUpload = await UploadProofAsync("proof-reused");
+        reusedUpload.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var reused = (await reusedUpload.Content.ReadFromJsonAsync<WebProofDetails>(OrderJson, Token))!;
+        using var reusedReceipt = await ApproveProofAsync(reused.Id, "receipt-reused", "Transfer-001");
+        reusedReceipt.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+
+        using var excessUpload = await UploadProofAsync("proof-excess", "Transfer-002");
+        excessUpload.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var excess = (await excessUpload.Content.ReadFromJsonAsync<WebProofDetails>(OrderJson, Token))!;
+        using var excessReceipt = await ApproveProofAsync(excess.Id, "receipt-excess", "Transfer-002");
+        excessReceipt.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await excessReceipt.Content.ReadFromJsonAsync<WebReceiptDetails>(Token))!.RefundDue.ShouldBe(15m);
+
+        using var lateUpload = await UploadProofAsync("proof-late", "Transfer-003");
+        lateUpload.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var late = (await lateUpload.Content.ReadFromJsonAsync<WebProofDetails>(OrderJson, Token))!;
+
         guest.DefaultRequestHeaders.Add("Idempotency-Key", "different-submit");
         var orderId = await db.WebOrders.IgnoreQueryFilters().Where(row => row.PublicId == order.Id)
             .Select(row => row.Id).SingleAsync(Token);
@@ -249,10 +294,24 @@ public sealed partial class WebCatalogPublishingTests
         var expired = (await guest.GetFromJsonAsync<WebOrderDetails>(orders + $"/{order.Id}", OrderJson, Token))!;
         expired.Status.ShouldBe(WebOrderStatus.Expired);
         expired.ExpiresAtUtc.ShouldBe(order.ExpiresAtUtc);
+        expired.Payments!.Applied.ShouldBe(0m);
+        expired.Payments.RefundDue.ShouldBe(70m);
+
+        await UseTokenAsync(reviewer, staff);
+        using var lateReceipt = await ApproveProofAsync(late.Id, "receipt-late", "Transfer-003");
+        lateReceipt.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await lateReceipt.Content.ReadFromJsonAsync<WebReceiptDetails>(Token))!.RefundDue.ShouldBe(35m);
+        var captured = await db.WebReceipts.IgnoreQueryFilters().AsNoTracking().Select(row => row.MoneyTransactionId).ToArrayAsync(Token);
+        captured.Length.ShouldBe(3);
+        var ledger = await db.MoneyEntries.IgnoreQueryFilters().AsNoTracking().Where(row => captured.Contains(row.TransactionId))
+            .OrderBy(row => row.Id).ToListAsync(Token);
+        ledger.Select(row => row.SignedAmount).ShouldBe(new[] { 35m, 35m, 35m });
+        ledger.Select(row => row.BalanceAfter).ShouldBe(new[] { 35m, 70m, 105m });
+        (await db.WebRefundDues.IgnoreQueryFilters().SumAsync(row => row.DueAmount, Token)).ShouldBe(105m);
         (await db.StockLevels.IgnoreQueryFilters().AsNoTracking().SingleAsync(row => row.VariantId == stockVariant, Token))
             .ReservedQuantity.ShouldBe(1);
         (await db.WebOrderEvents.IgnoreQueryFilters().CountAsync(row => row.OrderId == orderId &&
-            row.ToStatus == WebOrderStatus.Expired, Token)).ShouldBe(1);
+            row.Kind == nameof(WebOrderStatus.Expired) && row.ToStatus == WebOrderStatus.Expired, Token)).ShouldBe(1);
         async Task<WebOrderDetails> SubmitAgainAsync(string key)
         {
             using var preview = await guest.PostAsJsonAsync(route, new { cartVersion = updatedCart.Version, address }, Token);

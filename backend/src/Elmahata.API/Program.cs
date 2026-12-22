@@ -107,6 +107,8 @@ builder.Services.AddScoped<WebFavorites>();
 builder.Services.AddScoped<WebProductImages>();
 builder.Services.AddScoped<WebPaymentProofMedia>();
 builder.Services.AddScoped<WebPaymentProofs>();
+builder.Services.AddScoped<WebReceiptPosting>();
+builder.Services.AddScoped<WebOrderPayments>();
 builder.Services.AddScoped<IWebProofImageSanitizer, Elmahata.Infrastructure.Exports.WebProofImageSanitizer>();
 builder.Services.AddSingleton<ICustomerGoogleVerifier, GoogleCustomerVerifier>();
 builder.Services.AddHttpClient<ICustomerProofDelivery, CustomerProofDelivery>(client =>
