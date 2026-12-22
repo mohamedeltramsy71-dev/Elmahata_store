@@ -54,6 +54,9 @@ public sealed class AppDbContext : DbContext, IAppDbContext
     public DbSet<WebPaymentProof> WebPaymentProofs => Set<WebPaymentProof>();
     public DbSet<WebRefundDue> WebRefundDues => Set<WebRefundDue>();
     public DbSet<WebReceipt> WebReceipts => Set<WebReceipt>();
+    public DbSet<WebFulfillment> WebFulfillments => Set<WebFulfillment>();
+    public DbSet<WebFulfillmentLine> WebFulfillmentLines => Set<WebFulfillmentLine>();
+    public DbSet<WebFulfillmentUnit> WebFulfillmentUnits => Set<WebFulfillmentUnit>();
     public DbSet<WebPaymentProofEvent> WebPaymentProofEvents => Set<WebPaymentProofEvent>();
     public DbSet<WebCartItem> WebCartItems => Set<WebCartItem>();
     public DbSet<WebFavorite> WebFavorites => Set<WebFavorite>();
@@ -312,6 +315,12 @@ public sealed class AppDbContext : DbContext, IAppDbContext
         modelBuilder.Entity<WebRefundDue>().HasQueryFilter(
             row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
         modelBuilder.Entity<WebReceipt>().HasQueryFilter(
+            row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
+        modelBuilder.Entity<WebFulfillment>().HasQueryFilter(
+            row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
+        modelBuilder.Entity<WebFulfillmentLine>().HasQueryFilter(
+            row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
+        modelBuilder.Entity<WebFulfillmentUnit>().HasQueryFilter(
             row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
         modelBuilder.Entity<WebPaymentProofEvent>().HasQueryFilter(
             row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
