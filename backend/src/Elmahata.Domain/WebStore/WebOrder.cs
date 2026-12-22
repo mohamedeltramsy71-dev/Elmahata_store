@@ -5,6 +5,10 @@ namespace Elmahata.Domain.WebStore;
 public enum WebOrderStatus : byte
 {
     PendingReview = 1,
+    AwaitingApproval = 2,
+    Rejected = 3,
+    Cancelled = 4,
+    Expired = 5,
 }
 
 public sealed class WebOrder : IBranchOwned
@@ -20,6 +24,7 @@ public sealed class WebOrder : IBranchOwned
     public long SubmitPrincipalKey { get; set; }
     public string SubmitKey { get; set; } = string.Empty;
     public Guid SubmittedQuoteId { get; set; }
+    public Guid? PendingQuoteId { get; set; }
     public WebOrderStatus Status { get; set; }
     public DateTime SubmittedAtUtc { get; set; }
     public int HoldMinutesSnapshot { get; set; }
@@ -61,6 +66,14 @@ public sealed class WebOrderLineSnapshot : IBranchOwned
     public string PolicySnapshot { get; set; } = string.Empty;
 }
 
+public enum WebOrderActorKind : byte
+{
+    Customer = 1,
+    Guest = 2,
+    Staff = 3,
+    Worker = 4,
+}
+
 public sealed class WebOrderEvent : IBranchOwned
 {
     public long Id { get; set; }
@@ -71,6 +84,9 @@ public sealed class WebOrderEvent : IBranchOwned
     public WebOrderStatus? FromStatus { get; set; }
     public WebOrderStatus ToStatus { get; set; }
     public DateTime OccurredAtUtc { get; set; }
-    public WebPrincipalKind ActorKind { get; set; }
+    public WebOrderActorKind ActorKind { get; set; }
+    public int? StaffId { get; set; }
+    public long? AttemptId { get; set; }
+    public string? Reason { get; set; }
     public int? AccountId { get; set; }
 }

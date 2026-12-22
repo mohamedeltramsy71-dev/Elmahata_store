@@ -9,7 +9,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace Elmahata.API.Controllers;
 
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-public sealed class StoreCartController(WebStoreIdentity identity, WebCarts carts, WebCheckout checkout, WebOrders orders) : ApiControllerBase
+public sealed class StoreCartController(WebStoreIdentity identity, WebCarts carts, WebCheckout checkout, WebOrders orders, WebOrderLifecycle lifecycle) : ApiControllerBase
 {
     private const string Path = "~/api/v1/store/cart";
     private const string GuestCookie = "elmahata_store_guest";
@@ -156,6 +156,28 @@ public sealed class StoreCartController(WebStoreIdentity identity, WebCarts cart
         }
 
         var result = await orders.GetAsync(owner.Value, id, token);
+        return result.IsSuccess ? result.Value : result.Error.ToResponse();
+    }
+
+    [AllowAnonymous]
+    [HttpPost("~/api/v1/store/orders/{id:guid}/cancel")]
+    public async Task<ActionResult<WebOrderChange>> CancelOrder(Guid id,
+        [FromHeader(Name = "Idempotency-Key")] string? key, CancellationToken token)
+    {
+        var owner = await OwnerAsync(createGuest: false, token);
+        if (owner.IsFailure) return owner.Error.ToResponse();
+        var result = await lifecycle.CancelAsync(owner.Value, id, key ?? string.Empty, token);
+        return result.IsSuccess ? result.Value : result.Error.ToResponse();
+    }
+
+    [AllowAnonymous]
+    [HttpPost("~/api/v1/store/orders/{id:guid}/accept-quote")]
+    public async Task<ActionResult<WebOrderChange>> AcceptQuote(Guid id, WebOrderAcceptQuoteRequest request,
+        [FromHeader(Name = "Idempotency-Key")] string? key, CancellationToken token)
+    {
+        var owner = await OwnerAsync(createGuest: false, token);
+        if (owner.IsFailure) return owner.Error.ToResponse();
+        var result = await lifecycle.AcceptAsync(owner.Value, id, request.QuoteId, key ?? string.Empty, token);
         return result.IsSuccess ? result.Value : result.Error.ToResponse();
     }
 

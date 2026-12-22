@@ -73,7 +73,7 @@ public sealed class WebCheckout(IAppDbContext db, IClock clock, WebCarts carts, 
         carts.EnsureAccess(owner);
         var quote = await db.WebCheckoutQuotes.AsNoTracking()
             .SingleOrDefaultAsync(row => row.BranchId == owner.BranchId && row.Id == id, token);
-        if (quote is null || !owner.Owns(quote.BranchId, quote.AccountId, quote.GuestSessionId))
+        if (quote is null || quote.OrderId is not null || !owner.Owns(quote.BranchId, quote.AccountId, quote.GuestSessionId))
         {
             return Result<PreparedQuote>.Failure(Missing);
         }

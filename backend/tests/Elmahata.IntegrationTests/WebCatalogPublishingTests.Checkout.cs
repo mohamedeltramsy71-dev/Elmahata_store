@@ -133,5 +133,97 @@ public sealed partial class WebCatalogPublishingTests
         held.ReservedQuantity.ShouldBe(2);
         (await db.WebOrders.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(1);
         (await db.WebOrderAttempts.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(1);
+        var orderId = await db.WebOrders.IgnoreQueryFilters().Where(row => row.PublicId == order.Id)
+            .Select(row => row.Id).SingleAsync(Token);
+        Factory.Clock.Advance(TimeSpan.FromMinutes(1));
+        var previousRate = await db.ShippingRates.SingleAsync(row => row.CompanyId == company.Id && row.EffectiveToUtc == null, Token);
+        previousRate.EffectiveToUtc = Factory.Clock.UtcNow;
+        await db.SaveChangesAsync(Token);
+        db.ShippingRates.Add(new ShippingRate
+        {
+            CompanyId = company.Id, GovernorateId = governorate.Id, Amount = 40m, CreatedById = staff.Id,
+            CreatedAtUtc = Factory.Clock.UtcNow, EffectiveFromUtc = Factory.Clock.UtcNow,
+        });
+        await db.SaveChangesAsync(Token);
+
+        using var admin = Factory.CreateClient();
+        await UseTokenAsync(admin, staff);
+        admin.DefaultRequestHeaders.Add("Idempotency-Key", "requote-integration");
+        using var proposed = await admin.PostAsJsonAsync($"/api/v1/web-admin/orders/{orderId}/requote",
+            new { companyId = company.Id }, Token);
+        proposed.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var proposal = (await proposed.Content.ReadFromJsonAsync<WebCheckoutDetails>(Token))!;
+        proposal.Total.ShouldBe(60m);
+        var pending = (await guest.GetFromJsonAsync<WebOrderDetails>(orders + $"/{order.Id}", OrderJson, Token))!;
+        pending.Status.ShouldBe(WebOrderStatus.AwaitingApproval);
+        pending.ProposedQuote!.Id.ShouldBe(proposal.Id);
+        pending.Total.ShouldBe(55m);
+        (await db.StockLevels.IgnoreQueryFilters().AsNoTracking().SingleAsync(row => row.VariantId == stockVariant, Token))
+            .ReservedQuantity.ShouldBe(1);
+
+        using var approve = await guest.PostAsJsonAsync(orders + $"/{order.Id}/accept-quote", new { quoteId = proposal.Id }, Token);
+        approve.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var updated = (await guest.GetFromJsonAsync<WebOrderDetails>(orders + $"/{order.Id}", OrderJson, Token))!;
+        updated.Number.ShouldBe(order.Number);
+        updated.Status.ShouldBe(WebOrderStatus.PendingReview);
+        updated.Total.ShouldBe(60m);
+        updated.ExpiresAtUtc.ShouldBe(order.ExpiresAtUtc);
+        (await db.WebOrderAttempts.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(2);
+        (await db.StockLevels.IgnoreQueryFilters().AsNoTracking().SingleAsync(row => row.VariantId == stockVariant, Token))
+            .ReservedQuantity.ShouldBe(2);
+
+        var store = await db.WebStoreSettings.IgnoreQueryFilters().SingleAsync(row => row.BranchId == branch.Id, Token);
+        store.HoldMinutes = 2880;
+        await db.SaveChangesAsync(Token);
+        Factory.Clock.Advance(TimeSpan.FromHours(24));
+        for (var pass = 0; pass < 2; pass++)
+        {
+            await using var worker = CreateScope();
+            (await worker.ServiceProvider.GetRequiredService<WebStoreIdentity>().BindWorkerAsync(branch.Id, Token)).IsSuccess.ShouldBeTrue();
+            (await worker.ServiceProvider.GetRequiredService<WebOrderLifecycle>().ExpireAsync(new(branch.Id, orderId), Token)).IsSuccess.ShouldBeTrue();
+        }
+
+        var expired = (await guest.GetFromJsonAsync<WebOrderDetails>(orders + $"/{order.Id}", OrderJson, Token))!;
+        expired.Status.ShouldBe(WebOrderStatus.Expired);
+        expired.ExpiresAtUtc.ShouldBe(order.ExpiresAtUtc);
+        (await db.StockLevels.IgnoreQueryFilters().AsNoTracking().SingleAsync(row => row.VariantId == stockVariant, Token))
+            .ReservedQuantity.ShouldBe(1);
+        (await db.WebOrderEvents.IgnoreQueryFilters().CountAsync(row => row.OrderId == orderId &&
+            row.ToStatus == WebOrderStatus.Expired, Token)).ShouldBe(1);
+        async Task<WebOrderDetails> SubmitAgainAsync(string key)
+        {
+            using var preview = await guest.PostAsJsonAsync(route, new { cartVersion = updatedCart.Version, address }, Token);
+            preview.StatusCode.ShouldBe(HttpStatusCode.OK);
+            var fresh = (await preview.Content.ReadFromJsonAsync<WebCheckoutDetails>(Token))!;
+            guest.DefaultRequestHeaders.Remove("Idempotency-Key");
+            guest.DefaultRequestHeaders.Add("Idempotency-Key", key);
+            using var created = await guest.PostAsJsonAsync(orders, new { quoteId = fresh.Id }, Token);
+            created.StatusCode.ShouldBe(HttpStatusCode.Created);
+            return (await created.Content.ReadFromJsonAsync<WebOrderDetails>(OrderJson, Token))!;
+        }
+
+        var cancellable = await SubmitAgainAsync("new-for-cancel");
+        using var cancelled = await guest.PostAsync(orders + $"/{cancellable.Id}/cancel", null, Token);
+        cancelled.StatusCode.ShouldBe(HttpStatusCode.OK);
+        using var cancelledAgain = await guest.PostAsync(orders + $"/{cancellable.Id}/cancel", null, Token);
+        cancelledAgain.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await guest.GetFromJsonAsync<WebOrderDetails>(orders + $"/{cancellable.Id}", OrderJson, Token))!.Status
+            .ShouldBe(WebOrderStatus.Cancelled);
+
+        var rejectable = await SubmitAgainAsync("new-for-reject");
+        var rejectId = await db.WebOrders.IgnoreQueryFilters().Where(row => row.PublicId == rejectable.Id)
+            .Select(row => row.Id).SingleAsync(Token);
+        admin.DefaultRequestHeaders.Remove("Idempotency-Key");
+        await UseTokenAsync(admin, staff);
+        admin.DefaultRequestHeaders.Add("Idempotency-Key", "reject-integration");
+        using var rejected = await admin.PostAsJsonAsync($"/api/v1/web-admin/orders/{rejectId}/reject",
+            new { reason = "Unable to deliver" }, Token);
+        rejected.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var rejection = await db.WebOrderEvents.IgnoreQueryFilters().SingleAsync(row => row.OrderId == rejectId &&
+            row.ToStatus == WebOrderStatus.Rejected, Token);
+        rejection.StaffId.ShouldBe(staff.Id);
+        rejection.Reason.ShouldBe("Unable to deliver");
+        (await db.StockLevels.IgnoreQueryFilters().AsNoTracking().SingleAsync(row => row.VariantId == stockVariant, Token))
+            .ReservedQuantity.ShouldBe(1);
     }
 }

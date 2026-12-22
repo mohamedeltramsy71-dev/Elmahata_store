@@ -7,6 +7,7 @@ public sealed class WebCheckoutQuote : IBranchOwned
     public Guid Id { get; set; }
     public int BranchId { get; set; }
     public long CartId { get; set; }
+    public long? OrderId { get; set; }
     public byte[] CartVersion { get; set; } = [];
     public int? AccountId { get; set; }
     public long? GuestSessionId { get; set; }
