@@ -1,5 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Elmahata.Application.WebStore;
 using Elmahata.Domain.Shipping;
 using Elmahata.Domain.WebStore;
@@ -13,6 +15,11 @@ namespace Elmahata.IntegrationTests;
 
 public sealed partial class WebCatalogPublishingTests
 {
+    private static readonly JsonSerializerOptions OrderJson = new(JsonSerializerDefaults.Web)
+    {
+        Converters = { new JsonStringEnumConverter() },
+    };
+
     [Fact]
     public async Task Checkout_quote_uses_server_rate_and_rejects_foreign_and_stale_quotes()
     {
@@ -89,5 +96,42 @@ public sealed partial class WebCatalogPublishingTests
         removal.StatusCode.ShouldBe(HttpStatusCode.NoContent);
         using var staleCart = await guest.PostAsJsonAsync(route, new { cartVersion = cart.Version, address }, Token);
         staleCart.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        using var restored = await guest.PutAsJsonAsync(CartRoute + $"/items/{variant}", new { quantity = 1 }, Token);
+        restored.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var updatedCart = (await restored.Content.ReadFromJsonAsync<WebCartDetails>(Token))!;
+        using var refreshed = await guest.PostAsJsonAsync(route, new { cartVersion = updatedCart.Version, address }, Token);
+        refreshed.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var accepted = (await refreshed.Content.ReadFromJsonAsync<WebCheckoutDetails>(Token))!;
+        const string orders = "/api/v1/store/orders";
+        guest.DefaultRequestHeaders.Add("Idempotency-Key", "integration-submit");
+        var submissions = await Task.WhenAll(
+            guest.PostAsJsonAsync(orders, new { quoteId = accepted.Id }, Token),
+            guest.PostAsJsonAsync(orders, new { quoteId = accepted.Id }, Token));
+        using var first = submissions[0];
+        using var second = submissions[1];
+        first.StatusCode.ShouldBe(HttpStatusCode.Created);
+        second.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var order = (await first.Content.ReadFromJsonAsync<WebOrderDetails>(OrderJson, Token))!;
+        (await second.Content.ReadFromJsonAsync<WebOrderDetails>(OrderJson, Token))!.Id.ShouldBe(order.Id);
+        order.Number.ShouldStartWith("W");
+        order.Status.ShouldBe(WebOrderStatus.PendingReview);
+        order.Shipping.Fee.ShouldBe(35m);
+        order.Total.ShouldBe(55m);
+        order.ExpiresAtUtc.ShouldBe(order.SubmittedAtUtc.AddHours(24));
+        (await guest.GetFromJsonAsync<WebOrderDetails>(orders + $"/{order.Id}", OrderJson, Token))!.Id.ShouldBe(order.Id);
+        using var foreignOrder = await other.GetAsync(orders + $"/{order.Id}", Token);
+        foreignOrder.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        using var changedKey = await guest.PostAsJsonAsync(orders, new { quoteId = quote.Id }, Token);
+        changedKey.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        guest.DefaultRequestHeaders.Remove("Idempotency-Key");
+        guest.DefaultRequestHeaders.Add("Idempotency-Key", "different-submit");
+        using var acceptedQuote = await guest.PostAsJsonAsync(orders, new { quoteId = accepted.Id }, Token);
+        acceptedQuote.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+
+        var held = await db.StockLevels.IgnoreQueryFilters().AsNoTracking()
+            .SingleAsync(row => row.VariantId == stockVariant, Token);
+        held.ReservedQuantity.ShouldBe(2);
+        (await db.WebOrders.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(1);
+        (await db.WebOrderAttempts.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(1);
     }
 }

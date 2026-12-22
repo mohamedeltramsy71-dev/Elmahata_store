@@ -57,25 +57,37 @@ public sealed class WebCheckout(IAppDbContext db, IClock clock, WebCarts carts, 
 
     public async Task<Result<WebCheckoutDetails>> ValidateAsync(WebStoreAccess owner, Guid id, CancellationToken token)
     {
-        carts.EnsureAccess(owner);
         await using var transaction = await db.BeginConsistentReadAsync(token);
+        var result = await PrepareAsync(owner, id, token);
+        if (result.IsFailure)
+        {
+            return Result<WebCheckoutDetails>.Failure(result.Error);
+        }
+
+        await transaction.CommitAsync(token);
+        return Result<WebCheckoutDetails>.Success(result.Value.Details);
+    }
+
+    internal async Task<Result<PreparedQuote>> PrepareAsync(WebStoreAccess owner, Guid id, CancellationToken token)
+    {
+        carts.EnsureAccess(owner);
         var quote = await db.WebCheckoutQuotes.AsNoTracking()
             .SingleOrDefaultAsync(row => row.BranchId == owner.BranchId && row.Id == id, token);
         if (quote is null || !owner.Owns(quote.BranchId, quote.AccountId, quote.GuestSessionId))
         {
-            return Result<WebCheckoutDetails>.Failure(Missing);
+            return Result<PreparedQuote>.Failure(Missing);
         }
 
         if (quote.AcceptedAtUtc is not null || quote.ExpiresAtUtc <= clock.UtcNow)
         {
-            return Result<WebCheckoutDetails>.Failure(Changed);
+            return Result<PreparedQuote>.Failure(Changed);
         }
 
         var snapshot = JsonSerializer.Deserialize<WebCheckoutDetails>(quote.Snapshot)!;
         var address = quote.SavedAddressId is long saved ? await SavedAddressAsync(owner, saved, token) : snapshot.Address;
         if (address != snapshot.Address)
         {
-            return Result<WebCheckoutDetails>.Failure(Changed);
+            return Result<PreparedQuote>.Failure(Changed);
         }
 
         string? code = null;
@@ -87,7 +99,7 @@ public sealed class WebCheckout(IAppDbContext db, IClock clock, WebCarts carts, 
                           select coupon.NormalizedCode).SingleOrDefaultAsync(token);
             if (code is null)
             {
-                return Result<WebCheckoutDetails>.Failure(Changed);
+                return Result<PreparedQuote>.Failure(Changed);
             }
         }
 
@@ -98,11 +110,11 @@ public sealed class WebCheckout(IAppDbContext db, IClock clock, WebCarts carts, 
             rebuilt.Value.Details.Shipping.RateId != snapshot.Shipping.RateId ||
             rebuilt.Value.Details.Shipping.CompanyId != snapshot.Shipping.CompanyId)
         {
-            return Result<WebCheckoutDetails>.Failure(Changed);
+            return Result<PreparedQuote>.Failure(Changed);
         }
 
-        await transaction.CommitAsync(token);
-        return Result<WebCheckoutDetails>.Success(snapshot);
+
+        return Result<PreparedQuote>.Success(new(quote, snapshot, rebuilt.Value.Request));
     }
 
     public async Task<IReadOnlyList<WebAssignedCoupon>> AssignedCouponsAsync(WebStoreAccess owner, CancellationToken token)
@@ -183,8 +195,9 @@ public sealed class WebCheckout(IAppDbContext db, IClock clock, WebCarts carts, 
             return Result<BuiltQuote>.Failure(Error.Conflict("العرض الإضافي غير متاح للسلة الحالية.", "web_extra_unavailable"));
         }
 
+        var finalRequest = baseRequest with { CouponCode = code, ExtraVariantId = selection?.Option.VariantId };
         var calculated = extra is null && string.IsNullOrWhiteSpace(code) ? baseQuote
-            : await pricing.QuoteCartAsync(subject, baseRequest with { CouponCode = code, ExtraVariantId = selection?.Option.VariantId }, token);
+            : await pricing.QuoteCartAsync(subject, finalRequest, token);
         if (calculated.IsFailure)
         {
             return Result<BuiltQuote>.Failure(calculated.Error);
@@ -199,7 +212,7 @@ public sealed class WebCheckout(IAppDbContext db, IClock clock, WebCarts carts, 
         return Result<BuiltQuote>.Success(new(cart.Id, priced.CouponVersionId,
             new(id, cart.RowVersion, expires, address, new(route.CompanyId, route.CompanyName, route.GovernorateId,
                 route.GovernorateName, route.RateId, route.Amount), lines, alternatives, priced.GoodsGross, priced.GoodsNet,
-                priced.Total, priced.Fingerprint)));
+                priced.Total, priced.Fingerprint), finalRequest));
     }
 
     private async Task<IReadOnlyList<Extra>> ExtrasAsync(PromotionContext context, WebCartQuote quote,
@@ -241,5 +254,6 @@ public sealed class WebCheckout(IAppDbContext db, IClock clock, WebCarts carts, 
         owner.PrincipalKind == WebPrincipalKind.Customer ? (int)owner.PrincipalKey : null;
 
     private sealed record Extra(WebCarts.Option Option, decimal UnitPrice);
-    private sealed record BuiltQuote(long CartId, long? CouponVersionId, WebCheckoutDetails Details);
+    internal sealed record PreparedQuote(WebCheckoutQuote Quote, WebCheckoutDetails Details, WebCartRequest Request);
+    private sealed record BuiltQuote(long CartId, long? CouponVersionId, WebCheckoutDetails Details, WebCartRequest Request);
 }

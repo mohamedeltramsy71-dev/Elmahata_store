@@ -47,6 +47,10 @@ public sealed class AppDbContext : DbContext, IAppDbContext
     public DbSet<WebCategory> WebCategories => Set<WebCategory>();
     public DbSet<WebCart> WebCarts => Set<WebCart>();
     public DbSet<WebCheckoutQuote> WebCheckoutQuotes => Set<WebCheckoutQuote>();
+    public DbSet<WebOrder> WebOrders => Set<WebOrder>();
+    public DbSet<WebOrderAttempt> WebOrderAttempts => Set<WebOrderAttempt>();
+    public DbSet<WebOrderLineSnapshot> WebOrderLineSnapshots => Set<WebOrderLineSnapshot>();
+    public DbSet<WebOrderEvent> WebOrderEvents => Set<WebOrderEvent>();
     public DbSet<WebCartItem> WebCartItems => Set<WebCartItem>();
     public DbSet<WebFavorite> WebFavorites => Set<WebFavorite>();
     public DbSet<WebListing> WebListings => Set<WebListing>();
@@ -290,6 +294,14 @@ public sealed class AppDbContext : DbContext, IAppDbContext
         modelBuilder.Entity<WebCart>().HasQueryFilter(
             row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
         modelBuilder.Entity<WebCheckoutQuote>().HasQueryFilter(
+            row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
+        modelBuilder.Entity<WebOrder>().HasQueryFilter(
+            row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
+        modelBuilder.Entity<WebOrderAttempt>().HasQueryFilter(
+            row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
+        modelBuilder.Entity<WebOrderLineSnapshot>().HasQueryFilter(
+            row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
+        modelBuilder.Entity<WebOrderEvent>().HasQueryFilter(
             row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
         modelBuilder.Entity<WebCartItem>().HasQueryFilter(
             row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));

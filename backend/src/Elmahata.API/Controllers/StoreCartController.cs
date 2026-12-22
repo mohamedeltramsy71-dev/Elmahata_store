@@ -9,7 +9,7 @@ using Microsoft.AspNetCore.Mvc;
 namespace Elmahata.API.Controllers;
 
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-public sealed class StoreCartController(WebStoreIdentity identity, WebCarts carts, WebCheckout checkout) : ApiControllerBase
+public sealed class StoreCartController(WebStoreIdentity identity, WebCarts carts, WebCheckout checkout, WebOrders orders) : ApiControllerBase
 {
     private const string Path = "~/api/v1/store/cart";
     private const string GuestCookie = "elmahata_store_guest";
@@ -128,6 +128,35 @@ public sealed class StoreCartController(WebStoreIdentity identity, WebCarts cart
     {
         var owner = await identity.ResolveCustomerAsync(CustomerSessionAuthentication.AccountId(User), token);
         return owner.IsSuccess ? Ok(await checkout.AssignedCouponsAsync(owner.Value, token)) : owner.Error.ToResponse();
+    }
+
+    [AllowAnonymous]
+    [HttpPost("~/api/v1/store/orders")]
+    public async Task<ActionResult<WebOrderDetails>> SubmitOrder(WebSubmitOrderRequest request,
+        [FromHeader(Name = "Idempotency-Key")] string? key, CancellationToken token)
+    {
+        var owner = await OwnerAsync(createGuest: false, token);
+        if (owner.IsFailure)
+        {
+            return owner.Error.ToResponse();
+        }
+
+        var result = await orders.SubmitAsync(owner.Value, request.QuoteId, key ?? string.Empty, token);
+        return result.IsSuccess ? StatusCode(StatusCodes.Status201Created, result.Value) : result.Error.ToResponse();
+    }
+
+    [AllowAnonymous]
+    [HttpGet("~/api/v1/store/orders/{id:guid}")]
+    public async Task<ActionResult<WebOrderDetails>> GetOrder(Guid id, CancellationToken token)
+    {
+        var owner = await OwnerAsync(createGuest: false, token);
+        if (owner.IsFailure)
+        {
+            return owner.Error.ToResponse();
+        }
+
+        var result = await orders.GetAsync(owner.Value, id, token);
+        return result.IsSuccess ? result.Value : result.Error.ToResponse();
     }
 
     private async Task<Result<WebStoreAccess>> OwnerAsync(bool createGuest, CancellationToken token)
