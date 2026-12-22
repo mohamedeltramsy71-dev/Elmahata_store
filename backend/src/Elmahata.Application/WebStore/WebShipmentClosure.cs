@@ -4,8 +4,6 @@ using Elmahata.Application.Common;
 using Elmahata.Application.Promotions;
 using Elmahata.Application.Shipping;
 using Elmahata.Application.Stock;
-using Elmahata.Domain.Inventory;
-using Elmahata.Domain.Numbering;
 using Elmahata.Domain.Sales;
 using Elmahata.Domain.Shipping;
 using Elmahata.Domain.WebStore;
@@ -22,7 +20,7 @@ public sealed class CloseWebShipmentRequest
 public sealed record ClosedWebShipment(SaleShipment Shipment, decimal RefundDue, decimal CustomerChargeForReview);
 
 public sealed class WebShipmentClosure(IAppDbContext db, StockBranchResolver branches, ShippingOrderLocks shipments,
-    ISerialLock serials, IStockRowLock stockLocks, IStockService stock, WebOrderBenefits benefits,
+    WebReturnStock stock, WebOrderBenefits benefits,
     WebOrderPayments payments, ICurrentUser user, IClock clock)
 {
     private static readonly Error Unavailable = Error.Conflict("تعذر إغلاق شحنة الموقع في حالتها الحالية.", "web_shipment_closure_unavailable");
@@ -43,16 +41,7 @@ public sealed class WebShipmentClosure(IAppDbContext db, StockBranchResolver bra
             .SingleOrDefaultAsync(row => row.BranchId == branchKey && row.ShippingOrderId == id, token);
         if (source is null || source.Lines.Count == 0) return Result<ClosedWebShipment>.Failure(Unavailable);
 
-        var unitIds = source.Lines.SelectMany(row => row.Units).Select(row => row.ProductUnitId).ToArray();
-        var keys = await db.ProductUnits.AsNoTracking().Where(row => row.BranchId == branchKey && unitIds.Contains(row.Id))
-            .Select(row => new { row.Serial1, row.Serial2 }).ToArrayAsync(token);
-        await serials.LockAsync(keys.SelectMany(row => row.Serial2 is null ? [row.Serial1] : new[] { row.Serial1, row.Serial2 }), token);
-        await stockLocks.LockAsync(source.Lines.Select(row => row.VariantId).Distinct().SelectMany(variant => new[]
-        {
-            StockLockTarget.Goods(variant, branchKey), StockLockTarget.Storage(variant, branchKey),
-            StockLockTarget.BranchCost(variant, branchKey), StockLockTarget.Damaged(variant, branchKey),
-            StockLockTarget.CompanyCost(variant),
-        }), token);
+        await stock.LockAsync(source, token);
 
         var locked = await shipments.AcquireAsync(branchKey, id, token);
         if (locked.IsFailure) return Result<ClosedWebShipment>.Failure(locked.Error);
@@ -88,7 +77,9 @@ public sealed class WebShipmentClosure(IAppDbContext db, StockBranchResolver bra
             source.Lines.Any(row => lines.Where(line => line.PriceLineId == row.PriceLineId).Sum(line => (long)line.Quantity) != row.Quantity))
             return Result<ClosedWebShipment>.Failure(Unavailable);
 
-        var restored = await RestoreAsync(source, lines, issued, unitIds, reason.Trim(), token);
+        var moves = lines.Select(row => new WebStockReturnLine(issued[row.PriceLineId!.Value], row.Quantity,
+            row.Disposition, row.ProductUnitIds, row.Notes)).ToArray();
+        var restored = await stock.RestoreAsync(source, moves, reason.Trim(), token);
         if (restored.IsFailure) return Result<ClosedWebShipment>.Failure(restored.Error);
 
         string correctionKey = cancellation ? $"web-shipment-cancel:{id}" : $"web-shipment-return:{id}";
@@ -128,70 +119,5 @@ public sealed class WebShipmentClosure(IAppDbContext db, StockBranchResolver bra
         payments.AddDue(order, entry, refund, WebRefundDueReason.OrderClosed);
         await db.SaveChangesAsync(token);
         return Result<ClosedWebShipment>.Success(new(SaleShipment.FromOrder(parcel), refund, Math.Max(0m, charge - parcel.PaidAtDispatch)));
-    }
-
-    private async Task<Result> RestoreAsync(WebFulfillment source, ShipmentReturnLine[] inspected,
-        Dictionary<long, WebFulfillmentLine> issued, long[] unitIds, string reason, CancellationToken token)
-    {
-        var units = await db.ProductUnits.IgnoreQueryFilters().Where(row => row.BranchId == source.BranchId && unitIds.Contains(row.Id))
-            .ToDictionaryAsync(row => row.Id, token);
-        var seen = new HashSet<long>();
-        var movements = new List<(StockLocation Location, StockLine Line, string? Notes)>();
-        foreach (var line in inspected)
-        {
-            var original = issued[line.PriceLineId!.Value];
-            bool damaged = line.Disposition == SaleReturnDisposition.Damaged;
-            var location = damaged ? StockLocation.Damaged : StockLocation.Goods;
-            if (line.Quantity <= 0 || !Enum.IsDefined(line.Disposition) ||
-                line.ProductUnitIds.Length != (original.SerialTracked ? line.Quantity : 0))
-                return Result.Failure(Unavailable);
-
-            if (!original.SerialTracked)
-            {
-                movements.Add((location, new StockLine(original.VariantId, line.Quantity,
-                    original.CostUnknown ? null : original.TotalCost / original.Quantity)
-                {
-                    SourceLineId = original.PriceLineId, CostUnknown = original.CostUnknown,
-                }, line.Notes));
-                continue;
-            }
-
-            foreach (long unitId in line.ProductUnitIds)
-            {
-                var snapshot = original.Units.SingleOrDefault(row => row.ProductUnitId == unitId);
-                if (snapshot is null || !seen.Add(unitId) || !units.TryGetValue(unitId, out var unit) ||
-                    unit.VariantId != original.VariantId || unit.Status != ProductUnitStatus.Sold ||
-                    unit.Location != StockLocation.Goods || unit.SaleLineId is not null || unit.SoldAtUtc != source.ExecutedAtUtc ||
-                    unit.Serial1 != snapshot.Serial1Snapshot || unit.Serial2 != snapshot.Serial2Snapshot)
-                    return Result.Failure(Unavailable);
-
-                movements.Add((location, new StockLine(original.VariantId, 1, snapshot.ActualCost)
-                {
-                    SourceLineId = original.PriceLineId, Unit = unit,
-                }, line.Notes));
-            }
-        }
-
-        foreach (var group in movements.GroupBy(row => row.Location).OrderBy(group => group.Key))
-        {
-            var result = await stock.MoveAsync(new StockMoveRequest(source.BranchId, StockMovementType.SaleReturnIn,
-                group.Key, group.Select(row => row.Line).ToArray())
-            {
-                SourceType = DocumentType.WebOrder, SourceId = source.OrderId, Reason = reason,
-            }, token);
-            if (result.IsFailure) return Result.Failure(result.Error);
-            foreach (var row in group)
-            {
-                if (row.Line.Unit is not { } unit) continue;
-                unit.Location = group.Key;
-                unit.Status = group.Key == StockLocation.Damaged ? ProductUnitStatus.Defective : ProductUnitStatus.InStock;
-                unit.UnitCost = row.Line.UnitCost!.Value;
-                unit.ConditionNotes = row.Notes ?? unit.ConditionNotes;
-                unit.SoldAtUtc = null;
-                unit.WarrantyEndsAtUtc = null;
-            }
-            await db.SaveChangesAsync(token);
-        }
-        return Result.Success();
     }
 }

@@ -6394,6 +6394,77 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Elmahata.Domain.WebStore.WebCorrection", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("ActorId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("CorrectionKey")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<decimal>("DeliveryFeeRefund")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<string>("DeliveryRefundReason")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<long>("FulfillmentId")
+                        .HasColumnType("bigint");
+
+                    b.Property<decimal>("GoodsRefund")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<long>("OrderId")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTime>("PostedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<string>("RequestDigest")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(64)");
+
+                    b.Property<long>("ShippingOrderId")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ActorId");
+
+                    b.HasIndex("BranchId", "FulfillmentId");
+
+                    b.HasIndex("BranchId", "OrderId");
+
+                    b.HasIndex("OrderId", "CorrectionKey")
+                        .IsUnique();
+
+                    b.HasIndex("ShippingOrderId", "BranchId");
+
+                    b.ToTable("WebCorrections", t =>
+                        {
+                            t.HasCheckConstraint("CK_WebCorrections_Amounts", "[GoodsRefund] >= 0 AND [DeliveryFeeRefund] >= 0 AND (([DeliveryFeeRefund] = 0 AND [DeliveryRefundReason] IS NULL) OR ([DeliveryFeeRefund] > 0 AND LEN([DeliveryRefundReason]) > 0 AND [DeliveryRefundReason] IS NOT NULL))");
+                        });
+                });
+
             modelBuilder.Entity("Elmahata.Domain.WebStore.WebDeliveryRoute", b =>
                 {
                     b.Property<long>("Id")
@@ -7337,6 +7408,9 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                     b.Property<int>("BranchId")
                         .HasColumnType("int");
 
+                    b.Property<long?>("CorrectionId")
+                        .HasColumnType("bigint");
+
                     b.Property<DateTime>("CreatedAtUtc")
                         .HasColumnType("datetime2");
 
@@ -7354,6 +7428,8 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                         .HasColumnType("bigint");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("BranchId", "CorrectionId");
 
                     b.HasIndex("BranchId", "OrderId");
 
@@ -7421,6 +7497,78 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                         {
                             t.HasCheckConstraint("CK_WebRequestKeys_Identity", "[PrincipalKind] IN (1, 2) AND [PrincipalKey] > 0 AND (([ResourceId] IS NULL AND [ResultCode] IS NULL) OR ([ResourceId] IS NOT NULL AND [ResultCode] IS NOT NULL AND [ResourceId] > 0 AND [ResultCode] BETWEEN 200 AND 299))");
                         });
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.WebStore.WebReturnLine", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<long>("CorrectionId")
+                        .HasColumnType("bigint");
+
+                    b.Property<bool>("CostUnknown")
+                        .HasColumnType("bit");
+
+                    b.Property<int>("Disposition")
+                        .HasColumnType("int");
+
+                    b.Property<long>("FulfillmentLineId")
+                        .HasColumnType("bigint");
+
+                    b.Property<decimal>("NetRefund")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("decimal(18,2)");
+
+                    b.Property<string>("Notes")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<int>("Quantity")
+                        .HasColumnType("int");
+
+                    b.Property<decimal>("RestoredCost")
+                        .HasPrecision(28, 4)
+                        .HasColumnType("decimal(28,4)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("FulfillmentLineId");
+
+                    b.HasIndex("CorrectionId", "FulfillmentLineId", "Disposition")
+                        .IsUnique();
+
+                    b.ToTable("WebReturnLines", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_WebReturnLines_Amounts", "[Quantity] > 0 AND [Disposition] IN (1, 2) AND [NetRefund] >= 0 AND [RestoredCost] >= 0");
+                        });
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.WebStore.WebReturnUnit", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<long>("FulfillmentUnitId")
+                        .HasColumnType("bigint");
+
+                    b.Property<long>("ReturnLineId")
+                        .HasColumnType("bigint");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("FulfillmentUnitId")
+                        .IsUnique();
+
+                    b.HasIndex("ReturnLineId");
+
+                    b.ToTable("WebReturnUnits", (string)null);
                 });
 
             modelBuilder.Entity("Elmahata.Domain.WebStore.WebStoreSettings", b =>
@@ -9753,6 +9901,36 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Restrict);
                 });
 
+            modelBuilder.Entity("Elmahata.Domain.WebStore.WebCorrection", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Identity.User", null)
+                        .WithMany()
+                        .HasForeignKey("ActorId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.WebStore.WebFulfillment", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId", "FulfillmentId")
+                        .HasPrincipalKey("BranchId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.WebStore.WebOrder", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId", "OrderId")
+                        .HasPrincipalKey("BranchId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.Shipping.ShippingOrder", null)
+                        .WithMany()
+                        .HasForeignKey("ShippingOrderId", "BranchId")
+                        .HasPrincipalKey("Id", "BranchId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Elmahata.Domain.WebStore.WebDeliveryRoute", b =>
                 {
                     b.HasOne("Elmahata.Domain.WebStore.WebStoreSettings", null)
@@ -10134,6 +10312,12 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
 
+                    b.HasOne("Elmahata.Domain.WebStore.WebCorrection", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId", "CorrectionId")
+                        .HasPrincipalKey("BranchId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict);
+
                     b.HasOne("Elmahata.Domain.WebStore.WebOrder", null)
                         .WithMany()
                         .HasForeignKey("BranchId", "OrderId")
@@ -10147,6 +10331,38 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                     b.HasOne("Elmahata.Domain.Branches.Branch", null)
                         .WithMany()
                         .HasForeignKey("BranchId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.WebStore.WebReturnLine", b =>
+                {
+                    b.HasOne("Elmahata.Domain.WebStore.WebCorrection", "Correction")
+                        .WithMany("Lines")
+                        .HasForeignKey("CorrectionId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.WebStore.WebFulfillmentLine", null)
+                        .WithMany()
+                        .HasForeignKey("FulfillmentLineId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Correction");
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.WebStore.WebReturnUnit", b =>
+                {
+                    b.HasOne("Elmahata.Domain.WebStore.WebFulfillmentUnit", null)
+                        .WithMany()
+                        .HasForeignKey("FulfillmentUnitId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("Elmahata.Domain.WebStore.WebReturnLine", null)
+                        .WithMany("Units")
+                        .HasForeignKey("ReturnLineId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });
@@ -10255,6 +10471,11 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                     b.Navigation("Items");
                 });
 
+            modelBuilder.Entity("Elmahata.Domain.WebStore.WebCorrection", b =>
+                {
+                    b.Navigation("Lines");
+                });
+
             modelBuilder.Entity("Elmahata.Domain.WebStore.WebFulfillment", b =>
                 {
                     b.Navigation("Lines");
@@ -10280,6 +10501,11 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
             modelBuilder.Entity("Elmahata.Domain.WebStore.WebOrderAttempt", b =>
                 {
                     b.Navigation("Lines");
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.WebStore.WebReturnLine", b =>
+                {
+                    b.Navigation("Units");
                 });
 #pragma warning restore 612, 618
         }

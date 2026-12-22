@@ -128,6 +128,7 @@ public static class PermissionCatalog
         .. Screen(Web, "Website", "WebPages", "صفحات الموقع", Crud),
         .. Screen(Web, "Website", "Videos", "الفيديوهات", Crud),
         .. Screen(Web, "Website", "WebOrders", "طلبات الموقع", View, Update, Approve),
+        .. Screen(Web, "Website", "WebReturns", "مرتجعات الموقع", View, Create),
         .. Screen(Web, "Website", "WebPaymentProofs", "إثباتات دفع الموقع", View, Update, Approve),
         .. Screen(Web, "Website", "Deliveries", "التوصيل", View, Approve),
         new("Deliveries.ConfirmCollection", Web, "Website", "Deliveries", Special, "إثبات التحصيل عند تسليم طلب الموقع"),

@@ -32,5 +32,7 @@ internal sealed class WebReceiptConfiguration : IEntityTypeConfiguration<WebRece
         builder.HasOne<WebOrder>().WithMany().HasForeignKey(row => new { row.BranchId, row.OrderId })
             .HasPrincipalKey(row => new { row.BranchId, row.Id }).OnDelete(DeleteBehavior.Restrict);
         builder.HasOne<WebOrderEvent>().WithMany().HasForeignKey(row => row.SourceEventId).OnDelete(DeleteBehavior.Restrict);
+        builder.HasOne<WebCorrection>().WithMany().HasForeignKey(row => new { row.BranchId, row.CorrectionId })
+            .HasPrincipalKey(row => new { row.BranchId, row.Id }).OnDelete(DeleteBehavior.Restrict);
     }
 }

@@ -13,6 +13,9 @@ public sealed class WebOrderPayments(IAppDbContext db, IClock clock)
                 db.WebReceipts.Where(receipt => receipt.BranchId == branch && receipt.OrderId == row.Id)
                     .Sum(receipt => (decimal?)receipt.Amount) ?? 0m,
                 db.WebRefundDues.Where(due => due.BranchId == branch && due.OrderId == row.Id)
+                    .Sum(due => (decimal?)due.DueAmount) ?? 0m,
+                db.WebRefundDues.Where(due => due.BranchId == branch && due.OrderId == row.Id &&
+                        due.ReasonKind == WebRefundDueReason.DeliveredReturn)
                     .Sum(due => (decimal?)due.DueAmount) ?? 0m)).SingleAsync(token);
     }
 
@@ -25,20 +28,21 @@ public sealed class WebOrderPayments(IAppDbContext db, IClock clock)
                    due.ReasonKind, due.DueAmount, due.CreatedAtUtc)).Take(100).ToListAsync(token);
 
     // Called with the order write lock held. Refunded or due money never funds COD.
-    internal void AddDue(WebOrder order, WebOrderEvent source, decimal amount, WebRefundDueReason reason)
+    internal void AddDue(WebOrder order, WebOrderEvent source, decimal amount, WebRefundDueReason reason,
+        long? correctionId = null)
     {
         if (amount <= 0m) return;
         db.WebRefundDues.Add(new WebRefundDue
         {
             BranchId = order.BranchId, OrderId = order.Id, SourceEventId = source.Id, ReasonKind = reason,
-            DueAmount = amount, CreatedAtUtc = clock.UtcNow,
+            CorrectionId = correctionId, DueAmount = amount, CreatedAtUtc = clock.UtcNow,
         });
     }
 }
 
-public sealed record WebOrderMoney(decimal Received, decimal RefundDue)
+public sealed record WebOrderMoney(decimal Received, decimal RefundDue, decimal DeliveredRefundDue = 0m)
 {
-    public decimal Applied => Received - RefundDue;
+    public decimal Applied => Received - (RefundDue - DeliveredRefundDue);
 }
 
 public sealed record WebRefundDueDetails(long Id, Guid OrderId, string OrderNumber,

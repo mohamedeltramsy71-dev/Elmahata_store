@@ -22,6 +22,7 @@ public enum WebRefundDueReason : byte
     LateReceipt = 2,
     OrderClosed = 3,
     PriceReduced = 4,
+    DeliveredReturn = 5,
 }
 
 public sealed class WebRefundDue : IBranchOwned, IAppendOnly
@@ -30,6 +31,7 @@ public sealed class WebRefundDue : IBranchOwned, IAppendOnly
     public int BranchId { get; set; }
     public long OrderId { get; set; }
     public long SourceEventId { get; set; }
+    public long? CorrectionId { get; set; }
     public WebRefundDueReason ReasonKind { get; set; }
     public decimal DueAmount { get; set; }
     public DateTime CreatedAtUtc { get; set; }
