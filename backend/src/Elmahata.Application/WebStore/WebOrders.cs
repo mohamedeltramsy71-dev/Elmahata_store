@@ -1,0 +1,198 @@
+using System.Text.Json;
+using Elmahata.Application.Abstractions;
+using Elmahata.Application.Common;
+using Elmahata.Application.Customers;
+using Elmahata.Application.Numbering;
+using Elmahata.Application.Promotions;
+using Elmahata.Domain.Numbering;
+using Elmahata.Domain.WebStore;
+using Microsoft.EntityFrameworkCore;
+
+namespace Elmahata.Application.WebStore;
+
+public sealed class WebSubmitOrderRequest
+{
+    public Guid QuoteId { get; init; }
+}
+
+public sealed record WebOrderDetails(Guid Id, string Number, WebOrderStatus Status, DateTime SubmittedAtUtc,
+    DateTime ExpiresAtUtc, WebCheckoutAddress Address, WebCheckoutShipping Shipping,
+    IReadOnlyList<WebCheckoutLine> Lines, decimal GoodsNet, decimal Total);
+
+public sealed class WebOrders(IAppDbContext db, WebCarts carts, WebCheckout checkout, WebStoreConfiguration store,
+    WebRequestReplay replay, WebOrderBenefits benefits, CustomerService customers, IDocumentNumberService numbering)
+{
+    private static readonly Error Missing = Error.NotFound("طلب المتجر غير متاح.", "web_order_not_found");
+    private static readonly Error Changed = Error.Conflict("معاينة الطلب اتغيرت. اطلب معاينة جديدة.", "web_quote_changed");
+
+    public async Task<Result<WebOrderDetails>> SubmitAsync(WebStoreAccess owner, Guid quoteId, string key, CancellationToken token)
+    {
+        carts.EnsureAccess(owner);
+        if (quoteId == Guid.Empty)
+        {
+            return Result<WebOrderDetails>.Failure(Error.Validation("معرّف المعاينة مطلوب.", "web_quote_required"));
+        }
+
+        var replayed = await replay.ExecuteAsync(owner, "submit-order", key, quoteId.ToByteArray(),
+            () => CreateAsync(owner, quoteId, key, token), token, consistentReads: true);
+        if (replayed.IsFailure)
+        {
+            return Result<WebOrderDetails>.Failure(replayed.Error);
+        }
+
+        return await ReadAsync(owner, Owned(owner).Where(row => row.Id == replayed.Value.ResourceId), token);
+    }
+
+    public Task<Result<WebOrderDetails>> GetAsync(WebStoreAccess owner, Guid id, CancellationToken token) =>
+        ReadAsync(owner, Owned(owner).Where(row => row.PublicId == id), token);
+
+    private async Task<Result<WebRequestResult>> CreateAsync(WebStoreAccess owner, Guid quoteId, string key, CancellationToken token)
+    {
+        var prior = await Owned(owner).AsNoTracking().SingleOrDefaultAsync(row =>
+            row.SubmitPrincipalKind == owner.PrincipalKind && row.SubmitPrincipalKey == owner.PrincipalKey && row.SubmitKey == key, token);
+        if (prior is not null)
+        {
+            return prior.SubmittedQuoteId == quoteId
+                ? Result<WebRequestResult>.Success(new(prior.Id, 201))
+                : Result<WebRequestResult>.Failure(Error.Conflict("تغيّر محتوى الطلب للمفتاح نفسه.", "web_request_key_reused"));
+        }
+
+        var prepared = await checkout.PrepareAsync(owner, quoteId, token);
+        if (prepared.IsFailure)
+        {
+            return Result<WebRequestResult>.Failure(prepared.Error);
+        }
+
+        var (quote, details, request) = prepared.Value;
+        var hold = await store.NewHoldAsync(token);
+        if (hold.IsFailure)
+        {
+            return Result<WebRequestResult>.Failure(hold.Error);
+        }
+
+        var customerId = owner.CustomerId;
+        if (customerId is null)
+        {
+            var customer = await customers.CreateAsync(new CreateCustomerRequest
+            {
+                FullName = details.Address.RecipientName, Phone = details.Address.Phone,
+            }, token);
+            if (customer.IsFailure)
+            {
+                return Result<WebRequestResult>.Failure(customer.Error);
+            }
+
+            customerId = customer.Value.Customer.Id;
+        }
+
+        var attemptKey = Guid.NewGuid();
+        var accountId = quote.AccountId;
+        var reserved = await benefits.ReserveBenefitsAsync(new(new(owner.BranchId, accountId), attemptKey),
+            request, details.Fingerprint, hold.Value.ExpiresAtUtc, token);
+        if (reserved.IsFailure)
+        {
+            return Result<WebRequestResult>.Failure(reserved.Error);
+        }
+
+        var priceDocument = reserved.Value.PriceDocumentId;
+        var priceLines = await db.PriceLines.IgnoreQueryFilters().AsNoTracking()
+            .Where(row => row.PriceDocumentId == priceDocument).OrderBy(row => row.LineNo).ToArrayAsync(token);
+        var options = await carts.OptionsAsync(owner.BranchId, details.Lines.Select(row => row.ListingVariantId).Distinct().ToArray(), token);
+        if (priceLines.Length != details.Lines.Count || details.Lines.Any(row => !options.ContainsKey(row.ListingVariantId)))
+        {
+            return Result<WebRequestResult>.Failure(Changed);
+        }
+
+        var variantIds = priceLines.Select(row => row.VariantId).Distinct().ToArray();
+        var policies = await db.ProductVariants.AsNoTracking().Where(row => variantIds.Contains(row.Id))
+            .Select(row => new
+            {
+                row.Id,
+                Sku = row.Codes.Where(code => code.IsActive && code.IsPrimary).OrderBy(code => code.Id)
+                    .Select(code => code.Code).FirstOrDefault(),
+                row.Product.ReturnAllowed, row.Product.ReturnDays, row.Product.ExchangeDays,
+                row.Product.WarrantyDays, row.Product.PolicyNotes,
+            }).ToDictionaryAsync(row => row.Id, token);
+        if (policies.Count != variantIds.Length)
+        {
+            return Result<WebRequestResult>.Failure(Changed);
+        }
+
+        var submitted = hold.Value.SubmittedAtUtc;
+        var order = new WebOrder
+        {
+            BranchId = owner.BranchId, PublicId = Guid.NewGuid(), CustomerId = customerId.Value,
+            AccountId = accountId, GuestSessionId = quote.GuestSessionId, SubmittedQuoteId = quote.Id,
+            SubmitPrincipalKind = owner.PrincipalKind, SubmitPrincipalKey = owner.PrincipalKey, SubmitKey = key,
+            Status = WebOrderStatus.PendingReview, SubmittedAtUtc = submitted, ExpiresAtUtc = hold.Value.ExpiresAtUtc,
+            HoldMinutesSnapshot = hold.Value.HoldMinutes,
+        };
+        var attempt = new WebOrderAttempt
+        {
+            BranchId = owner.BranchId, AttemptNo = 1, IsCurrent = true, WebOrderKey = attemptKey,
+            PriceDocumentId = priceDocument, AcceptedQuoteId = quote.Id, AcceptedAtUtc = submitted,
+            QuoteFingerprint = details.Fingerprint, CompanyId = details.Shipping.CompanyId,
+            GovernorateId = details.Shipping.GovernorateId, RateId = details.Shipping.RateId,
+            Snapshot = JsonSerializer.Serialize(details with { Extras = [] }),
+        };
+        for (var index = 0; index < priceLines.Length; index++)
+        {
+            var listing = details.Lines[index];
+            var option = options[listing.ListingVariantId];
+            var price = priceLines[index];
+            if (price.VariantId != option.VariantId || price.Quantity != listing.Quantity || price.IsBasketExtra != listing.IsExtra)
+            {
+                return Result<WebRequestResult>.Failure(Changed);
+            }
+
+            var policy = policies[price.VariantId];
+            attempt.Lines.Add(new WebOrderLineSnapshot
+            {
+                BranchId = owner.BranchId, PriceLineId = price.Id, ListingVariantId = option.Id,
+                ProductName = option.Title, VariantLabel = option.Name, Sku = policy.Sku,
+                PolicySnapshot = JsonSerializer.Serialize(new { policy.ReturnAllowed, policy.ReturnDays,
+                    policy.ExchangeDays, policy.WarrantyDays, policy.PolicyNotes }),
+            });
+        }
+
+        order.Attempts.Add(attempt);
+        order.Events.Add(new WebOrderEvent
+        {
+            BranchId = owner.BranchId, EventKey = "submitted", Kind = "Submitted", ToStatus = order.Status,
+            OccurredAtUtc = submitted, ActorKind = owner.PrincipalKind, AccountId = accountId,
+        });
+        db.Entry(quote).State = EntityState.Unchanged;
+        quote.AcceptedAtUtc = submitted;
+        order.Number = (await numbering.NextAsync(owner.BranchId, DocumentType.WebOrder, token)).Text;
+        db.WebOrders.Add(order);
+        await db.SaveChangesAsync(token);
+        return Result<WebRequestResult>.Success(new(order.Id, 201));
+    }
+
+    private IQueryable<WebOrder> Owned(WebStoreAccess owner)
+    {
+        carts.EnsureAccess(owner);
+        var orders = db.WebOrders.Where(row => row.BranchId == owner.BranchId);
+        return owner.PrincipalKind == WebPrincipalKind.Customer
+            ? orders.Where(row => row.AccountId == owner.PrincipalKey && row.GuestSessionId == null)
+            : orders.Where(row => row.GuestSessionId == owner.PrincipalKey && row.AccountId == null);
+    }
+
+    private async Task<Result<WebOrderDetails>> ReadAsync(WebStoreAccess owner, IQueryable<WebOrder> orders, CancellationToken token)
+    {
+        carts.EnsureAccess(owner);
+        var record = await (from order in orders.AsNoTracking()
+                            join attempt in db.WebOrderAttempts.AsNoTracking() on order.Id equals attempt.OrderId
+                            where attempt.BranchId == owner.BranchId && attempt.IsCurrent
+                            select new { order.PublicId, order.Number, order.Status, order.SubmittedAtUtc,
+                                order.ExpiresAtUtc, attempt.Snapshot }).SingleOrDefaultAsync(token);
+        if (record is null)
+        {
+            return Result<WebOrderDetails>.Failure(Missing);
+        }
+
+        var snapshot = JsonSerializer.Deserialize<WebCheckoutDetails>(record.Snapshot)!;
+        return Result<WebOrderDetails>.Success(new(record.PublicId, record.Number, record.Status, record.SubmittedAtUtc,
+            record.ExpiresAtUtc, snapshot.Address, snapshot.Shipping, snapshot.Lines, snapshot.GoodsNet, snapshot.Total));
+    }
+}

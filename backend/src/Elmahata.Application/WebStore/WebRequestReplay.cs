@@ -13,7 +13,7 @@ public sealed record WebRequestResult(long ResourceId, int StatusCode);
 public sealed class WebRequestReplay(IAppDbContext db, WebBranchScope scope, ISaveConflictDetector conflicts, IFileHasher hasher)
 {
     public async Task<Result<WebRequestResult>> ExecuteAsync(WebStoreAccess access, string operation, string key,
-        ReadOnlyMemory<byte> request, Func<Task<Result<WebRequestResult>>> execute, CancellationToken token)
+        ReadOnlyMemory<byte> request, Func<Task<Result<WebRequestResult>>> execute, CancellationToken token, bool consistentReads = false)
     {
         if (!ReferenceEquals(scope.Access, access))
         {
@@ -42,7 +42,9 @@ public sealed class WebRequestReplay(IAppDbContext db, WebBranchScope scope, ISa
             Operation = operation, ClientKey = key, RequestDigest = digest,
         };
 
-        await using (var transaction = await db.Database.BeginTransactionAsync(token))
+        await using (var transaction = consistentReads
+            ? await db.BeginConsistentReadAsync(token)
+            : await db.Database.BeginTransactionAsync(token))
         {
             db.WebRequestKeys.Add(reservation);
             try

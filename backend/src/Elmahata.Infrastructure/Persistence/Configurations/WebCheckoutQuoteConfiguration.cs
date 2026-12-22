@@ -13,6 +13,7 @@ internal sealed class WebCheckoutQuoteConfiguration : IEntityTypeConfiguration<W
             "([AccountId] IS NOT NULL AND [GuestSessionId] IS NULL) OR ([AccountId] IS NULL AND [GuestSessionId] IS NOT NULL)"));
         builder.Property(row => row.Id).ValueGeneratedNever();
         builder.Property(row => row.CartVersion).HasMaxLength(8).IsFixedLength();
+        builder.Property(row => row.AcceptedAtUtc).IsConcurrencyToken();
         builder.HasIndex(row => row.ExpiresAtUtc);
         builder.HasOne<WebCart>().WithMany().HasForeignKey(row => new { row.BranchId, row.CartId })
             .HasPrincipalKey(row => new { row.BranchId, row.Id }).OnDelete(DeleteBehavior.Restrict);

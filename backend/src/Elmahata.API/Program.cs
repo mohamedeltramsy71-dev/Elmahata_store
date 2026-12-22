@@ -96,6 +96,7 @@ builder.Services.AddScoped<WebCatalogListings>();
 builder.Services.AddScoped<WebCatalogDiscovery>();
 builder.Services.AddScoped<WebCarts>();
 builder.Services.AddScoped<WebCheckout>();
+builder.Services.AddScoped<WebOrders>();
 builder.Services.AddScoped<WebFavorites>();
 builder.Services.AddScoped<WebProductImages>();
 builder.Services.AddScoped<WebPaymentProofMedia>();
