@@ -3,6 +3,8 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Elmahata.Application.WebStore;
+using Elmahata.Domain.Finance;
+using Elmahata.Domain.Payments;
 using Elmahata.Domain.Shipping;
 using Elmahata.Domain.WebStore;
 using Elmahata.Infrastructure.Persistence;
@@ -133,6 +135,67 @@ public sealed partial class WebCatalogPublishingTests
         held.ReservedQuantity.ShouldBe(2);
         (await db.WebOrders.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(1);
         (await db.WebOrderAttempts.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(1);
+        var walletMethod = new PaymentMethod { Name = "Proof wallet", Kind = PaymentMethodKind.Wallet };
+        db.PaymentMethods.Add(walletMethod);
+        await db.SaveChangesAsync(Token);
+        var wallet = new MoneyAccount
+        {
+            BranchId = branch.Id, Kind = AccountKind.Wallet, Name = "Proof destination",
+            WalletKey = "01234567890", PaymentMethodId = walletMethod.Id,
+        };
+        db.MoneyAccounts.Add(wallet);
+        await db.SaveChangesAsync(Token);
+        var transactionsBefore = await db.MoneyTransactions.IgnoreQueryFilters().CountAsync(Token);
+        var proofRoute = orders + $"/{order.Id}/payment-proofs";
+        var wallets = await guest.GetFromJsonAsync<WebProofWallet[]>(orders + $"/{order.Id}/payment-wallets", Token);
+        wallets!.Single(item => item.Id == wallet.Id).Destination.ShouldBe(wallet.WalletKey);
+        async Task<HttpResponseMessage> UploadProofAsync(string key)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, proofRoute);
+            request.Headers.Add("Idempotency-Key", key);
+            using var form = new MultipartFormDataContent();
+            form.Add(new StringContent(wallet.Id.ToString(System.Globalization.CultureInfo.InvariantCulture)), "walletId");
+            form.Add(new StringContent("35.00"), "amount");
+            form.Add(new StringContent("Transfer-001"), "transferReference");
+            form.Add(new ByteArrayContent(Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAIHRFWHRDb21tZW50AFBSSVZBVEVfRklYVFVSRV9NRVRBREFUQe5VLHsAAABPSURBVHgBAUQAu/8AEECA/xBAgP8QQID/EECA/wAQQID/EECA/xBAgP8QQID/ABBAgP8QQID/EECA/xBAgP8AEECA/xBAgP8QQID/EECA/7/pHPErAqBJAAAAAElFTkSuQmCC")), "file", "receipt.png");
+            request.Content = form;
+            return await guest.SendAsync(request, Token);
+        }
+
+        // The proof endpoint accepts a separate action key from order submission.
+        guest.DefaultRequestHeaders.Remove("Idempotency-Key");
+        using var proofResponse = await UploadProofAsync("proof-first");
+        proofResponse.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var proof = (await proofResponse.Content.ReadFromJsonAsync<WebProofDetails>(OrderJson, Token))!;
+        proof.Status.ShouldBe(WebPaymentProofStatus.Pending);
+        using var duplicateProof = await UploadProofAsync("proof-first");
+        duplicateProof.StatusCode.ShouldBe(HttpStatusCode.Created);
+        (await duplicateProof.Content.ReadFromJsonAsync<WebProofDetails>(OrderJson, Token))!.Id.ShouldBe(proof.Id);
+        using var foreignProof = await other.GetAsync(proofRoute, Token);
+        foreignProof.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        var imageRoute = $"/api/v1/web-admin/proofs/{proof.Id}/image";
+        using var anonymousImage = await guest.GetAsync(imageRoute, Token);
+        anonymousImage.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        using var reviewer = Factory.CreateClient();
+        await UseTokenAsync(reviewer, staff);
+        using var reviewedImage = await reviewer.GetAsync(imageRoute, Token);
+        reviewedImage.StatusCode.ShouldBe(HttpStatusCode.OK);
+        reviewedImage.Content.Headers.ContentType!.MediaType.ShouldBe("image/png");
+        reviewedImage.Headers.CacheControl!.NoStore.ShouldBeTrue();
+        reviewer.DefaultRequestHeaders.Add("Idempotency-Key", "proof-reject");
+        using var rejectedProof = await reviewer.PostAsJsonAsync($"/api/v1/web-admin/proofs/{proof.Id}/reject",
+            new { reason = "Reference unreadable" }, Token);
+        rejectedProof.StatusCode.ShouldBe(HttpStatusCode.NoContent);
+        var history = await guest.GetFromJsonAsync<WebProofDetails[]>(proofRoute, OrderJson, Token);
+        history!.Single().DecisionReason.ShouldBe("Reference unreadable");
+        using var resubmittedProof = await UploadProofAsync("proof-second");
+        resubmittedProof.StatusCode.ShouldBe(HttpStatusCode.Created);
+        (await resubmittedProof.Content.ReadFromJsonAsync<WebProofDetails>(OrderJson, Token))!.Id.ShouldNotBe(proof.Id);
+        (await db.WebPaymentProofEvents.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(3);
+        (await db.MoneyTransactions.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(transactionsBefore);
+        (await db.MoneyAccounts.IgnoreQueryFilters().AsNoTracking().SingleAsync(row => row.Id == wallet.Id, Token))
+            .Balance.ShouldBe(0m);
+        guest.DefaultRequestHeaders.Add("Idempotency-Key", "different-submit");
         var orderId = await db.WebOrders.IgnoreQueryFilters().Where(row => row.PublicId == order.Id)
             .Select(row => row.Id).SingleAsync(Token);
         Factory.Clock.Advance(TimeSpan.FromMinutes(1));
