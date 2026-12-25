@@ -16,7 +16,12 @@ public sealed class WebOrderPayments(IAppDbContext db, IClock clock)
                     .Sum(due => (decimal?)due.DueAmount) ?? 0m,
                 db.WebRefundDues.Where(due => due.BranchId == branch && due.OrderId == row.Id &&
                         due.ReasonKind == WebRefundDueReason.DeliveredReturn)
-                    .Sum(due => (decimal?)due.DueAmount) ?? 0m)).SingleAsync(token);
+                    .Sum(due => (decimal?)due.DueAmount) ?? 0m,
+                db.WebRefundPayments.Where(payment => payment.BranchId == branch &&
+                        db.WebRefundDues.Any(due => due.BranchId == branch && due.Id == payment.DueId && due.OrderId == row.Id))
+                    .Sum(payment => (decimal?)payment.Amount) ?? 0m,
+                db.WebRefusalBalances.Where(balance => balance.BranchId == branch && balance.OrderId == row.Id)
+                    .Sum(balance => (decimal?)balance.AppliedFromLateReceipt) ?? 0m)).SingleAsync(token);
     }
 
     public async Task<IReadOnlyList<WebRefundDueDetails>> ReviewAsync(int branch, long? afterId, CancellationToken token) =>
@@ -25,7 +30,19 @@ public sealed class WebOrderPayments(IAppDbContext db, IClock clock)
                where due.BranchId == branch && order.BranchId == branch && due.Id > (afterId ?? 0)
                orderby due.Id
                select new WebRefundDueDetails(due.Id, order.PublicId, order.Number,
-                   due.ReasonKind, due.DueAmount, due.CreatedAtUtc)).Take(100).ToListAsync(token);
+                   due.ReasonKind, due.DueAmount, due.CreatedAtUtc,
+                   db.WebRefundPayments.Where(payment => payment.BranchId == branch && payment.DueId == due.Id)
+                       .Sum(payment => (decimal?)payment.Amount) ?? 0m,
+                   db.WebRefusalBalances.Where(balance => balance.BranchId == branch && balance.LateReceiptDueId == due.Id)
+                       .Sum(balance => (decimal?)balance.AppliedFromLateReceipt) ?? 0m)).Take(100).ToListAsync(token);
+
+    internal Task<decimal> RemainingAsync(int branch, long dueId, CancellationToken token) =>
+        db.WebRefundDues.AsNoTracking().Where(due => due.BranchId == branch && due.Id == dueId)
+            .Select(due => due.DueAmount
+                - (db.WebRefundPayments.Where(payment => payment.BranchId == branch && payment.DueId == due.Id)
+                    .Sum(payment => (decimal?)payment.Amount) ?? 0m)
+                - (db.WebRefusalBalances.Where(balance => balance.BranchId == branch && balance.LateReceiptDueId == due.Id)
+                    .Sum(balance => (decimal?)balance.AppliedFromLateReceipt) ?? 0m)).SingleAsync(token);
 
     // Called with the order write lock held. Refunded or due money never funds COD.
     internal void AddDue(WebOrder order, WebOrderEvent source, decimal amount, WebRefundDueReason reason,
@@ -40,10 +57,15 @@ public sealed class WebOrderPayments(IAppDbContext db, IClock clock)
     }
 }
 
-public sealed record WebOrderMoney(decimal Received, decimal RefundDue, decimal DeliveredRefundDue = 0m)
+public sealed record WebOrderMoney(decimal Received, decimal RefundDue, decimal DeliveredRefundDue = 0m,
+    decimal RefundPaid = 0m, decimal RefundOffset = 0m)
 {
     public decimal Applied => Received - (RefundDue - DeliveredRefundDue);
+    public decimal RefundRemaining => RefundDue - RefundPaid - RefundOffset;
 }
 
 public sealed record WebRefundDueDetails(long Id, Guid OrderId, string OrderNumber,
-    WebRefundDueReason Reason, decimal Amount, DateTime CreatedAtUtc);
+    WebRefundDueReason Reason, decimal Amount, DateTime CreatedAtUtc, decimal Paid = 0m, decimal Offset = 0m)
+{
+    public decimal Remaining => Amount - Paid - Offset;
+}

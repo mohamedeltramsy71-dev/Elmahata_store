@@ -534,8 +534,9 @@ public sealed partial class WebCatalogPublishingTests
         webRow.OpenBalance.ShouldBe(0m);
         cashierRow.OpenBalance.ShouldBe(0m);
 
+        long? pendingRefusalProof = null;
         async Task<(WebOrderDetails Order, SaleShipment Shipment, long OrderId)> FulfillForClosureAsync(string key, decimal prepaid,
-            long[]? productUnitIds = null)
+            long[]? productUnitIds = null, bool queueLateProof = false)
         {
             var placed = await SubmitAgainAsync(key);
             var id = await db.WebOrders.IgnoreQueryFilters().Where(row => row.PublicId == placed.Id)
@@ -549,6 +550,13 @@ public sealed partial class WebCatalogPublishingTests
                 var proof = (await proofResponse.Content.ReadFromJsonAsync<WebProofDetails>(OrderJson, Token))!;
                 using var receipt = await ApproveProofAsync(proof.Id, $"{key}-paid", key, prepaid);
                 receipt.StatusCode.ShouldBe(HttpStatusCode.OK);
+            }
+
+            if (queueLateProof)
+            {
+                using var proofResponse = await UploadProofAsync("refusal-late-proof", "refusal-late-transfer", 20m);
+                proofResponse.StatusCode.ShouldBe(HttpStatusCode.Created);
+                pendingRefusalProof = (await proofResponse.Content.ReadFromJsonAsync<WebProofDetails>(OrderJson, Token))!.Id;
             }
 
             IReadOnlyList<WebFulfillmentSelection> serials = [];
@@ -602,13 +610,13 @@ public sealed partial class WebCatalogPublishingTests
         };
         db.ProductUnits.Add(piece);
         await db.SaveChangesAsync(Token);
-        var refusedOrder = await FulfillForClosureAsync("refuse-web-shipment", 35m, [piece.Id]);
+        var refusedOrder = await FulfillForClosureAsync("refuse-web-shipment", 35m, [piece.Id], queueLateProof: true);
         var beforeRefusal = await GoodsAsync();
         var refusedId = refusedOrder.Shipment.Id;
         SetAdminKey("dispatch-for-refusal");
         await DispatchAsync(refusedId, "REFUSED-WEB-1");
         using var refuse = await ChangeShippingAsync(refusedId, "refuse", "record-refusal",
-            new { reason = "Refused at the door", outboundActual = 10m, returnActual = 5m });
+            new { reason = "Refused at the door", outboundActual = 40m, returnActual = 5m });
         refuse.StatusCode.ShouldBe(HttpStatusCode.OK);
 
         using var tooSoon = await ChangeShippingAsync(refusedId, "confirm-web-return", "return-too-soon", closeRequest);
@@ -636,8 +644,8 @@ public sealed partial class WebCatalogPublishingTests
         returned.StatusCode.ShouldBe(HttpStatusCode.OK);
         var closed = (await returned.Content.ReadFromJsonAsync<ClosedWebShipment>(OrderJson, Token))!;
         closed.Shipment.Status.ShouldBe(ShippingStatus.Returned);
-        closed.RefundDue.ShouldBe(20m);
-        closed.CustomerChargeForReview.ShouldBe(0m);
+        closed.RefundDue.ShouldBe(0m);
+        closed.CustomerChargeForReview.ShouldBe(10m);
         using var replayReturn = await ChangeShippingAsync(refusedId, "confirm-web-return", "return-refused-web", closeRequest);
         replayReturn.StatusCode.ShouldBe(HttpStatusCode.OK);
         var returnedUnit = await db.ProductUnits.IgnoreQueryFilters().AsNoTracking().SingleAsync(row => row.Id == piece.Id, Token);
@@ -648,13 +656,33 @@ public sealed partial class WebCatalogPublishingTests
         (await db.DamagedStockLevels.IgnoreQueryFilters().Where(row => row.VariantId == stockVariant)
             .Select(row => row.Quantity).SingleAsync(Token)).ShouldBe(1);
         (await db.CarrierEntries.IgnoreQueryFilters().Where(row => row.ShippingOrderId == refusedId)
-            .OrderBy(row => row.Id).Select(row => row.SignedAmount).ToArrayAsync(Token)).ShouldBe(new[] { -10m, -5m });
+            .OrderBy(row => row.Id).Select(row => row.SignedAmount).ToArrayAsync(Token)).ShouldBe(new[] { -40m, -5m });
         var refusedTracking = (await guest.GetFromJsonAsync<WebOrderDetails>(orders + $"/{refusedOrder.Order.Id}", OrderJson, Token))!;
         refusedTracking.Shipment!.Status.ShouldBe(ShippingStatus.Returned);
-        refusedTracking.Payments!.RefundDue.ShouldBe(20m);
+        refusedTracking.Payments!.RefundDue.ShouldBe(0m);
         var refusal = await db.ShipmentReturns.IgnoreQueryFilters().SingleAsync(row => row.ShippingOrderId == refusedId, Token);
         refusal.WebCorrectionKey.ShouldBe($"web-shipment-return:{refusedId}");
-        (await db.WebRefundDues.IgnoreQueryFilters().CountAsync(row => row.OrderId == refusedOrder.OrderId, Token)).ShouldBe(1);
+        (await db.WebRefundDues.IgnoreQueryFilters().CountAsync(row => row.OrderId == refusedOrder.OrderId, Token)).ShouldBe(0);
+        using var lateRefusalReceipt = await ApproveProofAsync(pendingRefusalProof!.Value, "refusal-late-receipt", "refusal-late-transfer", 20m);
+        lateRefusalReceipt.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var lateDue = await db.WebRefundDues.IgnoreQueryFilters().SingleAsync(row => row.OrderId == refusedOrder.OrderId, Token);
+        lateDue.ReasonKind.ShouldBe(WebRefundDueReason.LateReceipt);
+        string refusalRoute = $"/api/v1/web-admin/refusal-balances/{refusal.Id}";
+        (await admin.GetFromJsonAsync<WebRefusalDetails>(refusalRoute, OrderJson, Token))!.RemainingForReview.ShouldBe(10m);
+        var resolution = new { lateReceiptDueId = lateDue.Id, reason = "Apply verified late receipt" };
+        SetAdminKey("resolve-refusal-late");
+        using var resolved = await admin.PostAsJsonAsync(refusalRoute + "/resolve", resolution, Token);
+        resolved.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var settlementOfRefusal = (await resolved.Content.ReadFromJsonAsync<WebRefusalDetails>(OrderJson, Token))!;
+        settlementOfRefusal.AppliedFromPrepayment.ShouldBe(35m);
+        settlementOfRefusal.AppliedFromLateReceipt.ShouldBe(10m);
+        settlementOfRefusal.RemainingForReview.ShouldBe(0m);
+        using var replayResolution = await admin.PostAsJsonAsync(refusalRoute + "/resolve", resolution, Token);
+        replayResolution.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var resolvedOrder = (await guest.GetFromJsonAsync<WebOrderDetails>(orders + $"/{refusedOrder.Order.Id}", OrderJson, Token))!;
+        resolvedOrder.Payments!.RefundPaid.ShouldBe(0m);
+        resolvedOrder.Payments.RefundOffset.ShouldBe(10m);
+        resolvedOrder.Payments.RefundRemaining.ShouldBe(10m);
 
         await db.Products.Where(row => row.Id == productId)
             .ExecuteUpdateAsync(set => set.SetProperty(row => row.ReturnAllowed, true).SetProperty(row => row.ReturnDays, 7), Token);
@@ -748,7 +776,7 @@ public sealed partial class WebCatalogPublishingTests
         (await db.ProductUnits.IgnoreQueryFilters().Where(row => row.Id == secondPiece.Id).Select(row => row.Status).SingleAsync(Token))
             .ShouldBe(ProductUnitStatus.Defective);
         var effects = await db.WebRefundDues.IgnoreQueryFilters().Where(row => row.OrderId == saleId)
-            .OrderBy(row => row.Id).Select(row => new { row.CorrectionId, row.DueAmount }).ToArrayAsync(Token);
+            .OrderBy(row => row.Id).Select(row => new { row.Id, row.CorrectionId, row.DueAmount }).ToArrayAsync(Token);
         effects.Select(row => row.DueAmount).ShouldBe(new[] { 35m, 45m });
         effects.Select(row => row.CorrectionId).ShouldBe(new long?[] { firstPosted.Id, secondPosted.Id });
         (await db.WebPriceReturns.IgnoreQueryFilters().Where(row => row.PriceLineId == lineInfo.PriceLineId)
@@ -759,5 +787,80 @@ public sealed partial class WebCatalogPublishingTests
         finalOrder.Payments.Applied.ShouldBe(0m);
         (await admin.GetFromJsonAsync<WebReturnDetails[]>(returnRoute, OrderJson, Token))!
             .Select(row => row.Id).ShouldBe(new[] { firstPosted.Id, secondPosted.Id });
+
+        var refundDrawer = new MoneyAccount
+        {
+            BranchId = branch.Id, Kind = AccountKind.Drawer, TerminalId = terminal.Id, Name = "Refund drawer",
+        };
+        var emptyWallet = new MoneyAccount
+        {
+            BranchId = branch.Id, Kind = AccountKind.Wallet, PaymentMethodId = wallet.PaymentMethodId,
+            WalletKey = "empty-refund-wallet", Name = "Empty refund wallet",
+        };
+        var closedShift = Shift.Open(branch.Id, terminal.Id, staff.Id, Factory.Clock.UtcNow, 0m);
+        closedShift.Close(staff.Id, Factory.Clock.UtcNow, 0m, 0m);
+        db.AddRange(refundDrawer, emptyWallet, closedShift);
+        await db.SaveChangesAsync(Token);
+
+        async Task<HttpResponseMessage> PayRefundAsync(long dueId, string key, PayWebRefundRequest request)
+        {
+            SetAdminKey(key);
+            return await admin.PostAsJsonAsync($"/api/v1/web-admin/refunds/{dueId}/pay", request, Token);
+        }
+
+        long dueId = effects[0].Id;
+        using var insufficientWallet = await PayRefundAsync(dueId, "refund-empty-wallet",
+            new() { PaymentKey = Guid.NewGuid(), AccountId = emptyWallet.Id, Amount = 15m, Reference = "empty-test" });
+        insufficientWallet.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        using var closedShiftRefund = await PayRefundAsync(dueId, "refund-closed-drawer",
+            new() { PaymentKey = Guid.NewGuid(), AccountId = refundDrawer.Id, ShiftId = closedShift.Id, Amount = 20m, Reference = "closed-test" });
+        closedShiftRefund.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        (await db.WebRefundPayments.IgnoreQueryFilters().AnyAsync(row => row.DueId == dueId, Token)).ShouldBeFalse();
+
+        var walletPayment = new PayWebRefundRequest
+        {
+            PaymentKey = Guid.NewGuid(), AccountId = wallet.Id, Amount = 15m, Reference = "REFUND-WALLET-001",
+        };
+        using var walletRefund = await PayRefundAsync(dueId, "web-wallet-refund", walletPayment);
+        walletRefund.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var walletRefundResult = (await walletRefund.Content.ReadFromJsonAsync<WebRefundPaymentDetails>(OrderJson, Token))!;
+        using var retryWalletRefund = await PayRefundAsync(dueId, "web-wallet-refund-retry", walletPayment);
+        retryWalletRefund.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await retryWalletRefund.Content.ReadFromJsonAsync<WebRefundPaymentDetails>(OrderJson, Token))!.Id.ShouldBe(walletRefundResult.Id);
+
+        SetAdminKey("fund-refund-drawer");
+        using var fundDrawer = await admin.PostAsJsonAsync("/api/v1/cashbox/deposits",
+            new { accountId = refundDrawer.Id, shiftId = shift.Id, amount = 20m, reason = "Fund refund drawer" }, Token);
+        fundDrawer.StatusCode.ShouldBe(HttpStatusCode.Created);
+        using var drawerRefund = await PayRefundAsync(dueId, "web-drawer-refund", new()
+        {
+            PaymentKey = Guid.NewGuid(), AccountId = refundDrawer.Id, ShiftId = shift.Id, Amount = 20m, Reference = "REFUND-DRAWER-001",
+        });
+        drawerRefund.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var drawerRefundResult = (await drawerRefund.Content.ReadFromJsonAsync<WebRefundPaymentDetails>(OrderJson, Token))!;
+        using var exceededRefund = await PayRefundAsync(dueId, "web-refund-over-limit",
+            new() { PaymentKey = Guid.NewGuid(), AccountId = wallet.Id, Amount = 1m, Reference = "over-limit" });
+        exceededRefund.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        var cashReversal = new { reason = "An ordinary cashbox reversal must be denied" };
+        SetAdminKey("reverse-web-refund-via-cashbox");
+        using var prohibitedReversal = await admin.PostAsJsonAsync(
+            $"/api/v1/cashbox/transactions/{walletRefundResult.MoneyTransactionId}/reverse", cashReversal, Token);
+        prohibitedReversal.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+
+        long[] paymentIds = [walletRefundResult.MoneyTransactionId, drawerRefundResult.MoneyTransactionId];
+        var refundEntries = await (from line in db.MoneyEntries.IgnoreQueryFilters()
+                                   join transaction in db.MoneyTransactions.IgnoreQueryFilters() on line.TransactionId equals transaction.Id
+                                   where paymentIds.Contains(line.TransactionId)
+                                   orderby line.Id
+                                   select new { line.SignedAmount, line.ShiftId, transaction.Kind }).ToArrayAsync(Token);
+        refundEntries.Select(row => row.SignedAmount).ShouldBe(new[] { -15m, -20m });
+        refundEntries.Select(row => row.ShiftId).ShouldBe(new long?[] { null, shift.Id });
+        refundEntries.ShouldAllBe(row => row.Kind == MoneyTransactionKind.WebRefund);
+        var refundHistory = (await admin.GetFromJsonAsync<WebRefundPaymentDetails[]>($"/api/v1/web-admin/refunds/{dueId}/payments", OrderJson, Token))!;
+        refundHistory.Select(row => row.Id).ShouldBe(new[] { walletRefundResult.Id, drawerRefundResult.Id });
+        var paidOrder = (await guest.GetFromJsonAsync<WebOrderDetails>(orders + $"/{completed.Order.Id}", OrderJson, Token))!;
+        paidOrder.Payments!.RefundDue.ShouldBe(80m);
+        paidOrder.Payments.RefundPaid.ShouldBe(35m);
+        paidOrder.Payments.RefundRemaining.ShouldBe(45m);
     }
 }

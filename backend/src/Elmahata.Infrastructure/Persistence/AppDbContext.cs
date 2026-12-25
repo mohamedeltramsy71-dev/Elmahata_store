@@ -53,6 +53,8 @@ public sealed class AppDbContext : DbContext, IAppDbContext
     public DbSet<WebOrderEvent> WebOrderEvents => Set<WebOrderEvent>();
     public DbSet<WebPaymentProof> WebPaymentProofs => Set<WebPaymentProof>();
     public DbSet<WebRefundDue> WebRefundDues => Set<WebRefundDue>();
+    public DbSet<WebRefundPayment> WebRefundPayments => Set<WebRefundPayment>();
+    public DbSet<WebRefusalBalance> WebRefusalBalances => Set<WebRefusalBalance>();
     public DbSet<WebReceipt> WebReceipts => Set<WebReceipt>();
     public DbSet<WebFulfillment> WebFulfillments => Set<WebFulfillment>();
     public DbSet<WebCorrection> WebCorrections => Set<WebCorrection>();
@@ -314,6 +316,10 @@ public sealed class AppDbContext : DbContext, IAppDbContext
         modelBuilder.Entity<WebPaymentProof>().HasQueryFilter(
             row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
         modelBuilder.Entity<WebRefundDue>().HasQueryFilter(
+            row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
+        modelBuilder.Entity<WebRefundPayment>().HasQueryFilter(
+            row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
+        modelBuilder.Entity<WebRefusalBalance>().HasQueryFilter(
             row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
         modelBuilder.Entity<WebReceipt>().HasQueryFilter(
             row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));

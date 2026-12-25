@@ -267,9 +267,13 @@ public sealed class ShippingReturnInspectionService(IAppDbContext db, StockBranc
         decimal? chargeForReview = null;
         if (shipmentReturn.WebCorrectionKey is not null)
         {
-            chargeForReview = shipmentReturn.LossBearer == RefusalLossBearer.Customer
-                ? Math.Max(0m, shipmentReturn.OutboundActual!.Value + shipmentReturn.ReturnActual!.Value - order.PaidAtDispatch)
-                : 0m;
+            var balance = await db.WebRefusalBalances.AsNoTracking().SingleOrDefaultAsync(row =>
+                row.BranchId == order.BranchId && row.ShipmentReturnId == shipmentReturn.Id, token);
+            chargeForReview = balance is not null
+                ? balance.ResolutionEventId.HasValue ? 0m : balance.ChargeAmount - balance.AppliedFromPrepayment
+                : shipmentReturn.LossBearer == RefusalLossBearer.Customer
+                    ? Math.Max(0m, shipmentReturn.OutboundActual!.Value + shipmentReturn.ReturnActual!.Value - order.PaidAtDispatch)
+                    : 0m;
         }
         return Result<ShippingReturnInspection>.Success(new(SaleShipment.FromOrder(order), shipmentReturn.Id,
             shipmentReturn.ReceivedAtUtc, shipmentReturn.ReceivedById, shipmentReturn.InspectedAtUtc, shipmentReturn.LossBearer,

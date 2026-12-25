@@ -115,6 +115,15 @@ public sealed class WebShipmentClosure(IAppDbContext db, StockBranchResolver bra
         db.WebOrderEvents.Add(entry);
         await db.SaveChangesAsync(token);
 
+        if (inspection is not null)
+        {
+            db.WebRefusalBalances.Add(new WebRefusalBalance
+            {
+                BranchId = branchKey, ShipmentReturnId = inspection.Id, OrderId = order.Id, ClosureEventId = entry.Id,
+                ChargeAmount = charge, AppliedFromPrepayment = Math.Min(charge, parcel.PaidAtDispatch),
+            });
+        }
+
         decimal refund = Math.Max(0m, parcel.PaidAtDispatch - charge);
         payments.AddDue(order, entry, refund, WebRefundDueReason.OrderClosed);
         await db.SaveChangesAsync(token);
