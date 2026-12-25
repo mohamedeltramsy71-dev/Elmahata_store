@@ -112,6 +112,8 @@ builder.Services.AddScoped<WebProductImages>();
 builder.Services.AddScoped<WebPaymentProofMedia>();
 builder.Services.AddScoped<WebPaymentProofs>();
 builder.Services.AddScoped<WebReceiptPosting>();
+builder.Services.AddScoped<WebRefundPosting>();
+builder.Services.AddScoped<WebRefusalResolution>();
 builder.Services.AddScoped<WebOrderPayments>();
 builder.Services.AddScoped<IWebProofImageSanitizer, Elmahata.Infrastructure.Exports.WebProofImageSanitizer>();
 builder.Services.AddSingleton<ICustomerGoogleVerifier, GoogleCustomerVerifier>();

@@ -20,7 +20,7 @@ public class PermissionCatalogTests
         var all = PermissionCatalog.All;
 
         all.Count(permission => permission.Scope == PermissionScope.Desktop).ShouldBe(153);
-        all.Count(permission => permission.Scope == PermissionScope.Web).ShouldBe(46);
+        all.Count(permission => permission.Scope == PermissionScope.Web).ShouldBe(49);
         all.ShouldContain(permission => permission.Scope == PermissionScope.Web && permission.Code == "WebReturns.View");
         all.ShouldContain(permission => permission.Scope == PermissionScope.Web && permission.Code == "WebReturns.Create");
     }
@@ -55,6 +55,7 @@ public class PermissionCatalogTests
             "Sales.SellBeyondStock",
             "Imports.Run",
             "ShippingOrders.AssignRefusalLoss",
+            "WebRefunds.ResolveRefusal",
             "Suppliers.ViewIdentity",
             "SupplierAccounts.Adjust",
         ];

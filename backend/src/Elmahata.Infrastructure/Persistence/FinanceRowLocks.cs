@@ -25,6 +25,16 @@ public sealed class FinanceRowLocks(AppDbContext context) : IFinanceRowLocks
             cancellationToken);
     }
 
+    public async Task WebRefundDueAsync(int branchId, long dueId, CancellationToken cancellationToken)
+    {
+        RequireTransaction();
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(branchId);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(dueId);
+        await context.Database.ExecuteSqlAsync(
+            $"SELECT 1 FROM [dbo].[WebRefundDues] WITH (UPDLOCK, HOLDLOCK) WHERE [BranchId] = {branchId} AND [Id] = {dueId}",
+            cancellationToken);
+    }
+
     public async Task DrawerTerminalAsync(int terminalId, CancellationToken cancellationToken)
     {
         RequireTransaction();

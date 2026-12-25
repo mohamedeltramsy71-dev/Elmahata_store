@@ -132,6 +132,7 @@ public sealed record FinanceReportDocument(string Name, string Title, FinanceRep
         MoneyTransactionKind.PayrollPayment => "دفعة مرتب",
         MoneyTransactionKind.CarrierSettlement => "تسوية شركة شحن",
         MoneyTransactionKind.WebReceipt => "قبض طلب موقع",
+        MoneyTransactionKind.WebRefund => "صرف رد طلب موقع",
         MoneyTransactionKind.CountAdjustment => "تسوية جرد",
         MoneyTransactionKind.Reversal => "عكس",
         MoneyTransactionKind.FeeRefund => "رد رسوم",

@@ -7,6 +7,8 @@ public interface IFinanceRowLocks
 {
     Task ActivationAsync(int branchId, CancellationToken cancellationToken);
 
+    Task WebRefundDueAsync(int branchId, long dueId, CancellationToken cancellationToken);
+
     Task DrawerTerminalAsync(int terminalId, CancellationToken cancellationToken);
 
     Task WalletMethodAsync(int paymentMethodId, CancellationToken cancellationToken);

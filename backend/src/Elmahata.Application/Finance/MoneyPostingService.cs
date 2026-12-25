@@ -108,6 +108,41 @@ public sealed class MoneyPostingService(
             $"Web order {orderNumber}", token, reference: normalizedReference));
     }
 
+    internal async Task<Result<MoneyTransaction>> PostWebRefundAsync(int branchId, AccountRoute route, decimal amount,
+        string reference, string orderNumber, CancellationToken token)
+    {
+        LockedBatch batch;
+        PostingPlan plan;
+        try
+        {
+            batch = await PrepareAsync(branchId, "WebRefunds.Pay", [route], token);
+            var account = batch.Accounts[route.AccountId];
+            if ((account.Kind == AccountKind.Drawer) != route.ShiftId.HasValue)
+                return Result<MoneyTransaction>.Failure(Error.Conflict("صرف الرد من الدرج يتطلب وردية مفتوحة مطابقة.", "web_refund_account_unavailable"));
+            plan = FinanceRules.Movement(branchId, batch.Target(route), -amount);
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return Result<MoneyTransaction>.Failure(Error.Forbidden("لا تملك صلاحية الصرف من الحساب المحدد."));
+        }
+        catch (InvalidOperationException exception) when (exception.Message == "Insufficient funds.")
+        {
+            return Result<MoneyTransaction>.Failure(Error.Conflict("الرصيد لا يكفي لصرف المرتجع.", "finance_insufficient_funds"));
+        }
+        catch (Exception exception) when (exception is ArgumentException or InvalidOperationException)
+        {
+            return Result<MoneyTransaction>.Failure(Error.Conflict(
+                "الحساب أو الوردية غير متاحين لصرف المرتجع.", "web_refund_account_unavailable"));
+        }
+
+        if (route.ShiftId is null && await db.WebRefundPayments.AnyAsync(row => row.BranchId == branchId &&
+            row.AccountId == route.AccountId && row.ShiftId == null && row.Reference == reference, token))
+            return Result<MoneyTransaction>.Failure(Error.Conflict("مرجع الصرف مستخدم في المحفظة.", "web_refund_reference_used"));
+
+        return Result<MoneyTransaction>.Success(await WriteAsync(batch, plan, MoneyTransactionKind.WebRefund,
+            $"Web refund {orderNumber}", token, reference: reference));
+    }
+
     public async Task<Result<MoneyTransaction>> PostExpenseAsync(int branchId, AccountRoute route, int categoryId,
         decimal amount, string reason, CancellationToken token)
     {

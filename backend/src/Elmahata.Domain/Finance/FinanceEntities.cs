@@ -8,6 +8,7 @@ public enum MoneyTransactionKind
     DirectExpense, EmployeeAdvance, PayrollPayment, CountAdjustment, Reversal, FeeRefund,
     CarrierSettlement = 13,
     WebReceipt = 14,
+    WebRefund = 15,
 }
 
 public enum SupplierMoneyEvent { Posted = 1, Voided = 2 }
