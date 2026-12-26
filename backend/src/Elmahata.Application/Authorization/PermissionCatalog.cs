@@ -119,6 +119,7 @@ public static class PermissionCatalog
     private static List<PermissionDefinition> WebPermissions() =>
     [
         .. Screen(Web, "Website", "WebDashboard", "لوحة تحكم الموقع", View),
+        .. Screen(Web, "Website", "WebReports", "تقارير الموقع", View),
         .. Screen(Web, "Website", "WebProducts", "منتجات الموقع", Crud),
         .. Screen(Web, "Website", "WebCategories", "أقسام الموقع", Crud),
         .. Screen(Web, "Website", "WebDiscounts", "خصومات الموقع", [.. Crud, Approve]),
