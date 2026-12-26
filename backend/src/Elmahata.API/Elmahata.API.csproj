@@ -20,4 +20,16 @@
     <ProjectReference Include="..\Elmahata.Infrastructure\Elmahata.Infrastructure.csproj" />
   </ItemGroup>
 
+  <!-- Defense in depth: private material is not a default project/static asset. -->
+  <PropertyGroup>
+    <DefaultItemExcludes>$(DefaultItemExcludes);**/.env;**/.env.*;**/.envrc;**/secrets.json;**/*.pfx;**/*.p12;**/*.pem;**/*.key;**/*.ppk;**/*.snk;**/*.jks;**/*.keystore;**/*.kdbx;**/*.pubxml;**/*.publishsettings;**/*.bak;**/*.mdf;**/*.ndf;**/*.ldf;**/*.log;**/logs/**;**/.git/**;wwwroot/**/appsettings*.json</DefaultItemExcludes>
+  </PropertyGroup>
+
+  <!-- Keep base appsettings.json; environment overrides belong outside publish. -->
+  <Target Name="ExcludePrivateFilesFromPublish" AfterTargets="ComputeFilesToPublish">
+    <ItemGroup>
+      <ResolvedFileToPublish Remove="@(ResolvedFileToPublish)" Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('%(ResolvedFileToPublish.RelativePath)', '(?i)(?:^|[/\\])(?:\.env(?:\.[^/\\]*)?|\.envrc|secrets\.json|appsettings\.[^/\\]+\.json|[^/\\]+\.(?:pfx|p12|pem|key|ppk|snk|jks|keystore|kdbx|pubxml|publishsettings|bak|mdf|ndf|ldf|log)|\.git|logs)(?:$|[/\\])|[/\\]appsettings\.json$'))" />
+    </ItemGroup>
+  </Target>
+
 </Project>

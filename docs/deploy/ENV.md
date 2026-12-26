@@ -93,3 +93,28 @@ $b = New-Object byte[] 48
 - مدة حفظ مفاتيح منع التكرار (7 أيام) وتنظيفها اليومي ثابتان في الكود.
 - مدة توكن الدخول (30 دقيقة) ثابتة في الكود.
 - حدود استيراد Excel (الملف حتى 5 ميجابايت و20,000 صف) ثابتة في الكود، والمجموعة 2 لم تضف أي متغير بيئة.
+
+## Backend readiness B1 - secret storage and publish boundaries
+
+- Configuration in the API uses the ASP.NET Core default sequence: base
+  appsettings, environment-specific appsettings, Development user-secrets,
+  environment variables, then command-line arguments (later sources override
+  earlier ones). Never pass real credentials on a command line.
+- The published application carries only the non-secret base appsettings.json;
+  supply deployment overrides via the host environment or a managed secret
+  store. Store local secrets in the API project's UserSecretsId, not the repo.
+  .env files are not automatically loaded by the ASP.NET Core default builder.
+- Server-only setting names (never put values in a frontend, public assets,
+  diagnostics or source control): ConnectionStrings__Default,
+  Jwt__SigningKey, Security__PiiEncryptionKey, Seed__Owner__Password,
+  WebCustomerProof__Email__BearerToken, WebCustomerProof__Phone__BearerToken,
+  WebContactDelivery__BearerToken. Provider endpoints are configuration, not
+  authentication tokens; WebGoogle__ClientId is a public client identifier.
+- Never place secret material under wwwroot, including in Development.
+  Publish filtering is defense in depth, not a substitute for secure storage.
+  Publish to a new empty directory, not on top of a previous release.
+- Use the redacted Gitleaks history scan in CI and the synthetic publish-safety
+  check. If a real secret is discovered, restrict access and revoke/rotate it
+  in its issuer or secret store; do not paste it into a PR or report. Treat
+  encryption-key rotation separately to avoid losing access to encrypted data.
+- B2 reviews provider startup validation and the operational rotation procedure.

@@ -61,3 +61,13 @@ Desktop.ini
 .DS_Store
 docs/deploy/artifacts/
 docs/deploy/artifacts/
+
+# Backend readiness: keep environment overrides and private key stores local.
+appsettings.*.json
+!appsettings.Development.json
+.envrc
+*.ppk
+*.snk
+*.jks
+*.keystore
+*.kdbx
