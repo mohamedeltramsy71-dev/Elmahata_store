@@ -20,7 +20,7 @@ internal sealed class WebOrderExpiryWorker(IServiceScopeFactory scopes, ILogger<
         }
     }
 
-    private async Task RunBatchAsync(CancellationToken token)
+    internal async Task RunBatchAsync(CancellationToken token)
     {
         await using var scan = scopes.CreateAsyncScope();
         var items = await scan.ServiceProvider.GetRequiredService<WebOrderLifecycle>().DueAsync(token);

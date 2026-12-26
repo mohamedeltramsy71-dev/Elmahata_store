@@ -3,6 +3,8 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Elmahata.Application.WebStore;
+using Elmahata.API.Services;
+using Microsoft.Extensions.Logging.Abstractions;
 using Elmahata.Domain.Finance;
 using Elmahata.Domain.Inventory;
 using Elmahata.Domain.Numbering;
@@ -291,12 +293,10 @@ public sealed partial class WebCatalogPublishingTests
         store.HoldMinutes = 2880;
         await db.SaveChangesAsync(Token);
         Factory.Clock.Advance(TimeSpan.FromHours(24));
-        for (var pass = 0; pass < 2; pass++)
-        {
-            await using var worker = CreateScope();
-            (await worker.ServiceProvider.GetRequiredService<WebStoreIdentity>().BindWorkerAsync(branch.Id, Token)).IsSuccess.ShouldBeTrue();
-            (await worker.ServiceProvider.GetRequiredService<WebOrderLifecycle>().ExpireAsync(new(branch.Id, orderId), Token)).IsSuccess.ShouldBeTrue();
-        }
+        using var worker = new WebOrderExpiryWorker(Factory.Services.GetRequiredService<IServiceScopeFactory>(),
+            NullLogger<WebOrderExpiryWorker>.Instance);
+        await worker.RunBatchAsync(Token);
+        await worker.RunBatchAsync(Token);
 
         var expired = (await guest.GetFromJsonAsync<WebOrderDetails>(orders + $"/{order.Id}", OrderJson, Token))!;
         expired.Status.ShouldBe(WebOrderStatus.Expired);
@@ -967,6 +967,7 @@ public sealed partial class WebCatalogPublishingTests
         finance.Web!.NetGoodsSales.ShouldBe(summary.Trading.NetGoodsSales);
         finance.Shipping!.RefundedDeliveryFees.ShouldBe(40m);
         finance.Shipping.RefusalCharges.ShouldBe(45m);
+        await WebStoreRehearsalTests.AssertReconciledAsync(db, Token);
     }
 
     private sealed class TestReviewPhoneDelivery : ICustomerProofDelivery
