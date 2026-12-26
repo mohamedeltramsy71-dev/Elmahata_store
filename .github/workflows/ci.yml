@@ -99,6 +99,10 @@ jobs:
             exit 1
           fi
 
+      - name: Verify publish excludes private files
+        shell: pwsh
+        run: ./backend/scripts/Test-PublishSafety.ps1
+
       - name: Build
         run: dotnet build backend/Elmahata.sln --configuration Release --no-restore
 
