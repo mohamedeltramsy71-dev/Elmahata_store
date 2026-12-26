@@ -38,6 +38,9 @@ public interface IAppDbContext
     DbSet<WebCart> WebCarts { get; }
     DbSet<WebCheckoutQuote> WebCheckoutQuotes { get; }
     DbSet<WebOrder> WebOrders { get; }
+    DbSet<WebReview> WebReviews { get; }
+    DbSet<WebGuestGrant> WebGuestGrants { get; }
+    DbSet<WebPhoneChallenge> WebPhoneChallenges { get; }
     DbSet<WebOrderAttempt> WebOrderAttempts { get; }
     DbSet<WebOrderLineSnapshot> WebOrderLineSnapshots { get; }
     DbSet<WebOrderEvent> WebOrderEvents { get; }

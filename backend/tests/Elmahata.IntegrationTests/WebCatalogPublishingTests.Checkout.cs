@@ -428,6 +428,10 @@ public sealed partial class WebCatalogPublishingTests
                 new { codCollected = collected }, Token);
         }
 
+        var reviewPath = orders + $"/{deliverable.Id}/reviews";
+        using var earlyReview = await guest.PostAsJsonAsync(reviewPath, new { stars = 5 }, Token);
+        earlyReview.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+
         var webShipment = result.Shipment.Id;
         await DispatchAsync(webShipment, "WEB-TRACK-001");
         using var review = await DeliverAsync(webShipment, "web-review", 26m);
@@ -862,5 +866,84 @@ public sealed partial class WebCatalogPublishingTests
         paidOrder.Payments!.RefundDue.ShouldBe(80m);
         paidOrder.Payments.RefundPaid.ShouldBe(35m);
         paidOrder.Payments.RefundRemaining.ShouldBe(45m);
+
+        var receivedProducts = await guest.GetFromJsonAsync<int[]>(orders + $"/{deliverable.Id}/review-products", Token);
+        receivedProducts!.ShouldBe(new[] { productId });
+        using var fullyReturned = await guest.PostAsJsonAsync(orders + $"/{completed.Order.Id}/reviews",
+            new { productId, stars = 5 }, Token);
+        fullyReturned.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+
+        using var ownerGrant = await guest.PostAsync(orders + $"/{deliverable.Id}/tracking-grant", null, Token);
+        ownerGrant.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var trackingGrant = (await ownerGrant.Content.ReadFromJsonAsync<WebOrderGrant>(Token))!;
+        using var reviewVisitor = Factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false });
+        reviewVisitor.DefaultRequestHeaders.Add("X-Order-Grant", trackingGrant.Token);
+        var restricted = (await reviewVisitor.GetFromJsonAsync<WebGuestTracking>(orders + $"/{deliverable.Id}/tracking", OrderJson, Token))!;
+        restricted.Shipment!.Status.ShouldBe(ShippingStatus.Delivered);
+
+        var productReviewBody = new { productId, stars = 5, comment = "Good product" };
+        using var writtenReview = await reviewVisitor.PostAsJsonAsync(reviewPath, productReviewBody, Token);
+        writtenReview.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var productReview = (await writtenReview.Content.ReadFromJsonAsync<PublicWebReview>(Token))!;
+
+        using var staffGrantResponse = await admin.PostAsync($"/api/v1/web-admin/orders/{deliveryId}/review-grant", null, Token);
+        staffGrantResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var staffGrant = (await staffGrantResponse.Content.ReadFromJsonAsync<WebOrderGrant>(Token))!;
+        reviewVisitor.DefaultRequestHeaders.Remove("X-Order-Grant");
+        reviewVisitor.DefaultRequestHeaders.Add("X-Order-Grant", staffGrant.Token);
+        using var trackingDenied = await reviewVisitor.GetAsync(orders + $"/{deliverable.Id}/tracking", Token);
+        trackingDenied.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        using var wrongOrderReview = await reviewVisitor.PostAsJsonAsync(orders + $"/{completed.Order.Id}/reviews", productReviewBody, Token);
+        wrongOrderReview.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        using var replayReview = await reviewVisitor.PostAsJsonAsync(reviewPath, productReviewBody, Token);
+        replayReview.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await replayReview.Content.ReadFromJsonAsync<PublicWebReview>(Token))!.Id.ShouldBe(productReview.Id);
+
+        var phoneDelivery = new TestReviewPhoneDelivery();
+        await using (var phoneScope = CreateScope())
+        {
+            var scopeBinding = phoneScope.ServiceProvider.GetRequiredService<WebCatalogScope>();
+            (await scopeBinding.PublicAsync(Token)).IsSuccess.ShouldBeTrue();
+            var phoneAccess = ActivatorUtilities.CreateInstance<WebReviewAccess>(phoneScope.ServiceProvider, phoneDelivery);
+            await phoneAccess.RequestCodeAsync(branch.Id, deliverable.Id, Token);
+        }
+        phoneDelivery.Phone.ShouldBe("+201012345678");
+        var codeRequest = new { code = phoneDelivery.Code };
+        using var verifiedPhone = await reviewVisitor.PostAsJsonAsync(orders + $"/{deliverable.Id}/verify-code", codeRequest, Token);
+        verifiedPhone.StatusCode.ShouldBe(HttpStatusCode.OK);
+        using var reusedCode = await reviewVisitor.PostAsJsonAsync(orders + $"/{deliverable.Id}/verify-code", codeRequest, Token);
+        reusedCode.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        reviewVisitor.DefaultRequestHeaders.Remove("X-Order-Grant");
+        reviewVisitor.DefaultRequestHeaders.Add("X-Order-Grant", (await verifiedPhone.Content.ReadFromJsonAsync<WebOrderGrant>(Token))!.Token);
+        using var storeReview = await reviewVisitor.PostAsJsonAsync(reviewPath, new { stars = 4, serviceStars = 5, deliveryStars = 4 }, Token);
+        storeReview.StatusCode.ShouldBe(HttpStatusCode.OK);
+
+        const string publicReviews = "/api/v1/store/products/cart-phone/reviews";
+        var visible = (await reviewVisitor.GetFromJsonAsync<WebReviewPage>(publicReviews, Token))!;
+        visible.Count.ShouldBe(1);
+        visible.Average.ShouldBe(5m);
+        SetAdminKey("hide-web-product-review");
+        using var hiddenReview = await admin.PostAsJsonAsync($"/api/v1/web-admin/reviews/{productReview.Id}/hide",
+            new { reason = "Moderation test" }, Token);
+        hiddenReview.StatusCode.ShouldBe(HttpStatusCode.NoContent);
+        (await reviewVisitor.GetFromJsonAsync<WebReviewPage>(publicReviews, Token))!.Count.ShouldBe(0);
+        (await db.WebReviews.IgnoreQueryFilters().SingleAsync(row => row.Id == productReview.Id, Token))
+            .Reason.ShouldBe("Moderation test");
+    }
+
+    private sealed class TestReviewPhoneDelivery : ICustomerProofDelivery
+    {
+        public string Phone { get; private set; } = string.Empty;
+        public string Code { get; private set; } = string.Empty;
+
+        public Task SendEmailAsync(string email, string purpose, string token, CancellationToken cancellationToken) =>
+            throw new InvalidOperationException("Unexpected email delivery.");
+
+        public Task SendPhoneAsync(string phone, string token, CancellationToken cancellationToken)
+        {
+            Phone = phone;
+            Code = token;
+            return Task.CompletedTask;
+        }
     }
 }

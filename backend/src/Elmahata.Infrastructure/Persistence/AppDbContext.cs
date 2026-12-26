@@ -48,6 +48,9 @@ public sealed class AppDbContext : DbContext, IAppDbContext
     public DbSet<WebCart> WebCarts => Set<WebCart>();
     public DbSet<WebCheckoutQuote> WebCheckoutQuotes => Set<WebCheckoutQuote>();
     public DbSet<WebOrder> WebOrders => Set<WebOrder>();
+    public DbSet<WebReview> WebReviews => Set<WebReview>();
+    public DbSet<WebGuestGrant> WebGuestGrants => Set<WebGuestGrant>();
+    public DbSet<WebPhoneChallenge> WebPhoneChallenges => Set<WebPhoneChallenge>();
     public DbSet<WebOrderAttempt> WebOrderAttempts => Set<WebOrderAttempt>();
     public DbSet<WebOrderLineSnapshot> WebOrderLineSnapshots => Set<WebOrderLineSnapshot>();
     public DbSet<WebOrderEvent> WebOrderEvents => Set<WebOrderEvent>();
@@ -304,6 +307,12 @@ public sealed class AppDbContext : DbContext, IAppDbContext
         modelBuilder.Entity<WebCart>().HasQueryFilter(
             row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
         modelBuilder.Entity<WebCheckoutQuote>().HasQueryFilter(
+            row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
+        modelBuilder.Entity<WebReview>().HasQueryFilter(
+            row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
+        modelBuilder.Entity<WebGuestGrant>().HasQueryFilter(
+            row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
+        modelBuilder.Entity<WebPhoneChallenge>().HasQueryFilter(
             row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
         modelBuilder.Entity<WebOrder>().HasQueryFilter(
             row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
