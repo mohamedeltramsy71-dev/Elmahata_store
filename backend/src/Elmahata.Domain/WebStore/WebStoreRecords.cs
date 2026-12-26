@@ -7,6 +7,8 @@ public sealed class WebStoreSettings : IBranchOwned
     public int BranchId { get; set; }
     public bool Enabled { get; set; }
     public int HoldMinutes { get; set; } = 1440;
+    public string? WhatsAppNumber { get; set; }
+    public string? ContactMailbox { get; set; }
     public byte[] RowVersion { get; set; } = [];
 }
 

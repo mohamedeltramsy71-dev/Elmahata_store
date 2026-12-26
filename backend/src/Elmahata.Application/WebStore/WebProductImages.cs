@@ -117,6 +117,9 @@ public sealed class WebProductImages(IAppDbContext db, IClock clock, WebCatalogL
         }
 
         var content = await db.WebCatalogImageContents.Include(row => row.Media).SingleAsync(row => row.MediaId == image.MediaId, token);
+        var pages = await db.WebPages.Where(row => row.BranchId == branch && row.CoverImageId == id).ToListAsync(token);
+        foreach (var page in pages) page.CoverImageId = null;
+        if (pages.Count > 0) await db.SaveChangesAsync(token);
         db.WebProductImages.Remove(image);
         db.WebCatalogImageContents.Remove(content);
         db.WebMedia.Remove(content.Media);

@@ -126,6 +126,7 @@ public static class PermissionCatalog
         new("Coupons.Distribute", Web, "Website", "Coupons", Special, "توزيع القسائم"),
         .. Screen(Web, "Website", "Offers", "العروض", [.. Crud, Approve]),
         .. Screen(Web, "Website", "WebPages", "صفحات الموقع", Crud),
+        .. Screen(Web, "Website", "WebContact", "رسائل الموقع", View, Update),
         .. Screen(Web, "Website", "Videos", "الفيديوهات", Crud),
         .. Screen(Web, "Website", "WebOrders", "طلبات الموقع", View, Update, Approve),
         .. Screen(Web, "Website", "WebReturns", "مرتجعات الموقع", View, Create),

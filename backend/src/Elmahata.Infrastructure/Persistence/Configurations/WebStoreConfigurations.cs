@@ -14,6 +14,8 @@ internal sealed class WebStoreConfigurations :
 {
     public void Configure(EntityTypeBuilder<WebStoreSettings> builder)
     {
+        builder.Property(row => row.WhatsAppNumber).HasMaxLength(20);
+        builder.Property(row => row.ContactMailbox).HasMaxLength(254);
         builder.ToTable("WebStoreSettings", table =>
             table.HasCheckConstraint("CK_WebStoreSettings_Hold", "[HoldMinutes] > 0"));
         builder.HasKey(row => row.BranchId);

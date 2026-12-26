@@ -20,6 +20,9 @@ public sealed class WebDiscoveryQuery : WebCatalogPage
     public decimal? MinPrice { get; init; }
     public decimal? MaxPrice { get; init; }
     public WebCatalogSort Sort { get; init; }
+
+    [Range(1, 365, ErrorMessage = ValidationMessages.Range)]
+    public int SalesDays { get; init; } = 30;
 }
 
 public sealed class WebSuggestionQuery
