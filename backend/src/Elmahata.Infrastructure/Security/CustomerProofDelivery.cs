@@ -13,6 +13,9 @@ public sealed class CustomerProofDelivery(HttpClient client, IConfiguration conf
     public Task SendPhoneAsync(string phone, string token, CancellationToken cancellationToken) =>
         SendAsync("Phone", phone, "signup", token, cancellationToken);
 
+    public Task SendOrderCodeAsync(string phone, string token, CancellationToken cancellationToken) =>
+        SendAsync("Phone", phone, "web-order", token, cancellationToken);
+
     private async Task SendAsync(string channel, string recipient, string purpose, string token, CancellationToken cancellationToken)
     {
         var settings = configuration.GetSection($"WebCustomerProof:{channel}");

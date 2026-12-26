@@ -6688,6 +6688,45 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Elmahata.Domain.WebStore.WebGuestGrant", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("ExpiresAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<long>("OrderId")
+                        .HasColumnType("bigint");
+
+                    b.Property<byte>("Purpose")
+                        .HasColumnType("tinyint");
+
+                    b.Property<DateTime?>("RevokedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<string>("TokenHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(64)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TokenHash")
+                        .IsUnique();
+
+                    b.HasIndex("BranchId", "OrderId", "Purpose");
+
+                    b.ToTable("WebGuestGrants");
+                });
+
             modelBuilder.Entity("Elmahata.Domain.WebStore.WebGuestSession", b =>
                 {
                     b.Property<long>("Id")
@@ -7283,6 +7322,44 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                     b.ToTable("WebPaymentProofEvents");
                 });
 
+            modelBuilder.Entity("Elmahata.Domain.WebStore.WebPhoneChallenge", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("Attempts")
+                        .HasColumnType("int");
+
+                    b.Property<int>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("ClosedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<DateTime>("ExpiresAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<long>("OrderId")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("ProtectedCode")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BranchId", "OrderId", "CreatedAtUtc");
+
+                    b.ToTable("WebPhoneChallenges");
+                });
+
             modelBuilder.Entity("Elmahata.Domain.WebStore.WebProductImage", b =>
                 {
                     b.Property<long>("Id")
@@ -7690,6 +7767,73 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                     b.HasIndex("ReturnLineId");
 
                     b.ToTable("WebReturnUnits", (string)null);
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.WebStore.WebReview", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("BranchId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Comment")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)");
+
+                    b.Property<DateTime>("CreatedAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("DeliveryStars")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("HiddenAtUtc")
+                        .HasColumnType("datetime2");
+
+                    b.Property<int?>("HiddenById")
+                        .HasColumnType("int");
+
+                    b.Property<long>("OrderId")
+                        .HasColumnType("bigint");
+
+                    b.Property<int?>("ProductId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)");
+
+                    b.Property<int?>("ServiceStars")
+                        .HasColumnType("int");
+
+                    b.Property<int>("Stars")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("HiddenById");
+
+                    b.HasIndex("OrderId")
+                        .IsUnique()
+                        .HasFilter("[ProductId] IS NULL");
+
+                    b.HasIndex("ProductId");
+
+                    b.HasIndex("BranchId", "OrderId");
+
+                    b.HasIndex("OrderId", "ProductId")
+                        .IsUnique()
+                        .HasFilter("[ProductId] IS NOT NULL");
+
+                    b.HasIndex("BranchId", "ProductId", "HiddenAtUtc", "Id");
+
+                    b.ToTable("WebReviews", t =>
+                        {
+                            t.HasCheckConstraint("CK_WebReviews_Ratings", "[Stars] BETWEEN 1 AND 5 AND ([ServiceStars] IS NULL OR [ServiceStars] BETWEEN 1 AND 5) AND ([DeliveryStars] IS NULL OR [DeliveryStars] BETWEEN 1 AND 5) AND ([ProductId] IS NULL OR ([ServiceStars] IS NULL AND [DeliveryStars] IS NULL))");
+                        });
                 });
 
             modelBuilder.Entity("Elmahata.Domain.WebStore.WebStoreSettings", b =>
@@ -10156,6 +10300,16 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Elmahata.Domain.WebStore.WebGuestGrant", b =>
+                {
+                    b.HasOne("Elmahata.Domain.WebStore.WebOrder", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId", "OrderId")
+                        .HasPrincipalKey("BranchId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Elmahata.Domain.WebStore.WebGuestSession", b =>
                 {
                     b.HasOne("Elmahata.Domain.Branches.Branch", null)
@@ -10366,6 +10520,16 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("Elmahata.Domain.WebStore.WebPhoneChallenge", b =>
+                {
+                    b.HasOne("Elmahata.Domain.WebStore.WebOrder", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId", "OrderId")
+                        .HasPrincipalKey("BranchId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("Elmahata.Domain.WebStore.WebProductImage", b =>
                 {
                     b.HasOne("Elmahata.Domain.WebStore.WebListing", null)
@@ -10556,6 +10720,26 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                         .IsRequired();
 
                     b.Navigation("Line");
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.WebStore.WebReview", b =>
+                {
+                    b.HasOne("Elmahata.Domain.Identity.User", null)
+                        .WithMany()
+                        .HasForeignKey("HiddenById")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Elmahata.Domain.Catalog.Product", null)
+                        .WithMany()
+                        .HasForeignKey("ProductId")
+                        .OnDelete(DeleteBehavior.Restrict);
+
+                    b.HasOne("Elmahata.Domain.WebStore.WebOrder", null)
+                        .WithMany()
+                        .HasForeignKey("BranchId", "OrderId")
+                        .HasPrincipalKey("BranchId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("Elmahata.Domain.WebStore.WebStoreSettings", b =>

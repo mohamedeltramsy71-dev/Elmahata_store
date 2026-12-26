@@ -9,7 +9,8 @@ using Microsoft.AspNetCore.Mvc;
 namespace Elmahata.API.Controllers;
 
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-public sealed class StoreCartController(WebStoreIdentity identity, WebCarts carts, WebCheckout checkout, WebOrders orders, WebOrderLifecycle lifecycle, WebPaymentProofs proofs) : ApiControllerBase
+public sealed class StoreCartController(WebStoreIdentity identity, WebCarts carts, WebCheckout checkout, WebOrders orders, WebOrderLifecycle lifecycle, WebPaymentProofs proofs,
+    WebCatalogScope catalogScope, WebReviewAccess reviewAccess, WebReviews reviews) : ApiControllerBase
 {
     private const string Path = "~/api/v1/store/cart";
     private const string GuestCookie = "elmahata_store_guest";
@@ -219,6 +220,54 @@ public sealed class StoreCartController(WebStoreIdentity identity, WebCarts cart
         var owner = await OwnerAsync(createGuest: false, token);
         if (owner.IsFailure) return owner.Error.ToResponse();
         var result = await proofs.WalletsAsync(owner.Value, id, token);
+        return result.IsSuccess ? Ok(result.Value) : result.Error.ToResponse();
+    }
+
+    [AllowAnonymous]
+    [HttpPost("~/api/v1/store/orders/{id:guid}/tracking-grant")]
+    public async Task<ActionResult<WebOrderGrant>> IssueTracking(Guid id, CancellationToken token)
+    {
+        var owner = await OwnerAsync(createGuest: false, token);
+        if (owner.IsFailure) return owner.Error.ToResponse();
+        var result = await reviewAccess.IssueTrackingAsync(owner.Value, id, token);
+        return result.IsSuccess ? Ok(result.Value) : result.Error.ToResponse();
+    }
+
+    [AllowAnonymous]
+    [HttpPost("~/api/v1/store/orders/{id:guid}/reviews")]
+    public async Task<ActionResult<PublicWebReview>> Review(Guid id, PostWebReviewRequest request,
+        [FromHeader(Name = "X-Order-Grant")] string? grant, CancellationToken token)
+    {
+        if (!string.IsNullOrEmpty(grant))
+        {
+            var branch = await catalogScope.PublicAsync(token);
+            if (branch.IsFailure) return branch.Error.ToResponse();
+            var granted = await reviews.PostAsync(branch.Value, id, null, grant, request, token);
+            return granted.IsSuccess ? Ok(granted.Value) : granted.Error.ToResponse();
+        }
+
+        var owner = await OwnerAsync(createGuest: false, token);
+        if (owner.IsFailure) return owner.Error.ToResponse();
+        var result = await reviews.PostAsync(owner.Value.BranchId, id, owner.Value, null, request, token);
+        return result.IsSuccess ? Ok(result.Value) : result.Error.ToResponse();
+    }
+
+    [AllowAnonymous]
+    [HttpGet("~/api/v1/store/orders/{id:guid}/review-products")]
+    public async Task<ActionResult<IReadOnlyList<int>>> ReviewProducts(Guid id,
+        [FromHeader(Name = "X-Order-Grant")] string? grant, CancellationToken token)
+    {
+        if (!string.IsNullOrEmpty(grant))
+        {
+            var branch = await catalogScope.PublicAsync(token);
+            if (branch.IsFailure) return branch.Error.ToResponse();
+            var granted = await reviews.ReviewProductsAsync(branch.Value, id, null, grant, token);
+            return granted.IsSuccess ? Ok(granted.Value) : granted.Error.ToResponse();
+        }
+
+        var owner = await OwnerAsync(createGuest: false, token);
+        if (owner.IsFailure) return owner.Error.ToResponse();
+        var result = await reviews.ReviewProductsAsync(owner.Value.BranchId, id, owner.Value, null, token);
         return result.IsSuccess ? Ok(result.Value) : result.Error.ToResponse();
     }
 

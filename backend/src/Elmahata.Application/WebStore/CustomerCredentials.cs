@@ -77,6 +77,8 @@ public interface ICustomerProofDelivery
 {
     Task SendEmailAsync(string email, string purpose, string token, CancellationToken cancellationToken);
     Task SendPhoneAsync(string phone, string token, CancellationToken cancellationToken);
+    Task SendOrderCodeAsync(string phone, string token, CancellationToken cancellationToken) =>
+        SendPhoneAsync(phone, token, cancellationToken);
 }
 
 public sealed class CustomerProofUnavailableException : Exception
