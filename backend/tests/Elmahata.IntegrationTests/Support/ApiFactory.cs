@@ -1,4 +1,4 @@
-﻿using Elmahata.Application.Abstractions;
+using Elmahata.Application.Abstractions;
 using Elmahata.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
@@ -117,6 +117,14 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
                 ["Jwt:SigningKey"] = _signingKey,
                 ["Security:PiiEncryptionKey"] = _piiEncryptionKey,
                 ["Seed:Enabled"] = "false",
+                // Never inherit real delivery credentials or OAuth configuration in tests.
+                ["WebCustomerProof:Email:Endpoint"] = "",
+                ["WebCustomerProof:Email:BearerToken"] = "",
+                ["WebCustomerProof:Phone:Endpoint"] = "",
+                ["WebCustomerProof:Phone:BearerToken"] = "",
+                ["WebContactDelivery:Endpoint"] = "",
+                ["WebContactDelivery:BearerToken"] = "",
+                ["WebGoogle:ClientId"] = "",
                 ["Api:MinClientVersion"] = MinClientVersion,
                 ["Logs:Folder"] = LogFolder,
                 // Nothing changes the data behind the tests. The cleanup has its own test.

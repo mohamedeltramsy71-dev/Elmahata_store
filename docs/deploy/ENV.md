@@ -118,3 +118,39 @@ $b = New-Object byte[] 48
   in its issuer or secret store; do not paste it into a PR or report. Treat
   encryption-key rotation separately to avoid losing access to encrypted data.
 - B2 reviews provider startup validation and the operational rotation procedure.
+
+## Backend readiness B2 - startup validation and rotation
+
+- Startup checks effective JWT and PII key settings before seeding, and validates
+  the SQL connection string syntax, explicit server/database and disabled MARS
+  without opening a connection. No setting value appears in validation errors.
+- Optional email proof, phone proof and contact delivery integrations remain
+  disabled if both Endpoint and BearerToken are absent/empty. If configured,
+  Endpoint must be an absolute HTTPS URL without user info, query or fragment.
+  Keep credentials in BearerToken, not in URLs (including URL paths).
+  BearerToken is optional for a separately authenticated gateway; if supplied it
+  must be a valid bearer credential. HTTP redirects are not followed and gateway
+  request/response headers are redacted from HttpClient logging. The runtime
+  revalidates settings before sending, including after configuration changes.
+- WebGoogle__ClientId is optional; if present it must be a Google OAuth client
+  identifier ending in .apps.googleusercontent.com. It is not a secret.
+- In production, keep SQL transport encryption and certificate verification
+  enabled as described above. Verify the actual network, certificates, provider
+  credentials and successful delivery in a protected staging environment.
+  Startup validation is offline and cannot prove reachability or credential validity.
+- Use the hosting secret store for values; restrict read/write permissions and
+  never print the full effective configuration or user-secrets list in logs.
+- Rotation procedure: identify affected credential and consumers, create a
+  replacement in the issuer, update the secret store, restart affected instances,
+  test the relevant workflow without logging credentials, revoke the old
+  credential and verify it no longer works. If a leak is confirmed revoke
+  immediately, coordinate downtime if needed, document only identifiers and
+  timestamps, and review issuer/audit logs. SQL credentials need a least-privilege
+  replacement login; JWT key replacement invalidates existing signed access
+  tokens and requires a coordinated session/re-login plan.
+- Do NOT rotate Security__PiiEncryptionKey by simply replacing its value:
+  encrypted records require the old key. Back up encrypted data and plan a
+  separately reviewed re-encryption/key-version migration with rollback and a
+  restore rehearsal before changing the PII key. Preserve the shared Data
+  Protection key ring across instances and deployments as required by WEB-REVIEWS.md.
+- No actual secret was rotated or provider contacted by this phase.

@@ -19,7 +19,7 @@ public sealed class CustomerProofDelivery(HttpClient client, IConfiguration conf
     private async Task SendAsync(string channel, string recipient, string purpose, string token, CancellationToken cancellationToken)
     {
         var settings = configuration.GetSection($"WebCustomerProof:{channel}");
-        if (!Uri.TryCreate(settings["Endpoint"], UriKind.Absolute, out var endpoint) || endpoint.Scheme != Uri.UriSchemeHttps)
+        if (!StartupConfigurationPolicy.TryGetDeliveryConfiguration(settings, out var endpoint, out var credential))
         {
             throw new CustomerProofUnavailableException();
         }
@@ -28,7 +28,7 @@ public sealed class CustomerProofDelivery(HttpClient client, IConfiguration conf
         {
             Content = JsonContent.Create(new { recipient, purpose, token }),
         };
-        if (settings["BearerToken"] is { Length: > 0 } credential)
+        if (credential is { Length: > 0 })
         {
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", credential);
         }
