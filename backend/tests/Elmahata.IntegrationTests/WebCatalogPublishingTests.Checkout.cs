@@ -7,6 +7,7 @@ using Elmahata.Domain.Finance;
 using Elmahata.Domain.Inventory;
 using Elmahata.Domain.Numbering;
 using Elmahata.Application.Shipping;
+using Elmahata.Application.Sales;
 using Elmahata.Domain.Payments;
 using Elmahata.Domain.Shipping;
 using Elmahata.Domain.Sales;
@@ -485,7 +486,6 @@ public sealed partial class WebCatalogPublishingTests
                 .SumAsync(row => row.SignedAmount, Token)).ShouldBe(cod - 40m);
         }
 
-        // Use a regular posted cashier source alongside the fulfilled web order.
         var webParcel = await db.ShippingOrders.IgnoreQueryFilters().AsNoTracking().SingleAsync(row => row.Id == webShipment, Token);
         var terminal = new Terminal { BranchId = branch.Id, Name = "Mixed carrier test", MachineKey = "mixed-carrier-test" };
         db.Terminals.Add(terminal);
@@ -493,27 +493,29 @@ public sealed partial class WebCatalogPublishingTests
         var shift = Shift.Open(branch.Id, terminal.Id, staff.Id, Factory.Clock.UtcNow, 0m);
         db.Shifts.Add(shift);
         await db.SaveChangesAsync(Token);
-        var cashierInvoice = new SaleInvoice
+
+        var purchased = await PurchaseJourneyItemAsync(admin, db, branch.Id, "Mixed carrier goods");
+        SetAdminKey("cashier-mixed-sale");
+        using var cashierPost = await admin.PostAsJsonAsync("/api/v1/sale-invoices", new PostSaleRequest
         {
-            BranchId = branch.Id, Number = "S-MIXED-1", ShiftId = shift.Id, PostedById = staff.Id,
-            PostedAtUtc = Factory.Clock.UtcNow, CustomerId = webParcel.CustomerId, IsDelivery = true,
-            ShippingRateId = webParcel.RateId, GrossGoods = 20m, GoodsNet = 20m, DeliveryFee = 40m,
-            Total = 60m, DueAtPosting = 60m,
-        };
-        db.SaleInvoices.Add(cashierInvoice);
-        await db.SaveChangesAsync(Token);
-        var cashierParcel = new ShippingOrder
-        {
-            BranchId = branch.Id, Number = "SH-MIXED-1", SaleInvoiceId = cashierInvoice.Id,
-            CustomerId = webParcel.CustomerId, SourceKind = ShippingSourceKind.Cashier,
-            CompanyId = company.Id, RateId = webParcel.RateId, GovernorateId = governorate.Id,
-            Status = ShippingStatus.Ready, CompanyNameSnapshot = company.Name, GovernorateSnapshot = governorate.NameAr,
-            City = "City", Address = "Street", RecipientName = "Recipient", RecipientPhone = "01012345678",
-            GoodsNet = 20m, DeliveryFee = 40m, Total = 60m, CodExpected = 60m,
-            CreatedAtUtc = Factory.Clock.UtcNow, LastEventAtUtc = Factory.Clock.UtcNow, CreatedById = staff.Id,
-        };
-        db.ShippingOrders.Add(cashierParcel);
-        await db.SaveChangesAsync(Token);
+            MachineKey = terminal.MachineKey, CustomerId = webParcel.CustomerId, ExpectedTotal = 60m,
+            Lines = [new() { VariantId = purchased.Id, Quantity = 1, ExpectedCatalogUnitPrice = 20m }],
+            Delivery = new PostSaleDeliveryRequest
+            {
+                RecipientName = "Recipient", RecipientPhone = "01012345678", City = "City", Address = "Street",
+                Shipping = new SaleShippingRateSelection
+                {
+                    CompanyId = company.Id, GovernorateId = governorate.Id, ExpectedRateId = webParcel.RateId,
+                },
+            },
+        }, Token);
+        await ExpectJourneyStatusAsync(cashierPost, HttpStatusCode.Created);
+        var cashierInvoice = (await cashierPost.Content.ReadFromJsonAsync<PostedSale>(OrderJson, Token)).ShouldNotBeNull();
+        var cashierParcel = cashierInvoice.Shipment.ShouldNotBeNull();
+        cashierParcel.CodExpected.ShouldBe(60m);
+        (await db.ShippingOrders.IgnoreQueryFilters().AsNoTracking().SingleAsync(row => row.Id == cashierParcel.Id, Token))
+            .SourceKind.ShouldBe(ShippingSourceKind.Cashier);
+
         await DispatchAsync(cashierParcel.Id, "POS-TRACK-001");
         using var cashierDelivery = await DeliverAsync(cashierParcel.Id, "cashier-mixed-deliver", 60m);
         cashierDelivery.StatusCode.ShouldBe(HttpStatusCode.OK);
