@@ -51,6 +51,16 @@ public class HttpCurrentUserTests
         user.HasAllBranchAccess.ShouldBeFalse();
     }
 
+    [Fact]
+    public void Customer_account_is_read_only_from_the_customer_identity()
+    {
+        var staff = new ClaimsIdentity([new Claim("customer_account_id", "99")], "Staff");
+        var customer = new ClaimsIdentity([new Claim("customer_account_id", "7")], CustomerSessionAuthentication.SchemeName);
+        var principal = new ClaimsPrincipal(new[] { staff, customer });
+        CustomerSessionAuthentication.AccountId(principal).ShouldBe(7);
+        Should.Throw<InvalidOperationException>(() => CustomerSessionAuthentication.AccountId(new ClaimsPrincipal(staff)));
+    }
+
     private static HttpCurrentUser CurrentUser(ClaimsIdentity identity)
     {
         var context = new DefaultHttpContext { User = new ClaimsPrincipal(identity) };

@@ -25,7 +25,7 @@ internal static class SecurityRegistration
             .AddScheme<Microsoft.AspNetCore.Authentication.AuthenticationSchemeOptions, CustomerSessionAuthentication>(
                 CustomerSessionAuthentication.SchemeName, _ => { });
 
-        var signedIn = new AuthorizationPolicyBuilder()
+        var signedIn = new AuthorizationPolicyBuilder(JwtBearerDefaults.AuthenticationScheme)
             .RequireAuthenticatedUser()
             .AddRequirements(new PasswordChangedRequirement())
             .Build();

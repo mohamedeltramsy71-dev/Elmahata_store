@@ -1,5 +1,6 @@
 using Elmahata.Application.Authorization;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.Extensions.Options;
 
 namespace Elmahata.API.Security;
@@ -30,7 +31,7 @@ internal sealed class PermissionPolicyProvider : DefaultAuthorizationPolicyProvi
             throw new InvalidOperationException($"The permission '{code}' is not in the catalog.");
         }
 
-        var policy = new AuthorizationPolicyBuilder()
+        var policy = new AuthorizationPolicyBuilder(JwtBearerDefaults.AuthenticationScheme)
             .RequireAuthenticatedUser()
             .AddRequirements(new PasswordChangedRequirement(), new PermissionRequirement(code))
             .Build();
