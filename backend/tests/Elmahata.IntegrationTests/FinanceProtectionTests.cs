@@ -26,6 +26,7 @@ public class FinanceProtectionTests : DatabaseTest
     [InlineData(typeof(BenefitEvent), 7)]
     [InlineData(typeof(CarrierEntry), 5)]
     [InlineData(typeof(ServiceOperation), 3)]
+    [InlineData(typeof(Elmahata.Domain.WebStore.WebReceipt), 10)]
     public async Task Runtime_grants_allow_inserts_and_protect_history_tables(Type historyType, int expectedCount)
     {
         var token = TestContext.Current.CancellationToken;
@@ -83,7 +84,7 @@ public class FinanceProtectionTests : DatabaseTest
             REVERT;
             """;
         var name = command.Parameters.Add("@name", System.Data.SqlDbType.NVarChar, 260);
-        string[] mutableTables = ["MoneyAccounts", "ShippingOrders", "CarrierBranchBalances"];
+        string[] mutableTables = ["MoneyAccounts", "ShippingOrders", "CarrierBranchBalances", "WebOrders", "WebRefusalBalances"];
         foreach (string table in tables.Concat(mutableTables))
         {
             name.Value = "dbo." + table;

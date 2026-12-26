@@ -2,7 +2,7 @@
   Creates the runtime login of the API with the minimum permissions, and forbids it from
   changing or deleting append-only ledgers including finance, payroll, and shipping history.
 
-  Run it AFTER the migrations (including AddServiceProviderSchema),
+  Run it AFTER the migrations (including AddWebContent),
   with an account that can create logins.
   No secret lives in this file: the names and the password come from sqlcmd variables.
 
@@ -170,3 +170,10 @@ IF OBJECT_ID(N'dbo.WebFulfillmentLines', N'U') IS NOT NULL
     DENY UPDATE, DELETE ON OBJECT::[dbo].[WebFulfillmentLines] TO [$(AppLogin)];
 IF OBJECT_ID(N'dbo.WebFulfillmentUnits', N'U') IS NOT NULL
     DENY UPDATE, DELETE ON OBJECT::[dbo].[WebFulfillmentUnits] TO [$(AppLogin)];
+
+-- Additional immutable Group 9 order and accounting history.
+DENY UPDATE, DELETE ON OBJECT::[dbo].[WebCorrections] TO [$(AppLogin)];
+DENY UPDATE, DELETE ON OBJECT::[dbo].[WebReturnLines] TO [$(AppLogin)];
+DENY UPDATE, DELETE ON OBJECT::[dbo].[WebReturnUnits] TO [$(AppLogin)];
+DENY UPDATE, DELETE ON OBJECT::[dbo].[WebRefundPayments] TO [$(AppLogin)];
+DENY UPDATE, DELETE ON OBJECT::[dbo].[WebOrderEvents] TO [$(AppLogin)];

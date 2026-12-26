@@ -15,6 +15,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="Elmahata.IntegrationTests" />
     <ProjectReference Include="..\Elmahata.Application\Elmahata.Application.csproj" />
     <ProjectReference Include="..\Elmahata.Infrastructure\Elmahata.Infrastructure.csproj" />
   </ItemGroup>
