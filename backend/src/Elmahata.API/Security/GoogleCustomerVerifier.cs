@@ -1,4 +1,5 @@
 using Elmahata.Application.WebStore;
+using Elmahata.Infrastructure.Security;
 using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Protocols;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
@@ -13,7 +14,8 @@ internal sealed class GoogleCustomerVerifier(IConfiguration settings) : ICustome
 
     public async Task<CustomerGoogleIdentity?> VerifyAsync(string token, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(settings["WebGoogle:ClientId"]) || token is not { Length: > 0 and <= 8192 })
+        var clientId = settings["WebGoogle:ClientId"];
+        if (!StartupConfigurationPolicy.IsValidGoogleClientId(clientId) || token is not { Length: > 0 and <= 8192 })
         {
             return null;
         }
@@ -36,7 +38,7 @@ internal sealed class GoogleCustomerVerifier(IConfiguration settings) : ICustome
             ValidateLifetime = true,
             ValidateAudience = true,
             ValidIssuers = ["https://accounts.google.com", "accounts.google.com"],
-            ValidAudience = settings["WebGoogle:ClientId"],
+            ValidAudience = clientId,
             ValidAlgorithms = [SecurityAlgorithms.RsaSha256],
             IssuerSigningKeys = configuration.SigningKeys,
             ValidateIssuerSigningKey = true,

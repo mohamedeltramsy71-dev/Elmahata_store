@@ -28,6 +28,7 @@ using Elmahata.Application.WebStore;
 using Elmahata.Infrastructure;
 using Elmahata.Infrastructure.Security;
 using Microsoft.AspNetCore.Mvc.ApplicationModels;
+using Microsoft.Extensions.Options;
 
 var builder = WebApplication.CreateBuilder(args);
 builder.AddApiLogging();
@@ -121,13 +122,16 @@ builder.Services.AddScoped<WebReviewAccess>();
 builder.Services.AddScoped<WebReviews>();
 builder.Services.AddScoped<WebContent>();
 builder.Services.AddScoped<WebContact>();
-builder.Services.AddHttpClient<IWebContactDelivery, WebContactDelivery>(client => client.Timeout = TimeSpan.FromSeconds(20));
+builder.Services.AddHttpClient<IWebContactDelivery, WebContactDelivery>(client => client.Timeout = TimeSpan.FromSeconds(20))
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
+    .RedactLoggedHeaders(_ => true);
 builder.Services.AddScoped<WebOrderPayments>();
 builder.Services.AddScoped<IWebProofImageSanitizer, Elmahata.Infrastructure.Exports.WebProofImageSanitizer>();
 builder.Services.AddSingleton<ICustomerGoogleVerifier, GoogleCustomerVerifier>();
 builder.Services.AddHttpClient<ICustomerProofDelivery, CustomerProofDelivery>(client =>
     client.Timeout = TimeSpan.FromSeconds(10))
-    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
+    .RedactLoggedHeaders(_ => true);
 builder.Services.AddScoped<PromotionReportReader>();
 builder.Services.AddShiftManagement();
 builder.Services.AddPrintProfiles();
@@ -137,6 +141,15 @@ builder.Services.AddScoped<AuthService>();
 builder.Services.AddScoped<ProfileService>();
 
 var app = builder.Build();
+
+// Resolve existing validators and check the final host configuration before seeding or I/O.
+_ = app.Services.GetRequiredService<IOptions<JwtSettings>>().Value;
+_ = app.Services.GetRequiredService<IOptions<PiiEncryptionSettings>>().Value;
+var configurationErrors = StartupConfigurationPolicy.GetErrors(app.Configuration);
+if (configurationErrors.Count != 0)
+{
+    throw new OptionsValidationException("Startup", typeof(StartupConfigurationPolicy), configurationErrors);
+}
 
 // On by default. The integration tests turn it off and seed their own database.
 if (app.Configuration.GetValue("Seed:Enabled", true))

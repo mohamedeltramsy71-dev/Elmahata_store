@@ -10,7 +10,7 @@ public sealed class WebContactDelivery(HttpClient client, IConfiguration configu
     public async Task<bool> SendAsync(Guid messageId, string destination, string sender, string replyTo, string body, CancellationToken token)
     {
         var settings = configuration.GetSection("WebContactDelivery");
-        if (!Uri.TryCreate(settings["Endpoint"], UriKind.Absolute, out var endpoint) || endpoint.Scheme != Uri.UriSchemeHttps)
+        if (!StartupConfigurationPolicy.TryGetDeliveryConfiguration(settings, out var endpoint, out var credential))
             return false;
 
         using var request = new HttpRequestMessage(HttpMethod.Post, endpoint)
@@ -18,7 +18,7 @@ public sealed class WebContactDelivery(HttpClient client, IConfiguration configu
             Content = JsonContent.Create(new { messageId, recipient = destination, sender, replyTo, body }),
         };
         request.Headers.Add("Idempotency-Key", messageId.ToString("N"));
-        if (settings["BearerToken"] is { Length: > 0 } credential)
+        if (credential is { Length: > 0 })
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", credential);
         try
         {
