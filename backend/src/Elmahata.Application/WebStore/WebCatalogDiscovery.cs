@@ -4,18 +4,19 @@ using Elmahata.Application.Promotions;
 using Elmahata.Application.Sales;
 using Elmahata.Domain.Catalog;
 using Elmahata.Domain.WebStore;
+using Elmahata.Domain.Shipping;
 using Microsoft.EntityFrameworkCore;
 
 namespace Elmahata.Application.WebStore;
 
 public sealed class WebCatalogDiscovery(IAppDbContext db, WebCatalogListings listings, WebProductImages images,
-    CashierStockReader stock, WebCartPricing pricing)
+    CashierStockReader stock, WebCartPricing pricing, IClock clock)
 {
     public async Task<Result<PagedResult<WebCatalogProduct>>> SearchAsync(int branch, WebDiscoveryQuery request,
         CancellationToken token)
     {
         if (!Enum.IsDefined(request.Sort) || request.MinPrice < 0 || request.MaxPrice < 0 ||
-            request.MinPrice > request.MaxPrice || request.BrandId <= 0 || request.CategoryId <= 0)
+            request.MinPrice > request.MaxPrice || request.BrandId <= 0 || request.CategoryId <= 0 || request.SalesDays is < 1 or > 365)
         {
             return Result<PagedResult<WebCatalogProduct>>.Failure(Error.Validation("تحقق من نطاق السعر وفلاتر البحث والترتيب."));
         }
@@ -36,7 +37,7 @@ public sealed class WebCatalogDiscovery(IAppDbContext db, WebCatalogListings lis
             var sorted = request.Sort switch
             {
                 WebCatalogSort.Featured => query.OrderBy(row => row.FeaturedRank ?? int.MaxValue).ThenBy(row => row.Id),
-                WebCatalogSort.BestSelling => query.OrderBy(row => row.Id),
+                WebCatalogSort.BestSelling => OrderBySales(query, branch, request.SalesDays),
                 _ => query.OrderBy(row => row.Title).ThenBy(row => row.Id),
             };
             var rows = await Project(sorted.Skip(skip).Take(request.PageSize)).ToArrayAsync(token);
@@ -46,7 +47,11 @@ public sealed class WebCatalogDiscovery(IAppDbContext db, WebCatalogListings lis
         }
 
         var found = Rank(await Project(query).ToListAsync(token), request.Q);
-        var ordered = Order(found, request.Sort);
+        var ranking = request.Sort == WebCatalogSort.BestSelling
+            ? await SalesScores(branch, clock.UtcNow.AddDays(-request.SalesDays)).ToDictionaryAsync(row => row.ListingId, row => row.Net, token)
+            : null;
+        var ordered = ranking is null ? Order(found, request.Sort) :
+            found.OrderByDescending(item => ranking.GetValueOrDefault(item.Row.Id)).ThenBy(item => item.Row.Id);
         var total = found.Count;
         IReadOnlyList<WebCatalogProduct> page;
         if (priceFilter)
@@ -129,6 +134,38 @@ public sealed class WebCatalogDiscovery(IAppDbContext db, WebCatalogListings lis
 
         await transaction.CommitAsync(token);
         return Result<WebCatalogSuggestions>.Success(new(matches, related));
+    }
+
+    private IOrderedQueryable<WebListing> OrderBySales(IQueryable<WebListing> query, int branch, int salesDays)
+    {
+        var scores = SalesScores(branch, clock.UtcNow.AddDays(-salesDays));
+        return query.OrderByDescending(row => scores.Where(score => score.ListingId == row.Id)
+            .Select(score => score.Net).FirstOrDefault()).ThenBy(row => row.Id);
+    }
+
+    private IQueryable<SaleScore> SalesScores(int branch, DateTime periodStart)
+    {
+        var delivered = from fulfillment in db.WebFulfillments.AsNoTracking()
+                        join parcel in db.ShippingOrders.AsNoTracking() on fulfillment.ShippingOrderId equals parcel.Id
+                        join line in db.WebFulfillmentLines.AsNoTracking() on fulfillment.Id equals line.FulfillmentId
+                        join snapshot in db.WebOrderLineSnapshots.AsNoTracking() on line.PriceLineId equals snapshot.PriceLineId
+                        join option in db.WebListingVariants.AsNoTracking() on snapshot.ListingVariantId equals option.Id
+                        where fulfillment.BranchId == branch && parcel.BranchId == branch && line.BranchId == branch &&
+                            snapshot.BranchId == branch && option.BranchId == branch && parcel.Status == ShippingStatus.Delivered &&
+                            parcel.DeliveredAtUtc >= periodStart
+                        select new { option.ListingId, line.PriceLineId, line.Quantity };
+        var additions = delivered.Select(row => new { row.ListingId, Quantity = (long)row.Quantity });
+        var deductions = from row in delivered
+                         join correction in db.WebPriceReturns.IgnoreQueryFilters() on row.PriceLineId equals correction.PriceLineId
+                         select new { row.ListingId, Quantity = -(long)correction.Quantity };
+        return additions.Concat(deductions).GroupBy(row => row.ListingId)
+            .Select(group => new SaleScore { ListingId = group.Key, Net = group.Sum(row => row.Quantity) });
+    }
+
+    private sealed class SaleScore
+    {
+        public long ListingId { get; init; }
+        public long Net { get; init; }
     }
 
     private static IQueryable<Candidate> Project(IQueryable<WebListing> query) =>

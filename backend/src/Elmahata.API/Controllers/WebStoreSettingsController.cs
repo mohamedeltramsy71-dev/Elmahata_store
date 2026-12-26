@@ -8,7 +8,7 @@ namespace Elmahata.API.Controllers;
 
 [Authorize(Policy = SecurityRegistration.WebStoreOwner)]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-public sealed class WebStoreSettingsController(WebStoreConfiguration settings) : ApiControllerBase
+public sealed class WebStoreSettingsController(WebStoreConfiguration settings, WebContact contact) : ApiControllerBase
 {
     private const string BranchSettings = "~/api/v1/web-admin/settings/branches/{branchId:int}";
 
@@ -26,6 +26,22 @@ public sealed class WebStoreSettingsController(WebStoreConfiguration settings) :
     {
         var result = await settings.SetAsync(branchId, request, token);
         return result.IsSuccess ? result.Value : result.Error.ToResponse();
+    }
+
+    [HttpGet(BranchSettings + "/contact")]
+    [HasPermission("Settings.View")]
+    public async Task<ActionResult<WebContactSettingsDetails>> GetContact(int branchId, CancellationToken token)
+    {
+        var result = await contact.SettingsAsync(branchId, token);
+        return result is null ? NotFound() : Ok(result);
+    }
+
+    [HttpPut(BranchSettings + "/contact")]
+    [HasPermission("Settings.Update")]
+    public async Task<ActionResult<WebContactSettingsDetails>> UpdateContact(int branchId, WebContactSettingsRequest request, CancellationToken token)
+    {
+        var result = await contact.SetAsync(branchId, request, token);
+        return result.IsSuccess ? Ok(result.Value) : result.Error.ToResponse();
     }
 
     [HttpGet(BranchSettings + "/delivery-routes")]
