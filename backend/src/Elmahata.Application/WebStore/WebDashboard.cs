@@ -8,10 +8,10 @@ namespace Elmahata.Application.WebStore;
 
 public sealed record WebDashboardBranch(int Id, string Name);
 public sealed record WebDashboardDetails(int? BranchId, bool StoreEnabled, int? HoldMinutes,
-    IReadOnlyList<WebDashboardBranch> Branches, IReadOnlyList<string> Permissions);
+    IReadOnlyList<WebDashboardBranch> Branches, IReadOnlyList<string> Permissions, WebDashboardSummary? Summary = null);
 
 public sealed class WebDashboard(IAppDbContext db, ICurrentUser currentUser, PermissionService permissions,
-    WebBranchScope scope)
+    WebBranchScope scope, WebReportReader reports, IClock clock)
 {
     public async Task<Result<WebDashboardDetails>> GetAsync(int? requestedBranchId, CancellationToken token)
     {
@@ -73,8 +73,9 @@ public sealed class WebDashboard(IAppDbContext db, ICurrentUser currentUser, Per
         var webPermissions = PermissionCatalog.All
             .Where(permission => permission.Scope == PermissionScope.Web && access.Has(permission.Code))
             .Select(permission => permission.Code).Order(StringComparer.Ordinal).ToArray();
+        var summary = branchId is int reportBranch ? await reports.DashboardAsync(reportBranch, clock.UtcNow, token) : null;
         await transaction.CommitAsync(token);
         return Result<WebDashboardDetails>.Success(new(branchId, branchId is not null && branchId == enabledBranchId,
-            holdMinutes, branches, webPermissions));
+            holdMinutes, branches, webPermissions, summary));
     }
 }

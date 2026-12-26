@@ -929,6 +929,42 @@ public sealed partial class WebCatalogPublishingTests
         (await reviewVisitor.GetFromJsonAsync<WebReviewPage>(publicReviews, Token))!.Count.ShouldBe(0);
         (await db.WebReviews.IgnoreQueryFilters().SingleAsync(row => row.Id == productReview.Id, Token))
             .Reason.ShouldBe("Moderation test");
+
+        const string webReports = "/api/v1/web-admin/reports";
+        var summary = (await admin.GetFromJsonAsync<WebStoreReport>(webReports + "/summary", OrderJson, Token))!;
+        summary.Trading.Delivered.Units.ShouldBe(6L);
+        summary.Trading.Delivered.GoodsAmount.ShouldBe(120m);
+        summary.Trading.Returned.Units.ShouldBe(2L);
+        summary.Trading.NetGoodsSales.ShouldBe(80m);
+        summary.Trading.DeliveryFees.ShouldBe(200m);
+        summary.Trading.DeliveryRefunds.ShouldBe(40m);
+        summary.Trading.RecoveredRefusalCharges.ShouldBe(45m);
+        summary.Trading.CarrierCosts.ShouldBe(245m);
+        summary.Trading.CodConfirmed.ShouldBe(185m);
+        summary.Staged.Units.ShouldBe(0L);
+        summary.InTransit.Units.ShouldBe(0L);
+        summary.Refunds.Payments.ShouldBe(35m);
+        summary.Refunds.AppliedToRefusals.ShouldBe(10m);
+        var movements = (await admin.GetFromJsonAsync<Elmahata.Application.Common.PagedResult<WebShipmentMovement>>(
+            webReports + "/movement?pageSize=100", OrderJson, Token))!;
+        movements.Items.ShouldContain(row => row.OrderNumber == completed.Order.Number && row.DeliveredAtUtc != null);
+        movements.Items.ShouldContain(row => row.OrderNumber == refusedOrder.Order.Number && row.ReturnedAtUtc != null);
+        movements.Items.ShouldNotContain(row => row.ShipmentNumber == cashierParcel.Number);
+        var returnsReport = (await admin.GetFromJsonAsync<Elmahata.Application.Common.PagedResult<WebReturnMovement>>(
+            webReports + "/returns", OrderJson, Token))!;
+        returnsReport.TotalCount.ShouldBe(2);
+        returnsReport.Items.Sum(row => row.GoodsRefund + row.DeliveryFeeRefund).ShouldBe(80m);
+
+        var dashboard = (await admin.GetFromJsonAsync<WebDashboardDetails>("/api/v1/web-admin/dashboard", OrderJson, Token))!;
+        dashboard.Summary.ShouldNotBeNull();
+        dashboard.Summary!.OpenRefunds.ShouldBeGreaterThan(0);
+        dashboard.Summary.UnresolvedRefusals.ShouldBe(0);
+
+        var finance = (await admin.GetFromJsonAsync<Elmahata.Application.Finance.FinanceProfitReport>(
+            "/api/v1/reports/finance/profit", OrderJson, Token))!;
+        finance.Web!.NetGoodsSales.ShouldBe(summary.Trading.NetGoodsSales);
+        finance.Shipping!.RefundedDeliveryFees.ShouldBe(40m);
+        finance.Shipping.RefusalCharges.ShouldBe(45m);
     }
 
     private sealed class TestReviewPhoneDelivery : ICustomerProofDelivery

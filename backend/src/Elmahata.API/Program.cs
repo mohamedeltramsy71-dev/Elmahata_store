@@ -89,6 +89,7 @@ builder.Services.AddScoped<CustomerAccounts>();
 builder.Services.AddScoped<CustomerSessions>();
 builder.Services.AddScoped<CustomerAddresses>();
 builder.Services.AddScoped<WebDashboard>();
+builder.Services.AddScoped<WebReportReader>();
 builder.Services.AddScoped<WebStaffDirectory>();
 builder.Services.AddScoped<WebCatalogScope>();
 builder.Services.AddScoped<WebCatalogCategories>();

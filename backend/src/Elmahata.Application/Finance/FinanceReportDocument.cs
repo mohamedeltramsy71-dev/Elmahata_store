@@ -69,6 +69,8 @@ public sealed record FinanceReportDocument(string Name, string Title, FinanceRep
             ["تكلفة الذهاب", report.Shipping?.OutboundCosts], ["تكلفة الرجوع", report.Shipping?.ReturnCosts],
             ["الرسوم المعلقة آخر الفترة", report.Shipping?.PendingDeliveryFees], ["صافي أثر الشحن", report.Shipping?.NetImpact],
             ["التكلفة المعلومة", report.KnownCostOfGoods],
+            ["صافي مبيعات بضاعة الموقع", report.Web?.NetGoodsSales], ["صافي تكلفة بضاعة الموقع", report.Web?.KnownNetCost],
+            ["صافي أثر الموقع قبل مصروفات الفرع", report.Web?.Contribution],
             ["أقسام بتكلفة مجهولة", report.CategoriesWithUnknownCost], ["مجمل الربح", report.GrossProfit],
             ["مصروفات الفرع", report.BranchExpenses], ["صافي الربح", report.NetProfit], ["هامش صافي الربح %", report.NetMarginPercent]]),
         new("الأقسام", ["معرّف القسم", "المبيعات", "المرتجعات", "الإلغاءات", "صافي المبيعات", "صافي الكمية", "التكلفة المعلومة", "تكلفة مجهولة", "مجمل الربح"],
