@@ -1,5 +1,17 @@
 # هيكل المشروع
 
+## إضافات المجموعة ٩
+
+| الموضع | المسؤولية |
+| --- | --- |
+| `backend/src/Elmahata.Domain/WebStore/` | إعدادات الموقع وكيانات الكتالوج والسلة والطلبات والمراجعات والسجلات المالية الخاصة بالموقع. |
+| `backend/src/Elmahata.Application/WebStore/` | الهوية والنشر والتسعير والإتمام والحجز والتنفيذ والإثباتات والرد المالي والتقارير. |
+| `backend/src/Elmahata.API/Controllers/Store*.cs` و`Web*.cs` | المتجر العام وإدارة الموقع. `Services/WebOrderExpiryWorker.cs` يعالج الطلبات المنتهية. |
+| `backend/src/Elmahata.Infrastructure/Persistence/` | خرائط EF وترحيلات المتجر من `AddWebStoreFoundation` إلى `AddWebContent`. |
+| `backend/tests/Elmahata.IntegrationTests/` | اختبارات الرحلة الكاملة وحقوق الوصول ومطابقة SQL والترقية والاسترجاع. |
+| `docs/plans/` و`docs/deploy/` | [مصفوفة التغطية](plans/GROUP-09-CLOSURE.md)، [تسليم Angular](plans/GROUP-09-ANGULAR-HANDOFF.md)، ودليل تجربة النشر. |
+
+
 ## إضافات المجموعة ٨
 
 | الموضع | المسؤولية |
