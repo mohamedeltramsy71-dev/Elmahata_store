@@ -1,4 +1,5 @@
 using System.Text;
+using Elmahata.Domain.Identity;
 using Elmahata.Application.Abstractions;
 using Elmahata.Application.Authorization;
 using Elmahata.Application.Security;
@@ -37,8 +38,24 @@ internal sealed class JwtBearerOptionsSetup : IConfigureNamedOptions<JwtBearerOp
 
         // Claims keep the names they have in the token.
         options.MapInboundClaims = false;
+        options.IncludeErrorDetails = false;
+        foreach (var handler in options.TokenHandlers)
+        {
+            // The issued staff JWT is small; reject oversized inputs before parsing.
+            handler.MaximumTokenSizeInBytes = 4096;
+        }
         options.TokenValidationParameters = new TokenValidationParameters
         {
+            RequireSignedTokens = true,
+            RequireExpirationTime = true,
+            RequireAudience = true,
+            ValidateIssuer = true,
+            ValidateAudience = true,
+            ValidateIssuerSigningKey = true,
+            ValidateLifetime = true,
+            IgnoreTrailingSlashWhenValidatingAudience = false,
+            ClockSkew = TimeSpan.Zero,
+            ValidTypes = ["JWT"],
             ValidIssuer = settings.Issuer,
             ValidAudience = settings.Audience,
             IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(settings.SigningKey)),
@@ -52,6 +69,23 @@ internal sealed class JwtBearerOptionsSetup : IConfigureNamedOptions<JwtBearerOp
     // A valid token is not enough: a disabled user is refused immediately.
     private static async Task RejectInactiveUserAsync(TokenValidatedContext context)
     {
+        var principal = context.Principal;
+        if (principal is null ||
+            principal.FindAll(TokenClaims.UserId).Count() != 1 ||
+            principal.GetUserId() is not > 0 ||
+            principal.FindAll(TokenClaims.UserName).Count() != 1 ||
+            string.IsNullOrWhiteSpace(principal.FindFirst(TokenClaims.UserName)?.Value) ||
+            principal.FindAll(TokenClaims.UserType).Count() != 1 ||
+            principal.FindFirst(TokenClaims.UserType)?.Value is not
+                (nameof(UserType.Owner) or nameof(UserType.DesktopStaff) or nameof(UserType.WebStaff)) ||
+            principal.FindAll(TokenClaims.BranchId).Count() > 1 ||
+            (principal.HasClaim(claim => claim.Type == TokenClaims.BranchId) &&
+                principal.GetNumber(TokenClaims.BranchId) is not > 0))
+        {
+            context.Fail("Invalid staff identity.");
+            return;
+        }
+
         var permissions = context.HttpContext.RequestServices.GetRequiredService<PermissionService>();
         var access = context.Principal?.GetUserId() is int userId
             ? await permissions.GetAccessAsync(userId, context.HttpContext.RequestAborted)
@@ -71,6 +105,8 @@ internal sealed class JwtBearerOptionsSetup : IConfigureNamedOptions<JwtBearerOp
     {
         var now = _clock.UtcNow;
 
-        return expires > now && (notBefore is null || notBefore <= now);
+        return expires is DateTime end && notBefore is DateTime start &&
+            start <= now && end > now && end > start &&
+            end - start <= JwtTokenService.AccessLifetime;
     }
 }

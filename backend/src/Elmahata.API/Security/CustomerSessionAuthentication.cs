@@ -41,8 +41,17 @@ internal sealed class CustomerSessionAuthentication(IOptionsMonitor<Authenticati
         return AuthenticateResult.Success(new AuthenticationTicket(principal, SchemeName));
     }
 
-    internal static int AccountId(ClaimsPrincipal principal) =>
-        principal.Identities.Any(identity => identity.IsAuthenticated && identity.AuthenticationType == SchemeName)
-            ? principal.GetNumber(AccountClaim) ?? throw new InvalidOperationException("Missing customer account identity.")
-            : throw new InvalidOperationException("Missing customer session.");
+    internal static int AccountId(ClaimsPrincipal principal)
+    {
+        var identities = principal.Identities.Where(identity =>
+            identity.IsAuthenticated && identity.AuthenticationType == SchemeName).ToArray();
+        if (identities.Length == 1 && identities[0].FindAll(AccountClaim).Count() == 1 &&
+            int.TryParse(identities[0].FindFirst(AccountClaim)?.Value, System.Globalization.NumberStyles.None,
+                System.Globalization.CultureInfo.InvariantCulture, out var id) && id > 0)
+        {
+            return id;
+        }
+
+        throw new InvalidOperationException("Missing customer session identity.");
+    }
 }

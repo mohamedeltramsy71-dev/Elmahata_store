@@ -1,5 +1,10 @@
 using System.Net;
 using System.Net.Http.Headers;
+using System.Text;
+using Elmahata.Application.Security;
+using Elmahata.Application.WebStore;
+using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Tokens;
 using Elmahata.Application.Abstractions;
 using Elmahata.Domain.Identity;
 using Elmahata.Infrastructure.Security;
@@ -121,6 +126,85 @@ public class AuthorizationTests : AccessTest
         using var client = ClientWith(forger.CreateAccessToken(cashier));
 
         (await StatusAsync(client, Sell)).ShouldBe(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task Staff_jwt_rejects_wrong_issuer_audience_type_algorithm_signature_and_lifetime()
+    {
+        await SeedAsync();
+        var cashier = await AddStaffAsync(UserType.DesktopStaff, isCashier: true);
+        var settings = Factory.Services.GetRequiredService<IOptions<JwtSettings>>().Value;
+        var now = Factory.Clock.UtcNow;
+        var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(settings.SigningKey));
+        var handler = new JsonWebTokenHandler { SetDefaultTimesOnTokenCreation = false };
+        SecurityTokenDescriptor CreateDescriptor() => new()
+        {
+            TokenType = "JWT",
+            Issuer = settings.Issuer,
+            Audience = settings.Audience,
+            IssuedAt = now,
+            NotBefore = now,
+            Expires = now.AddMinutes(30),
+            SigningCredentials = new SigningCredentials(key, SecurityAlgorithms.HmacSha256),
+            Claims = new Dictionary<string, object>
+            {
+                [TokenClaims.UserId] = cashier.Id.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                [TokenClaims.UserName] = cashier.UserName,
+                [TokenClaims.UserType] = nameof(UserType.DesktopStaff),
+            },
+        };
+
+        using var client = ClientWith(new AccessToken(handler.CreateToken(CreateDescriptor()), now.AddMinutes(30)));
+        (await StatusAsync(client, Sell)).ShouldBe(HttpStatusCode.OK);
+        Action<SecurityTokenDescriptor>[] invalid =
+        [
+            token => token.Issuer = "wrong-issuer",
+            token => token.Audience = "wrong-audience",
+            token => token.Audience = settings.Audience + "/",
+            token => token.TokenType = "other",
+            token => token.SigningCredentials = new SigningCredentials(key, SecurityAlgorithms.HmacSha384),
+            token => token.SigningCredentials = null,
+            token => token.Expires = null,
+            token => token.NotBefore = null,
+            token => { token.NotBefore = now.AddMinutes(1); token.Expires = now.AddMinutes(31); },
+            token => token.Expires = now.AddMinutes(60),
+            token => token.Claims.Remove(TokenClaims.UserName),
+            token => token.Claims[TokenClaims.UserType] = "unknown",
+            token => token.Claims[TokenClaims.BranchId] = -1,
+        ];
+        foreach (var modify in invalid)
+        {
+            var descriptor = CreateDescriptor();
+            modify(descriptor);
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", handler.CreateToken(descriptor));
+            using var response = await client.GetAsync(Sell, Token);
+            response.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+            string.Join(" ", response.Headers.WwwAuthenticate).ShouldNotContain("error_description");
+        }
+    }
+
+    [Fact]
+    public async Task Staff_jwt_expires_at_the_exact_boundary()
+    {
+        await SeedAsync();
+        var cashier = await AddStaffAsync(UserType.DesktopStaff, isCashier: true);
+        using var client = ClientFor(cashier);
+        (await StatusAsync(client, Sell)).ShouldBe(HttpStatusCode.OK);
+        Factory.Clock.Advance(TimeSpan.FromMinutes(30));
+        (await StatusAsync(client, Sell)).ShouldBe(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task Guest_secrets_and_oversized_bearer_tokens_cannot_open_staff_or_customer_routes()
+    {
+        using var client = Factory.CreateClient();
+        var guest = Factory.Services.GetRequiredService<IWebGuestTokenGenerator>().Create();
+        foreach (var value in new[] { guest, new string('a', 5000) })
+        {
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", value);
+            (await StatusAsync(client, Sell)).ShouldBe(HttpStatusCode.Unauthorized);
+            (await StatusAsync(client, "/api/v1/store/me/addresses")).ShouldBe(HttpStatusCode.Unauthorized);
+        }
     }
 
     private static async Task<HttpStatusCode> StatusAsync(HttpClient client, string path)
