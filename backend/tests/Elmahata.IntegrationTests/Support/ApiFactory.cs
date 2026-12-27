@@ -124,10 +124,13 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
                 ["DataProtection:CertificatePassword"] = "",
                 // Never inherit real delivery credentials or OAuth configuration in tests.
                 ["WebCustomerProof:Email:Endpoint"] = "",
+                ["WebCustomerProof:Email:AllowedHost"] = "",
                 ["WebCustomerProof:Email:BearerToken"] = "",
                 ["WebCustomerProof:Phone:Endpoint"] = "",
+                ["WebCustomerProof:Phone:AllowedHost"] = "",
                 ["WebCustomerProof:Phone:BearerToken"] = "",
                 ["WebContactDelivery:Endpoint"] = "",
+                ["WebContactDelivery:AllowedHost"] = "",
                 ["WebContactDelivery:BearerToken"] = "",
                 ["WebGoogle:ClientId"] = "",
                 ["Api:MinClientVersion"] = MinClientVersion,

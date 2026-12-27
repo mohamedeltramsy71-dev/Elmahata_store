@@ -41,10 +41,12 @@ public static class StartupConfigurationPolicy
         {
             var section = configuration.GetSection(name);
             // No endpoint and no token deliberately disables an optional integration.
-            if (string.IsNullOrEmpty(section["Endpoint"]) && string.IsNullOrEmpty(section["BearerToken"]))
+            if (string.IsNullOrEmpty(section["Endpoint"]) && string.IsNullOrEmpty(section["BearerToken"]) &&
+                string.IsNullOrEmpty(section["AllowedHost"]))
                 continue;
-            if (!IsSafeEndpoint(section["Endpoint"], out _))
-                errors.Add($"{name}:Endpoint must be an absolute HTTPS URL without user info, query or fragment.");
+            if (!IsSafeEndpoint(section["Endpoint"], out var endpoint) ||
+                !OutboundNetworkPolicy.IsAllowedHost(endpoint!, section["AllowedHost"]))
+                errors.Add($"{name}:Endpoint must be an absolute HTTPS URL on port 443 matching AllowedHost, without user info, query or fragment.");
             if (!IsSafeBearer(section["BearerToken"]))
                 errors.Add($"{name}:BearerToken must be a valid bearer credential.");
         }
@@ -59,7 +61,8 @@ public static class StartupConfigurationPolicy
     public static bool TryGetDeliveryConfiguration(IConfigurationSection section, out Uri endpoint, out string? credential)
     {
         credential = section["BearerToken"];
-        if (IsSafeEndpoint(section["Endpoint"], out var parsed) && IsSafeBearer(credential))
+        if (IsSafeEndpoint(section["Endpoint"], out var parsed) &&
+            OutboundNetworkPolicy.IsAllowedHost(parsed!, section["AllowedHost"]) && IsSafeBearer(credential))
         {
             endpoint = parsed!;
             return true;

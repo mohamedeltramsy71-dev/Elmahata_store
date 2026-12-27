@@ -7,10 +7,11 @@ using Microsoft.IdentityModel.Tokens;
 
 namespace Elmahata.API.Security;
 
-internal sealed class GoogleCustomerVerifier(IConfiguration settings) : ICustomerGoogleVerifier
+internal sealed class GoogleCustomerVerifier(IConfiguration settings, IHttpClientFactory clients) : ICustomerGoogleVerifier
 {
     private readonly ConfigurationManager<OpenIdConnectConfiguration> _metadata = new(
-        "https://accounts.google.com/.well-known/openid-configuration", new OpenIdConnectConfigurationRetriever());
+        GoogleMetadataRetriever.MetadataAddress, new OpenIdConnectConfigurationRetriever(),
+        new GoogleMetadataRetriever(clients.CreateClient("GoogleIdentityMetadata")));
 
     public async Task<CustomerGoogleIdentity?> VerifyAsync(string token, CancellationToken cancellationToken)
     {
