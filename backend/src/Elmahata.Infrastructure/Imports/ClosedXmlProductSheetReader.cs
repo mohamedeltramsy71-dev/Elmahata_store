@@ -85,6 +85,11 @@ internal sealed class ClosedXmlProductSheetReader : IProductSheetReader
 
         foreach (var cell in sheet.Row(1).CellsUsed())
         {
+            if (cell.HasFormula)
+            {
+                return FormulaNotAllowed();
+            }
+
             var header = cell.GetString().Trim();
 
             if (header.Length > 0 && !columns.TryAdd(header, cell.Address.ColumnNumber))
@@ -111,6 +116,12 @@ internal sealed class ClosedXmlProductSheetReader : IProductSheetReader
 
         for (var rowNumber = 2; rowNumber <= lastRow; rowNumber++)
         {
+            // Never read the Value of an uploaded formula. Unused columns remain ignored.
+            if (ProductSheetColumns.All.Any(column => sheet.Cell(rowNumber, columns[column]).HasFormula))
+            {
+                return FormulaNotAllowed();
+            }
+
             var row = ReadRow(sheet, columns, rowNumber, problems);
 
             if (row is null)
@@ -130,6 +141,9 @@ internal sealed class ClosedXmlProductSheetReader : IProductSheetReader
 
         return new SheetReadResult(null, rows, problems);
     }
+
+    private static SheetReadResult FormulaNotAllowed() =>
+        SheetReadResult.Failed("formula_not_allowed", "\u0627\u0644\u0645\u0639\u0627\u062f\u0644\u0627\u062a \u063a\u064a\u0631 \u0645\u0633\u0645\u0648\u062d\u0629 \u0641\u064a \u0623\u0639\u0645\u062f\u0629 \u0627\u0644\u0627\u0633\u062a\u064a\u0631\u0627\u062f. \u062d\u0648\u0651\u0644\u0647\u0627 \u0625\u0644\u0649 \u0642\u064a\u0645 \u062b\u0627\u0628\u062a\u0629 \u0642\u0628\u0644 \u0631\u0641\u0639 \u0627\u0644\u0645\u0644\u0641.");
 
     // A row with nothing in it is skipped.
     private static SheetRow? ReadRow(

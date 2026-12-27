@@ -19,6 +19,41 @@ public class ProductSheetReaderTests : CatalogTestBase
     }
 
     [Fact]
+    public void Formula_boundary_rejects_formula_headers()
+    {
+        var result = Read(Book(sheet => sheet.Cell(1, 1).FormulaA1 = "\"Name\""));
+        result.Failure!.Code.ShouldBe("formula_not_allowed");
+        result.Rows.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void Formula_boundary_rejects_formula_cells_without_partial_rows()
+    {
+        var result = Read(Book(sheet =>
+        {
+            Fill(sheet, 2, (Name, "Good"));
+            sheet.Cell(3, ColumnOf(sheet, ProductSheetColumns.Price)).FormulaA1 = "1+2";
+        }));
+        result.Failure!.Code.ShouldBe("formula_not_allowed");
+        result.Rows.ShouldBeEmpty();
+    }
+
+    [Fact]
+    public void Formula_boundary_preserves_literal_text_and_ignores_extra_columns()
+    {
+        var headers = ProductSheetColumns.All.Append("Notes").ToArray();
+        var result = Read(Book(sheet =>
+        {
+            Fill(sheet, 2, (Name, "=1+2"), (ProductSheetColumns.Price, 10));
+            sheet.Cell(2, headers.Length).FormulaA1 = "1+2";
+        }, headers));
+        result.IsFailure.ShouldBeFalse();
+        result.Problems.ShouldBeEmpty();
+        result.Rows.Single().Name.ShouldBe("=1+2");
+        result.Rows.Single().Price.ShouldBe(10m);
+    }
+
+    [Fact]
     public void A_full_row_is_read_with_all_its_values()
     {
         var result = Read(Book(sheet => Fill(
