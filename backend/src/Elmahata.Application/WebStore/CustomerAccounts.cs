@@ -10,7 +10,7 @@ namespace Elmahata.Application.WebStore;
 
 public sealed class CustomerAccounts(IAppDbContext db, IClock clock, IPasswordHasher passwords,
     UnknownUserPasswordHash unknown, IRefreshTokenGenerator tokens, CustomerSessions sessions,
-    ICustomerProofDelivery proof, ICustomerGoogleVerifier google, ISaveConflictDetector conflicts)
+    ICustomerProofDelivery proof, ICustomerGoogleVerifier google, ISaveConflictDetector conflicts, ICustomerAccountLock accountLock)
 {
     private static readonly Error Invalid = Error.Unauthorized("بيانات دخول العميل غير صالحة.", "web_customer_credentials_invalid");
     private static readonly Error Unavailable = Error.Conflict("تعذر إكمال التسجيل. استخدم الدخول أو استعادة الحساب إن كان لديك حساب.",
@@ -124,8 +124,17 @@ public sealed class CustomerAccounts(IAppDbContext db, IClock clock, IPasswordHa
     public async Task<Result<CustomerSession>> LoginAsync(CustomerLogin request, CancellationToken token)
     {
         var email = Email(request.Email);
+        var accountId = await ActiveAccounts().AsNoTracking().Where(row => row.Email == email)
+            .Select(row => (int?)row.Id).SingleOrDefaultAsync(token);
+        if (accountId is not int id)
+        {
+            unknown.Verify(request.Password);
+            return Result<CustomerSession>.Failure(Invalid);
+        }
+
         await using var transaction = await db.BeginConsistentReadAsync(token);
-        var account = await ActiveAccounts().SingleOrDefaultAsync(row => row.Email == email, token);
+        await accountLock.AcquireAsync(id, token);
+        var account = await ActiveAccounts().SingleOrDefaultAsync(row => row.Id == id && row.Email == email, token);
         var valid = account?.PasswordHash is { } hash
             ? passwords.Verify(request.Password, hash)
             : unknown.Verify(request.Password);
@@ -161,8 +170,16 @@ public sealed class CustomerAccounts(IAppDbContext db, IClock clock, IPasswordHa
             return Result<CustomerSession>.Failure(Invalid);
         }
 
+        var accountId = await ActiveAccounts().AsNoTracking().Where(row => row.GoogleSubject == identity.Subject)
+            .Select(row => (int?)row.Id).SingleOrDefaultAsync(token);
+        if (accountId is not int id)
+        {
+            return Result<CustomerSession>.Failure(Invalid);
+        }
+
         await using var transaction = await db.BeginConsistentReadAsync(token);
-        var account = await ActiveAccounts().SingleOrDefaultAsync(row => row.GoogleSubject == identity.Subject, token);
+        await accountLock.AcquireAsync(id, token);
+        var account = await ActiveAccounts().SingleOrDefaultAsync(row => row.Id == id && row.GoogleSubject == identity.Subject, token);
         if (account is null)
         {
             return Result<CustomerSession>.Failure(Invalid);
@@ -183,6 +200,7 @@ public sealed class CustomerAccounts(IAppDbContext db, IClock clock, IPasswordHa
 
         var email = Email(identity.Email);
         await using var transaction = await db.BeginConsistentReadAsync(token);
+        await accountLock.AcquireAsync(accountId, token);
         var account = await ActiveAccounts().SingleOrDefaultAsync(row => row.Id == accountId && row.Email == email, token);
         if (account is null || (account.GoogleSubject != null && account.GoogleSubject != identity.Subject) ||
             await db.CustomerAccounts.IgnoreQueryFilters().AnyAsync(row => row.Id != accountId && row.GoogleSubject == identity.Subject, token))
@@ -199,11 +217,19 @@ public sealed class CustomerAccounts(IAppDbContext db, IClock clock, IPasswordHa
     public async Task ForgotAsync(string address, CancellationToken token)
     {
         var email = Email(address);
-        var now = clock.UtcNow;
+        var accountId = await ActiveAccounts().AsNoTracking().Where(row => row.Email == email)
+            .Select(row => (int?)row.Id).SingleOrDefaultAsync(token);
+        if (accountId is not int id)
+        {
+            return;
+        }
+
         string secret;
         await using (var transaction = await db.BeginConsistentReadAsync(token))
         {
-            var account = await ActiveAccounts().SingleOrDefaultAsync(row => row.Email == email, token);
+            await accountLock.AcquireAsync(id, token);
+            var now = clock.UtcNow;
+            var account = await ActiveAccounts().SingleOrDefaultAsync(row => row.Id == id && row.Email == email, token);
             if (account is null || await db.CustomerPasswordResets.AnyAsync(row =>
                 row.CustomerAccountId == account.Id && row.CreatedAtUtc > now.AddMinutes(-1), token))
             {
@@ -226,10 +252,19 @@ public sealed class CustomerAccounts(IAppDbContext db, IClock clock, IPasswordHa
     public async Task<Result> ResetAsync(CustomerResetPassword request, CancellationToken token)
     {
         var hash = tokens.Hash(request.Token);
-        var now = clock.UtcNow;
+        // Discover the owner without keeping a reset-row read lock, then re-read after the account lock.
+        var accountId = await db.CustomerPasswordResets.AsNoTracking().Where(row => row.TokenHash == hash)
+            .Select(row => (int?)row.CustomerAccountId).SingleOrDefaultAsync(token);
+        if (accountId is not int id)
+        {
+            return Result.Failure(InvalidProof);
+        }
+
         await using var transaction = await db.BeginConsistentReadAsync(token);
+        await accountLock.AcquireAsync(id, token);
+        var now = clock.UtcNow;
         var reset = await db.CustomerPasswordResets.SingleOrDefaultAsync(row =>
-            row.TokenHash == hash && row.UsedAtUtc == null && row.ExpiresAtUtc > now, token);
+            row.CustomerAccountId == id && row.TokenHash == hash && row.UsedAtUtc == null && row.ExpiresAtUtc > now, token);
         if (reset is null)
         {
             return Result.Failure(InvalidProof);

@@ -7,7 +7,7 @@ using Microsoft.EntityFrameworkCore;
 
 namespace Elmahata.Application.WebStore;
 
-public sealed class CustomerSessions(IAppDbContext db, IClock clock, IRefreshTokenGenerator tokens, SessionSettings settings)
+public sealed class CustomerSessions(IAppDbContext db, IClock clock, IRefreshTokenGenerator tokens, SessionSettings settings, ICustomerAccountLock accountLock)
 {
     internal RefreshToken Issue(CustomerAccount account, out CustomerSession session)
     {
@@ -34,7 +34,7 @@ public sealed class CustomerSessions(IAppDbContext db, IClock clock, IRefreshTok
         var now = clock.UtcNow;
         return await db.RefreshTokens.AsNoTracking()
             .Where(row => row.CustomerAccountId != null && row.AccessTokenHash == hash &&
-                row.AccessExpiresAtUtc > now && row.ExpiresAtUtc > now && row.RevokedAtUtc == null &&
+                row.AccessExpiresAtUtc > now && row.ExpiresAtUtc > now && row.RevokedAtUtc == null && row.ReplacedByTokenId == null &&
                 row.CustomerAccount!.IsActive && !row.CustomerAccount.IsDeleted &&
                 db.Customers.Any(customer => customer.Id == row.CustomerAccount.CustomerId && customer.IsActive))
             .Select(row => row.CustomerAccountId).SingleOrDefaultAsync(cancellationToken);
@@ -42,8 +42,16 @@ public sealed class CustomerSessions(IAppDbContext db, IClock clock, IRefreshTok
 
     public async Task<Result<CustomerSession>> RefreshAsync(string token, CancellationToken cancellationToken)
     {
+        var hash = tokens.Hash(token);
+        var accountId = await FindOwnerAsync(hash, cancellationToken);
+        if (accountId is not int id)
+        {
+            return Invalid();
+        }
+
         await using var transaction = await db.BeginConsistentReadAsync(cancellationToken);
-        var row = await FindAsync(token, cancellationToken);
+        await accountLock.AcquireAsync(id, cancellationToken);
+        var row = await FindAsync(hash, id, cancellationToken);
         var now = clock.UtcNow;
         if (row?.CustomerAccount is not { IsActive: true, IsDeleted: false } account ||
             !await db.Customers.AnyAsync(customer => customer.Id == account.CustomerId && customer.IsActive, cancellationToken))
@@ -75,8 +83,16 @@ public sealed class CustomerSessions(IAppDbContext db, IClock clock, IRefreshTok
 
     public async Task LogOutAsync(string token, CancellationToken cancellationToken)
     {
+        var hash = tokens.Hash(token);
+        var accountId = await FindOwnerAsync(hash, cancellationToken);
+        if (accountId is not int id)
+        {
+            return;
+        }
+
         await using var transaction = await db.BeginConsistentReadAsync(cancellationToken);
-        var row = await FindAsync(token, cancellationToken);
+        await accountLock.AcquireAsync(id, cancellationToken);
+        var row = await FindAsync(hash, id, cancellationToken);
         if (row is not null)
         {
             row.Revoke(clock.UtcNow);
@@ -96,12 +112,13 @@ public sealed class CustomerSessions(IAppDbContext db, IClock clock, IRefreshTok
         }
     }
 
-    private Task<RefreshToken?> FindAsync(string token, CancellationToken cancellationToken)
-    {
-        var hash = tokens.Hash(token);
-        return db.RefreshTokens.Include(row => row.CustomerAccount)
-            .SingleOrDefaultAsync(row => row.CustomerAccountId != null && row.TokenHash == hash, cancellationToken);
-    }
+    private Task<int?> FindOwnerAsync(string hash, CancellationToken cancellationToken) =>
+        db.RefreshTokens.AsNoTracking().Where(row => row.CustomerAccountId != null && row.TokenHash == hash)
+            .Select(row => row.CustomerAccountId).SingleOrDefaultAsync(cancellationToken);
+
+    private Task<RefreshToken?> FindAsync(string hash, int accountId, CancellationToken cancellationToken) =>
+        db.RefreshTokens.Include(row => row.CustomerAccount)
+            .SingleOrDefaultAsync(row => row.CustomerAccountId == accountId && row.TokenHash == hash, cancellationToken);
 
     private static Result<CustomerSession> Invalid() =>
         Result<CustomerSession>.Failure(Error.Unauthorized("جلسة العميل غير صالحة.", "web_customer_session_invalid"));

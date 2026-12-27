@@ -53,3 +53,16 @@
 - في تأكيد الطلب يثبت `WebOrderFulfillment` صف الطلب أولًا بفحص نسخة الصف ثم يأخذ أقفال السيريالات والمخزون، فالتعريفة، فوثيقة التسعير والمزايا. يحرر الحجز ويخصم البضاعة في نفس المعاملة، ثم يرقم الشحنة ويحفظ لقطة التنفيذ. الإلغاء والرفض والانتهاء تثبت صف الطلب قبل تغيير الحجز.
 - الشحنة المرتبطة بطلب موقع تُعالج من مرجع الشحنة عبر `ShippingOrderLocks`. المرتجع بعد التسليم يأخذ أقفال مخزون التنفيذ أولًا ثم الشحنة، ويتحقق من السيريالات والكميات التراكمية قبل تسجيل التصحيح المالي وأثر المزايا. راجع [دليل التنفيذ](../deploy/WEB-FULFILLMENT.md) و[دليل المرتجع](../deploy/WEB-DELIVERED-RETURNS.md).
 - تشغيل انتهاء الحجوزات يربط كل معالجة بفرع واحد ويستخدم معاملة مستقلة لكل طلب. تبقى انتقالات الشحن والتسوية ضمن ترتيب المجموعة ٧، مع فصل تحصيل الشركة عن دفعات المحفظة ورد العميل.
+
+## Customer authentication lock (Backend Readiness C3)
+
+For existing web customer authentication accounts, discover the account id with
+an untracked lookup outside the transaction, then acquire the CustomerAccounts
+primary-key UPDLOCK/HOLDLOCK in the transaction before reading or modifying
+session or password-reset records. Re-read account/token validity under that
+lock. Login, Google login/link, forgot/reset, refresh and logout use the same
+per-account order. Signup creates a new account in its existing serializable
+transaction. This does not interleave with the stock/financial posting lock
+sequence and does not introduce a schema change. Authorization reads remain
+non-mutating. Provider delivery happens after commit; no network call under
+the new account lock.
