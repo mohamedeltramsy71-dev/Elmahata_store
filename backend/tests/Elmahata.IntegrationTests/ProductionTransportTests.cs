@@ -98,6 +98,38 @@ public sealed class ProductionTransportTests(ApiFactory factory) : DatabaseTest(
         }, generalLimit: 1);
     }
 
+    [Theory]
+    [InlineData(null, "10.0.0.1", false)]
+    [InlineData("10.0.0.1", "10.0.0.2", false)]
+    [InlineData("10.0.0.1", "10.0.0.1", true)]
+    public async Task Production_accepts_forwarded_https_only_from_the_configured_proxy(string? knownProxy, string remote, bool trusted)
+    {
+        await WithProductionAsync(async host =>
+        {
+            using var client = host.CreateClient(new WebApplicationFactoryClientOptions
+            {
+                BaseAddress = new Uri("http://api.test"), AllowAutoRedirect = false,
+            });
+            using var request = new HttpRequestMessage(HttpMethod.Get, AppInfo);
+            request.Headers.Add(RemoteAddressFilter.Header, remote);
+            request.Headers.Add("X-Forwarded-For", "198.51.100.1");
+            request.Headers.Add("X-Forwarded-Proto", "https");
+            using var response = await client.SendAsync(request, Token);
+            response.StatusCode.ShouldBe(trusted ? HttpStatusCode.OK : HttpStatusCode.BadRequest);
+            AssertHeaders(response, secure: trusted);
+        }, knownProxy: knownProxy);
+    }
+
+    [Fact]
+    public async Task Production_rejects_http_browser_origins()
+    {
+        await WithProductionAsync(host =>
+        {
+            Should.Throw<Microsoft.Extensions.Options.OptionsValidationException>(() => host.CreateClient());
+            return Task.CompletedTask;
+        }, origin: "http://shop.test");
+    }
+
     private static void AssertHeaders(HttpResponseMessage response, bool secure)
     {
         response.Headers.GetValues("X-Content-Type-Options").ShouldHaveSingleItem().ShouldBe("nosniff");
@@ -110,7 +142,8 @@ public sealed class ProductionTransportTests(ApiFactory factory) : DatabaseTest(
     }
 
     // Actual Production environment, using an isolated synthetic certificate and key ring.
-    private async Task WithProductionAsync(Func<WebApplicationFactory<Program>, Task> run, int? httpsPort = null, int generalLimit = 100000)
+    private async Task WithProductionAsync(Func<WebApplicationFactory<Program>, Task> run, int? httpsPort = null, int generalLimit = 100000,
+        string? knownProxy = null, string? origin = null)
     {
         var folder = Directory.CreateTempSubdirectory("elmahata-e1-");
         try
@@ -134,8 +167,15 @@ public sealed class ProductionTransportTests(ApiFactory factory) : DatabaseTest(
                     ["HTTPS_PORT"] = "", ["ANCM_HTTPS_PORT"] = "",
                     ["RateLimits:GeneralPerMinute"] = generalLimit.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 }));
+                if (knownProxy is not null)
+                    builder.ConfigureAppConfiguration(config => config.AddInMemoryCollection(
+                        new Dictionary<string, string?> { ["Proxy:KnownProxies:0"] = knownProxy }));
+                if (origin is not null)
+                    builder.ConfigureAppConfiguration(config => config.AddInMemoryCollection(
+                        new Dictionary<string, string?> { ["Cors:AllowedOrigins:0"] = origin }));
                 builder.ConfigureTestServices(services =>
                 {
+                    services.AddSingleton<IStartupFilter, RemoteAddressFilter>();
                     services.PostConfigure<HttpsRedirectionOptions>(options => options.HttpsPort = httpsPort);
                     // No production worker should touch the isolated DB in this transport-only host.
                     foreach (var descriptor in services.Where(item => item.ServiceType == typeof(IHostedService) &&

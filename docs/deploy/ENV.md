@@ -204,3 +204,20 @@ $b = New-Object byte[] 48
 - TLS termination, real DNS/certificates, proxy isolation, AllowedHosts and
   browser preflight must be verified in a deployment rehearsal; TestServer
   assertions do not establish actual transport encryption.
+
+### E2 - CORS and trusted forwarding
+- Configure exact HTTPS browser origins (no wildcard, path, query, fragment or user information).
+  Empty is valid for same-origin browser traffic or native clients. Local HTTP origins are
+  permitted only in Development or Testing.
+- Browser CORS methods: GET, HEAD, POST, PUT, DELETE. Request headers: Accept,
+  Authorization, Content-Type, Idempotency-Key, X-Client-Type, X-Client-Version,
+  X-Correlation-Id. Credentials are allowed only for listed origins. Response headers
+  exposed to JavaScript: X-Correlation-Id, Retry-After, Content-Disposition.
+- Configure the immediate trusted TLS proxy's explicit IP through Proxy__KnownProxies__0
+  (additional entries are indexed). The API consumes one hop of X-Forwarded-For and
+  X-Forwarded-Proto only; it does not trust forwarded host. The proxy must remove
+  client-supplied forwarding headers and write authoritative values. Do not enable
+  ASPNETCORE_FORWARDEDHEADERS_ENABLED (automatic forwarding).
+- Restrict public access to the proxy, configure the actual AllowedHosts, HTTPS origin
+  and proxy IP at deployment, and verify preflight and credentialed requests from the
+  deployed frontend. In-process tests do not prove the real proxy or browser setup.
