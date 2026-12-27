@@ -154,7 +154,7 @@ public partial class PlatformQualityTests : AccessTest
     {
         var anonymous = Endpoints()
             .Where(endpoint => endpoint.Metadata.GetMetadata<IAllowAnonymous>() is not null)
-            .Select(Describe)
+            .SelectMany(DescribeMethods)
             .Order()
             .ToList();
 
@@ -173,14 +173,13 @@ public partial class PlatformQualityTests : AccessTest
 
         foreach (var endpoint in protectedEndpoints)
         {
-            var method = endpoint.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods.First();
-            var path = "/" + RouteParameter().Replace(endpoint.RoutePattern.RawText!, "1");
-            using var request = new HttpRequestMessage(new HttpMethod(method), new Uri(path, UriKind.Relative));
-            using var response = await client.SendAsync(request, Token);
-
-            if (response.StatusCode != HttpStatusCode.Unauthorized)
+            foreach (var method in endpoint.Metadata.GetMetadata<HttpMethodMetadata>()!.HttpMethods)
+            foreach (var path in ProbePaths(endpoint))
             {
-                answered.Add($"{method} {path}: {(int)response.StatusCode}");
+                using var request = new HttpRequestMessage(new HttpMethod(method), new Uri(path, UriKind.Relative));
+                using var response = await client.SendAsync(request, Token);
+                if (response.StatusCode != HttpStatusCode.Unauthorized)
+                    answered.Add($"{method} {path}: {(int)response.StatusCode}");
             }
         }
 
