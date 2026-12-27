@@ -119,6 +119,19 @@ $b = New-Object byte[] 48
   encryption-key rotation separately to avoid losing access to encrypted data.
 - B2 reviews provider startup validation and the operational rotation procedure.
 
+## Backend readiness F5 - upload boundaries
+
+- Image preflight enforces existing per-purpose byte limits, dimensions up
+  to 4096 x 4096 and 16,777,216 pixels. PNG uses chunk CRCs and bounded
+  scanline inflation; JPEG checks frame/scan boundaries; supplier WebP is
+  restricted to static images. This is container preflight, not a proof of
+  decoder correctness. Keep native dependencies patched and resource limits
+  enforced at the hosting level. Existing malformed stored logos may need
+  replacement; no stored rows are rewritten. Payment evidence remains private.
+- Excel upload remains 5 MiB compressed, with at most 4096 ZIP entries, 64 MiB
+  per expanded entry and 128 MiB total expanded data before ClosedXML loads it.
+  Workbooks exceeding these limits are rejected; split large workbooks.
+
 ## Backend readiness F4 - outbound destinations
 
 - For each enabled gateway, configure its exact public DNS hostname separately:

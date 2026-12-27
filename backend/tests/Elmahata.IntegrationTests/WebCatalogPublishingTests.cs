@@ -27,7 +27,7 @@ public sealed partial class WebCatalogPublishingTests(ApiFactory factory) : Acce
     private const string AdminProducts = "/api/v1/web-admin/products";
     private const string PublicProducts = "/api/v1/store/products";
     private const string PublicSuggestions = "/api/v1/store/suggestions";
-    private const string Png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/lK3Z1wAAAABJRU5ErkJggg==";
+    private const string Png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGOwCUgBAAG8APHU9lxzAAAAAElFTkSuQmCC";
 
     [Fact]
     public async Task Purchased_product_requires_explicit_publication_and_only_sellable_stock_counts()

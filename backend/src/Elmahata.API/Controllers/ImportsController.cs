@@ -55,6 +55,7 @@ public sealed class ImportsController : ApiControllerBase
     [HttpPost("preview")]
     [HasPermission("Imports.Run")]
     [Idempotent]
+    [RequestSizeLimit(8 * 1024 * 1024 + 65536)]
     [RequestFormLimits(MultipartBodyLengthLimit = 8 * 1024 * 1024)]
     public async Task<ActionResult<ImportBatchDetails>> Preview(
         IFormFile? file,

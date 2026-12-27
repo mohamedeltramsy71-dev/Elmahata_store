@@ -21,6 +21,9 @@ internal sealed class ClosedXmlProductSheetReader : IProductSheetReader
                 $"حجم الملف أكبر من {ImportLimits.MaxFileBytes / (1024 * 1024)} ميجا.");
         }
 
+        if (!WorkbookArchiveBoundary.Accept(bytes))
+            return SheetReadResult.Failed("file_not_excel", "\u0645\u0644\u0641 Excel \u063a\u064a\u0631 \u0635\u0627\u0644\u062d \u0623\u0648 \u062a\u062c\u0627\u0648\u0632 \u062d\u062f\u0648\u062f \u0627\u0644\u062d\u062c\u0645 \u0627\u0644\u0645\u0633\u0645\u0648\u062d \u0628\u0647\u0627 \u0628\u0639\u062f \u0641\u0643 \u0627\u0644\u0636\u063a\u0637.");
+
         var workbook = TryOpen(bytes);
 
         if (workbook is null)

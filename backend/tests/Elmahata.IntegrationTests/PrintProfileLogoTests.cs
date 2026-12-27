@@ -13,8 +13,8 @@ namespace Elmahata.IntegrationTests;
 [Collection(DatabaseTestGroup.Name)]
 public class PrintProfileLogoTests : PrintProfileTestBase
 {
-    private static readonly byte[] PngHead = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
-    private static readonly byte[] JpegHead = [0xFF, 0xD8, 0xFF, 0xE0];
+    private static readonly byte[] PngHead = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGOwCUgBAAG8APHU9lxzAAAAAElFTkSuQmCC");
+    private static readonly byte[] JpegHead = Convert.FromBase64String("/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/2wBDAQkJCQwLDBgNDRgyIRwhMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjIyMjL/wAARCAABAAEDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwDi6KKK7DkP/9k=");
 
     public PrintProfileLogoTests(ApiFactory factory)
         : base(factory)
@@ -68,7 +68,7 @@ public class PrintProfileLogoTests : PrintProfileTestBase
         record.EntityId.ShouldBe(Text(id));
         var values = record.NewValues.ShouldNotBeNull();
         values.ShouldContain("image/png");
-        values.ShouldContain("\"sizeBytes\":500");
+        values.ShouldContain($"\"sizeBytes\":{picture.Length}");
         values.ShouldNotContain(Convert.ToBase64String(picture));
         (await details.Content.ReadAsStringAsync(Token)).ShouldNotContain(Convert.ToBase64String(picture));
         foreach (var other in await RecordsAsync(ActivityActions.PrintProfileCreated))
@@ -222,10 +222,27 @@ public class PrintProfileLogoTests : PrintProfileTestBase
 
     private static byte[] Picture(byte[] head, int length)
     {
-        var content = new byte[length];
-        head.CopyTo(content, 0);
-
-        return content;
+        if (!ReferenceEquals(head, PngHead))
+            return ReferenceEquals(head, JpegHead) ? head.ToArray() : head.Concat(new byte[Math.Max(0, length - head.Length)]).ToArray();
+        if (length < head.Length + 20) return head.ToArray();
+        // Pad with a legitimate ancillary text chunk before IEND, preserving exact size tests.
+        int payload = length - head.Length - 12;
+        var result = new byte[length];
+        int index = head.Length - 12;
+        head.AsSpan(0, index).CopyTo(result);
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(result.AsSpan(index), payload);
+        "tEXt"u8.CopyTo(result.AsSpan(index + 4));
+        "Comment"u8.CopyTo(result.AsSpan(index + 8));
+        result.AsSpan(index + 16, payload - 8).Fill((byte)'x');
+        uint crc = uint.MaxValue;
+        foreach (byte value in result.AsSpan(index + 4, payload + 4))
+        {
+            crc ^= value;
+            for (int bit = 0; bit < 8; bit++) crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xedb88320U : crc >> 1;
+        }
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(result.AsSpan(index + 8 + payload), ~crc);
+        head.AsSpan(index).CopyTo(result.AsSpan(length - 12));
+        return result;
     }
 
     private static Task<HttpResponseMessage> UploadAsync(
