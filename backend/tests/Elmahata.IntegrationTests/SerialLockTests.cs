@@ -23,6 +23,16 @@ public class SerialLockTests : DatabaseTest
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
     [Fact]
+    public async Task Serial_lock_treats_quote_and_wildcard_characters_as_literal_values()
+    {
+        await using var session = await Session.StartAsync(this);
+        var before = await session.Context.ProductUnits.CountAsync(Token);
+        // The low-level SQL boundary accepts a literal independently of API validation.
+        await Should.NotThrowAsync(() => session.Lock.LockAsync(["F2'quote%_"], Token));
+        (await session.Context.ProductUnits.CountAsync(Token)).ShouldBe(before);
+    }
+
+    [Fact]
     public async Task Locking_needs_a_transaction()
     {
         await using var scope = CreateScope();
