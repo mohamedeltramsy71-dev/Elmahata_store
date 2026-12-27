@@ -31,12 +31,13 @@ public class JwtTokenServiceTests
         var jwt = new JsonWebTokenHandler().ReadJsonWebToken(Create(BranchUser()).Value);
 
         jwt.GetClaim(TokenClaims.UserId).Value.ShouldBe("7");
+        jwt.GetClaim(TokenClaims.SessionId).Value.ShouldBe("123");
         jwt.GetClaim(TokenClaims.UserName).Value.ShouldBe("cashier");
         jwt.GetClaim(TokenClaims.UserType).Value.ShouldBe("DesktopStaff");
         jwt.GetClaim(TokenClaims.BranchId).Value.ShouldBe("3");
 
         string[] expected =
-            ["sub", "name", "user_type", "branch_id", "iss", "aud", "iat", "nbf", "exp"];
+            ["sub", "sid", "name", "user_type", "branch_id", "iss", "aud", "iat", "nbf", "exp"];
         jwt.Claims.Select(claim => claim.Type).ToArray().ShouldBe(expected, ignoreOrder: true);
     }
 
@@ -71,6 +72,13 @@ public class JwtTokenServiceTests
         result.IsValid.ShouldBeFalse();
     }
 
+    [Fact]
+    public void Invalid_session_id_cannot_be_signed()
+    {
+        var service = new JwtTokenService(Options.Create(_settings), new FakeClock(Now));
+        Should.Throw<ArgumentOutOfRangeException>(() => service.CreateAccessToken(BranchUser(), 0));
+    }
+
     private static string NewKey() => Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N");
 
     private static User BranchUser() => new()
@@ -82,7 +90,7 @@ public class JwtTokenServiceTests
     };
 
     private Elmahata.Application.Abstractions.AccessToken Create(User user) =>
-        new JwtTokenService(Options.Create(_settings), new FakeClock(Now)).CreateAccessToken(user);
+        new JwtTokenService(Options.Create(_settings), new FakeClock(Now)).CreateAccessToken(user, 123);
 
     private Task<TokenValidationResult> ValidateAsync(string token, string key) =>
         new JsonWebTokenHandler().ValidateTokenAsync(

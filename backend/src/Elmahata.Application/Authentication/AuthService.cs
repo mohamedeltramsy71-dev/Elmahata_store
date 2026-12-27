@@ -100,9 +100,10 @@ public sealed class AuthService
         }
 
         user.RegisterSuccessfulLogin(now);
-        var (_, tokens) = StartSession(user, client, now);
+        var (session, refreshToken) = StartSession(user, client, now);
         Record(ActivityActions.UserSignedIn, user, ActivityActor.Of(user));
         await _context.SaveChangesAsync(cancellationToken);
+        var tokens = CreateSessionTokens(user, session, refreshToken);
         await transaction.CommitAsync(cancellationToken);
 
         return Result<AuthTokens>.Success(tokens);
@@ -149,13 +150,14 @@ public sealed class AuthService
         }
 
         var device = client with { DeviceName = client.DeviceName ?? session.DeviceName };
-        var (replacement, tokens) = StartSession(user, device, now);
+        var (replacement, newRefreshToken) = StartSession(user, device, now);
 
-        // The first save gives the new token its id.
+        // The first save gives the new session its id.
         await _context.SaveChangesAsync(cancellationToken);
         session.Revoke(now);
         session.ReplacedByTokenId = replacement.Id;
         await _context.SaveChangesAsync(cancellationToken);
+        var tokens = CreateSessionTokens(user, replacement, newRefreshToken);
         await transaction.CommitAsync(cancellationToken);
 
         return Result<AuthTokens>.Success(tokens);
@@ -246,9 +248,10 @@ public sealed class AuthService
         user.MustChangePassword = false;
         user.RegisterSuccessfulLogin(now);
         await RevokeAllSessionsAsync(user.Id, now, cancellationToken);
-        var (_, tokens) = StartSession(user, client, now);
+        var (session, refreshToken) = StartSession(user, client, now);
         Record(ActivityActions.UserPasswordChanged, user, ActivityActor.Of(user));
         await _context.SaveChangesAsync(cancellationToken);
+        var tokens = CreateSessionTokens(user, session, refreshToken);
         await transaction.CommitAsync(cancellationToken);
 
         return Result<AuthTokens>.Success(tokens);
@@ -305,7 +308,7 @@ public sealed class AuthService
             ? _unknownUserPassword.Verify(password)
             : _passwordHasher.Verify(password, user.PasswordHash);
 
-    private (RefreshToken Session, AuthTokens Tokens) StartSession(User user, ClientInfo client, DateTime now)
+    private (RefreshToken Session, string RefreshToken) StartSession(User user, ClientInfo client, DateTime now)
     {
         var refreshToken = _refreshTokens.Create();
         var session = new RefreshToken
@@ -318,8 +321,13 @@ public sealed class AuthService
             DeviceName = Truncate(client.DeviceName, MaxDeviceNameLength),
         };
         _context.RefreshTokens.Add(session);
+        return (session, refreshToken);
+    }
 
-        var accessToken = _tokenService.CreateAccessToken(user);
+    // Only issue an access token once the new session has its persistent id.
+    private AuthTokens CreateSessionTokens(User user, RefreshToken session, string refreshToken)
+    {
+        var accessToken = _tokenService.CreateAccessToken(user, session.Id);
         var authUser = new AuthUser(
             user.Id,
             user.FullName,
@@ -328,14 +336,12 @@ public sealed class AuthService
             user.BranchId,
             user.MustChangePassword);
 
-        return (
-            session,
-            new AuthTokens(
-                accessToken.Value,
-                accessToken.ExpiresAtUtc,
-                refreshToken,
-                session.ExpiresAtUtc,
-                authUser));
+        return new AuthTokens(
+            accessToken.Value,
+            accessToken.ExpiresAtUtc,
+            refreshToken,
+            session.ExpiresAtUtc,
+            authUser);
     }
 
     private async Task RevokeAllSessionsAsync(int userId, DateTime now, CancellationToken cancellationToken)

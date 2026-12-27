@@ -314,8 +314,8 @@ public sealed partial class WebCatalogPublishingTests(ApiFactory factory) : Acce
     private async Task UseTokenAsync(HttpClient client, User user)
     {
         await using var scope = CreateScope();
-        var tokens = scope.ServiceProvider.GetRequiredService<ITokenService>();
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", tokens.CreateAccessToken(user).Value);
+        var staffToken = StaffTestSession.Issue(scope.ServiceProvider, user);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", staffToken.Value);
     }
 
     private static async Task<WebCategoryDetails> CreateCategoryAsync(HttpClient client, string slug, long? parent = null)

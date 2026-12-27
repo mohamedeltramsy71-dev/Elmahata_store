@@ -290,6 +290,69 @@ public class AuthEndpointsTests : AccessTest
         (await BodyAsync(response)).GetProperty("refreshToken").ValueKind.ShouldBe(JsonValueKind.Null);
     }
 
+    [Fact]
+    public async Task Logout_revokes_access_immediately_but_keeps_another_device()
+    {
+        var user = await AddCashierAsync();
+        using var client = CreateClient();
+        using var firstLogin = await LoginAsync(client, user, _password);
+        using var secondLogin = await LoginAsync(client, user, _password);
+        var first = await BodyAsync(firstLogin);
+        var second = await BodyAsync(secondLogin);
+        var access = Text(first, "accessToken");
+        using var before = await GetAsync(client, Me, access);
+        before.StatusCode.ShouldBe(HttpStatusCode.OK);
+        using var logout = await PostAsync(client, Logout, new { refreshToken = Text(first, "refreshToken") });
+        logout.StatusCode.ShouldBe(HttpStatusCode.NoContent);
+        using var revoked = await GetAsync(client, Me, access);
+        using var other = await GetAsync(client, Me, Text(second, "accessToken"));
+        revoked.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        other.StatusCode.ShouldBe(HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task Rotation_revokes_old_access_and_reuse_revokes_every_device()
+    {
+        var user = await AddCashierAsync();
+        using var client = CreateClient();
+        using var firstLogin = await LoginAsync(client, user, _password);
+        using var secondLogin = await LoginAsync(client, user, _password);
+        var first = await BodyAsync(firstLogin);
+        var second = await BodyAsync(secondLogin);
+        var refreshToken = Text(first, "refreshToken");
+        using var rotated = await PostAsync(client, Refresh, new { refreshToken });
+        rotated.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var replacement = await BodyAsync(rotated);
+        using var oldAccess = await GetAsync(client, Me, Text(first, "accessToken"));
+        using var newAccess = await GetAsync(client, Me, Text(replacement, "accessToken"));
+        oldAccess.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        newAccess.StatusCode.ShouldBe(HttpStatusCode.OK);
+        using var reused = await PostAsync(client, Refresh, new { refreshToken });
+        reused.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        using var revokedReplacement = await GetAsync(client, Me, Text(replacement, "accessToken"));
+        using var revokedOther = await GetAsync(client, Me, Text(second, "accessToken"));
+        revokedReplacement.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        revokedOther.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task Changing_password_revokes_old_access_on_every_device()
+    {
+        var user = await AddCashierAsync();
+        using var client = CreateClient();
+        var first = await AccessTokenOfNewSessionAsync(client, user);
+        var second = await AccessTokenOfNewSessionAsync(client, user);
+        using var changed = await PostAsync(client, ChangePassword,
+            new { currentPassword = _password, newPassword = _newPassword }, accessToken: first);
+        changed.StatusCode.ShouldBe(HttpStatusCode.OK);
+        using var oldFirst = await GetAsync(client, Me, first);
+        using var oldSecond = await GetAsync(client, Me, second);
+        using var renewed = await GetAsync(client, Me, Text(await BodyAsync(changed), "accessToken"));
+        oldFirst.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        oldSecond.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        renewed.StatusCode.ShouldBe(HttpStatusCode.OK);
+    }
+
     private static async Task<HttpResponseMessage> PostAsync(
         HttpClient client,
         string path,

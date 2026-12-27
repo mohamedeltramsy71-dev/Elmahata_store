@@ -316,7 +316,7 @@ public class BranchTests : AccessTest
 
     private HttpClient ClientOf(User user)
     {
-        var token = Factory.Services.GetRequiredService<ITokenService>().CreateAccessToken(user);
+        var token = StaffTestSession.Issue(Factory.Services, user);
         var client = Factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token.Value);
 

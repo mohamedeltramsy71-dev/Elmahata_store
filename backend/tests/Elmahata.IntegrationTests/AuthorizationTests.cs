@@ -123,7 +123,7 @@ public class AuthorizationTests : AccessTest
         var cashier = await AddStaffAsync(UserType.DesktopStaff, isCashier: true);
         var otherKey = new JwtSettings { SigningKey = Guid.NewGuid().ToString("N") + Guid.NewGuid().ToString("N") };
         var forger = new JwtTokenService(Options.Create(otherKey), Factory.Clock);
-        using var client = ClientWith(forger.CreateAccessToken(cashier));
+        using var client = ClientWith(forger.CreateAccessToken(cashier, StaffTestSession.Create(Factory.Services, cashier)));
 
         (await StatusAsync(client, Sell)).ShouldBe(HttpStatusCode.Unauthorized);
     }
@@ -137,6 +137,9 @@ public class AuthorizationTests : AccessTest
         var now = Factory.Clock.UtcNow;
         var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(settings.SigningKey));
         var handler = new JsonWebTokenHandler { SetDefaultTimesOnTokenCreation = false };
+        var sessionId = StaffTestSession.Create(Factory.Services, cashier);
+        var otherStaff = await AddStaffAsync(UserType.DesktopStaff);
+        var otherSessionId = StaffTestSession.Create(Factory.Services, otherStaff);
         SecurityTokenDescriptor CreateDescriptor() => new()
         {
             TokenType = "JWT",
@@ -149,6 +152,7 @@ public class AuthorizationTests : AccessTest
             Claims = new Dictionary<string, object>
             {
                 [TokenClaims.UserId] = cashier.Id.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                [TokenClaims.SessionId] = sessionId.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 [TokenClaims.UserName] = cashier.UserName,
                 [TokenClaims.UserType] = nameof(UserType.DesktopStaff),
             },
@@ -169,6 +173,10 @@ public class AuthorizationTests : AccessTest
             token => { token.NotBefore = now.AddMinutes(1); token.Expires = now.AddMinutes(31); },
             token => token.Expires = now.AddMinutes(60),
             token => token.Claims.Remove(TokenClaims.UserName),
+            token => token.Claims.Remove(TokenClaims.SessionId),
+            token => token.Claims[TokenClaims.SessionId] = 0,
+            token => token.Claims[TokenClaims.SessionId] = long.MaxValue,
+            token => token.Claims[TokenClaims.SessionId] = otherSessionId,
             token => token.Claims[TokenClaims.UserType] = "unknown",
             token => token.Claims[TokenClaims.BranchId] = -1,
         ];
@@ -215,7 +223,7 @@ public class AuthorizationTests : AccessTest
     }
 
     private HttpClient ClientFor(User user) =>
-        ClientWith(Factory.Services.GetRequiredService<ITokenService>().CreateAccessToken(user));
+        ClientWith(StaffTestSession.Issue(Factory.Services, user));
 
     private HttpClient ClientWith(AccessToken token)
     {

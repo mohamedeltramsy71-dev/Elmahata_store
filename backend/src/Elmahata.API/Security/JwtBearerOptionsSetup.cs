@@ -1,4 +1,6 @@
 using System.Text;
+using System.Globalization;
+using Microsoft.EntityFrameworkCore;
 using Elmahata.Domain.Identity;
 using Elmahata.Application.Abstractions;
 using Elmahata.Application.Authorization;
@@ -63,16 +65,19 @@ internal sealed class JwtBearerOptionsSetup : IConfigureNamedOptions<JwtBearerOp
             NameClaimType = TokenClaims.UserName,
             LifetimeValidator = IsWithinLifetime,
         };
-        options.Events = new JwtBearerEvents { OnTokenValidated = RejectInactiveUserAsync };
+        options.Events = new JwtBearerEvents { OnTokenValidated = ValidateStaffSessionAsync };
     }
 
-    // A valid token is not enough: a disabled user is refused immediately.
-    private static async Task RejectInactiveUserAsync(TokenValidatedContext context)
+    // A valid signature is not enough: the exact staff session must still be active.
+    private async Task ValidateStaffSessionAsync(TokenValidatedContext context)
     {
         var principal = context.Principal;
         if (principal is null ||
             principal.FindAll(TokenClaims.UserId).Count() != 1 ||
-            principal.GetUserId() is not > 0 ||
+            principal.GetUserId() is not int userId || userId <= 0 ||
+            principal.FindAll(TokenClaims.SessionId).Count() != 1 ||
+            !long.TryParse(principal.FindFirst(TokenClaims.SessionId)?.Value,
+                NumberStyles.None, CultureInfo.InvariantCulture, out var sessionId) || sessionId <= 0 ||
             principal.FindAll(TokenClaims.UserName).Count() != 1 ||
             string.IsNullOrWhiteSpace(principal.FindFirst(TokenClaims.UserName)?.Value) ||
             principal.FindAll(TokenClaims.UserType).Count() != 1 ||
@@ -86,10 +91,22 @@ internal sealed class JwtBearerOptionsSetup : IConfigureNamedOptions<JwtBearerOp
             return;
         }
 
-        var permissions = context.HttpContext.RequestServices.GetRequiredService<PermissionService>();
-        var access = context.Principal?.GetUserId() is int userId
-            ? await permissions.GetAccessAsync(userId, context.HttpContext.RequestAborted)
-            : null;
+        var services = context.HttpContext.RequestServices;
+        var cancellationToken = context.HttpContext.RequestAborted;
+        var now = _clock.UtcNow;
+        var db = services.GetRequiredService<IAppDbContext>();
+        var activeSession = await db.RefreshTokens.AsNoTracking().AnyAsync(session =>
+            session.Id == sessionId && session.UserId == userId && session.CustomerAccountId == null &&
+            session.RevokedAtUtc == null && session.ReplacedByTokenId == null &&
+            session.ExpiresAtUtc > now, cancellationToken);
+        if (!activeSession)
+        {
+            context.Fail("The staff session is not active.");
+            return;
+        }
+
+        var permissions = services.GetRequiredService<PermissionService>();
+        var access = await permissions.GetAccessAsync(userId, cancellationToken);
 
         if (access is not { IsActive: true })
         {
