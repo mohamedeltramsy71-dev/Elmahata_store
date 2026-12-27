@@ -171,6 +171,11 @@ app.UseForwardedHeaders();
 // The request is logged outside the error handling, so the entry has the final status.
 app.UseCorrelationId();
 app.UseRequestLogging();
+// Capture HSTS before the exception handler can clear response headers.
+if (!app.Environment.IsDevelopment())
+{
+    app.UseHsts();
+}
 app.UseSecurityHeaders();
 
 // Every failure further down is answered in the same shape.
@@ -183,8 +188,23 @@ if (app.Environment.IsDevelopment())
 }
 else
 {
-    app.UseHsts();
     app.UseHttpsRedirection();
+    // Redirection can pass through when no HTTPS port can be discovered. The
+    // deployed API must never run a controller over that insecure connection.
+    // The in-process integration host intentionally permits synthetic HTTP.
+    if (!app.Environment.IsEnvironment("Testing"))
+    {
+        app.Use(async (context, next) =>
+        {
+            if (!context.Request.IsHttps)
+            {
+                await ApiProblem.WriteAsync(context, StatusCodes.Status400BadRequest,
+                    "https_required", "HTTPS is required.");
+                return;
+            }
+            await next(context);
+        });
+    }
 }
 
 // Before the checks below, so a browser can read their answers and its preflight passes.

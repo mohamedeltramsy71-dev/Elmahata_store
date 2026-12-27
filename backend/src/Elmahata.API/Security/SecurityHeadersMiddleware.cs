@@ -21,6 +21,9 @@ internal sealed class SecurityHeadersMiddleware
             ApiDocumentationRegistration.PathPrefix,
             StringComparison.OrdinalIgnoreCase);
 
+        // Preserve the native HSTS policy (including its host exclusions) when an
+        // exception handler clears headers. Never synthesize HSTS for HTTP.
+        var hsts = context.Response.Headers.StrictTransportSecurity;
         // Added when the response starts, because handling an exception clears the headers.
         context.Response.OnStarting(() =>
         {
@@ -28,6 +31,10 @@ internal sealed class SecurityHeadersMiddleware
             headers.XContentTypeOptions = "nosniff";
             headers.XFrameOptions = "DENY";
             headers["Referrer-Policy"] = "no-referrer";
+            if (context.Request.IsHttps && !Microsoft.Extensions.Primitives.StringValues.IsNullOrEmpty(hsts))
+            {
+                headers.StrictTransportSecurity = hsts;
+            }
 
             if (!isDocumentation)
             {
