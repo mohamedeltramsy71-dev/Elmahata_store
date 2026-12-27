@@ -131,14 +131,21 @@ builder.Services.AddScoped<WebReviews>();
 builder.Services.AddScoped<WebContent>();
 builder.Services.AddScoped<WebContact>();
 builder.Services.AddHttpClient<IWebContactDelivery, WebContactDelivery>(client => client.Timeout = TimeSpan.FromSeconds(20))
-    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
+    .ConfigurePrimaryHttpMessageHandler(OutboundNetworkPolicy.CreateHandler)
     .RedactLoggedHeaders(_ => true);
 builder.Services.AddScoped<WebOrderPayments>();
 builder.Services.AddScoped<IWebProofImageSanitizer, Elmahata.Infrastructure.Exports.WebProofImageSanitizer>();
+builder.Services.AddHttpClient("GoogleIdentityMetadata", client =>
+    {
+        client.Timeout = TimeSpan.FromSeconds(10);
+        client.MaxResponseContentBufferSize = GoogleMetadataRetriever.MaxDocumentBytes;
+    })
+    .ConfigurePrimaryHttpMessageHandler(OutboundNetworkPolicy.CreateHandler)
+    .RedactLoggedHeaders(_ => true);
 builder.Services.AddSingleton<ICustomerGoogleVerifier, GoogleCustomerVerifier>();
 builder.Services.AddHttpClient<ICustomerProofDelivery, CustomerProofDelivery>(client =>
     client.Timeout = TimeSpan.FromSeconds(10))
-    .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
+    .ConfigurePrimaryHttpMessageHandler(OutboundNetworkPolicy.CreateHandler)
     .RedactLoggedHeaders(_ => true);
 builder.Services.AddScoped<PromotionReportReader>();
 builder.Services.AddShiftManagement();

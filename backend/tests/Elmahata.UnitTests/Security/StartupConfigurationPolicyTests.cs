@@ -19,7 +19,7 @@ public class StartupConfigurationPolicyTests
     {
         foreach (var credential in new string?[] { null, "fixture.value-123" })
         {
-            var config = Config((Section + ":Endpoint", "https://gateway.example.test/send"), (Section + ":BearerToken", credential));
+            var config = Config((Section + ":Endpoint", "https://gateway.example.test/send"), (Section + ":AllowedHost", "gateway.example.test"), (Section + ":BearerToken", credential));
             StartupConfigurationPolicy.GetErrors(config).ShouldBeEmpty();
             StartupConfigurationPolicy.TryGetDeliveryConfiguration(config.GetSection(Section), out var endpoint, out var actual).ShouldBeTrue();
             endpoint.Host.ShouldBe("gateway.example.test");
@@ -33,7 +33,7 @@ public class StartupConfigurationPolicyTests
         foreach (var section in new[] { Section, "WebCustomerProof:Phone", "WebContactDelivery" })
         foreach (var value in new[] { "http://gateway.example.test/send", "/send", "https://user:fixture@gateway.example.test/", "https://gateway.example.test/?fixture=1", "https://gateway.example.test/#fragment", " https://gateway.example.test/", "https://gateway.example.test/with space" })
         {
-            var config = Config((section + ":Endpoint", value));
+            var config = Config((section + ":Endpoint", value), (section + ":AllowedHost", "gateway.example.test"));
             StartupConfigurationPolicy.GetErrors(config).Single().ShouldContain(section + ":Endpoint");
             StartupConfigurationPolicy.TryGetDeliveryConfiguration(config.GetSection(section), out _, out _).ShouldBeFalse();
         }
@@ -53,7 +53,7 @@ public class StartupConfigurationPolicyTests
     {
         foreach (var value in new[] { "fixture has spaces", "fixture\r\nsecond-line", " ", "fixture:invalid" })
         {
-            var config = Config((Section + ":Endpoint", "https://gateway.example.test/send"), (Section + ":BearerToken", value));
+            var config = Config((Section + ":Endpoint", "https://gateway.example.test/send"), (Section + ":AllowedHost", "gateway.example.test"), (Section + ":BearerToken", value));
             var error = StartupConfigurationPolicy.GetErrors(config).Single();
             error.ShouldContain(Section + ":BearerToken");
             error.ShouldNotContain("fixture");
@@ -83,7 +83,7 @@ public class StartupConfigurationPolicyTests
     [Fact]
     public void Invalid_configuration_after_reload_does_not_return_a_credential()
     {
-        var config = Config((Section + ":Endpoint", "https://gateway.example.test/send"), (Section + ":BearerToken", "fixture-value"));
+        var config = Config((Section + ":Endpoint", "https://gateway.example.test/send"), (Section + ":AllowedHost", "gateway.example.test"), (Section + ":BearerToken", "fixture-value"));
         StartupConfigurationPolicy.TryGetDeliveryConfiguration(config.GetSection(Section), out _, out _).ShouldBeTrue();
         config[Section + ":Endpoint"] = "http://gateway.example.test/send";
         StartupConfigurationPolicy.TryGetDeliveryConfiguration(config.GetSection(Section), out _, out var credential).ShouldBeFalse();

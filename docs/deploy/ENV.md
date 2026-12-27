@@ -119,6 +119,26 @@ $b = New-Object byte[] 48
   encryption-key rotation separately to avoid losing access to encrypted data.
 - B2 reviews provider startup validation and the operational rotation procedure.
 
+## Backend readiness F4 - outbound destinations
+
+- For each enabled gateway, configure its exact public DNS hostname separately:
+  WebCustomerProof__Email__AllowedHost, WebCustomerProof__Phone__AllowedHost,
+  WebContactDelivery__AllowedHost. Use the hostname alone (no scheme, wildcard,
+  port or path). The Endpoint must match it, use HTTPS port 443, and retain the
+  B2 URL restrictions. To disable a gateway, clear Endpoint, BearerToken and
+  AllowedHost. Do not add internal gateway exceptions; staging must validate
+  the approved public destination and the provider contract.
+- Direct outbound connections reject private, special and mixed DNS answers and
+  connect to the validated IP while preserving TLS hostname verification.
+  No redirects, cookies or automatic forward proxies. Deploy an egress firewall
+  as defense in depth; local DNS, routing and cloud-specific destinations must
+  be verified in the actual hosting environment. A proxy-only host requires an
+  explicitly reviewed egress design, not a bypass of these checks.
+- Gateway responses use headers-only completion; no response body is read.
+  Google identity metadata and JWKS are confined to the two fixed HTTPS
+  documents, with a 10-second timeout and a 1 MiB response buffer limit.
+  Confirm Google's current discovery contract in protected staging before use.
+
 ## Backend readiness B2 - startup validation and rotation
 
 - Startup checks effective JWT and PII key settings before seeding, and validates
