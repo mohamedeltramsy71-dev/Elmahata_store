@@ -104,11 +104,17 @@ public sealed class WebCustomerTests(ApiFactory factory) : AccessTest(factory)
         (await client.DeleteAsync($"{route}/{item.Id}", Token)).StatusCode.ShouldBe(HttpStatusCode.NotFound);
         (await client.PutAsJsonAsync($"{route}/{item.Id}", new WebAddressRequest
             {
-                Label = request.Label, RecipientName = request.RecipientName, Phone = request.Phone,
+                Label = "Attempted overwrite", RecipientName = request.RecipientName, Phone = request.Phone,
                 WhatsApp = request.WhatsApp, GovernorateId = request.GovernorateId, City = request.City,
-                Address = request.Address, IsDefault = request.IsDefault, RowVersion = item.RowVersion,
+                Address = "Foreign overwrite", IsDefault = request.IsDefault, RowVersion = item.RowVersion,
             }, Token))
             .StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", first.AccessToken);
+        var stillOwned = (await client.GetFromJsonAsync<WebAddressDetails[]>(route, Token))!.ShouldHaveSingleItem();
+        stillOwned.Id.ShouldBe(item.Id);
+        stillOwned.Label.ShouldBe(item.Label);
+        stillOwned.Address.ShouldBe(item.Address);
+        stillOwned.RowVersion.ShouldBe(item.RowVersion);
     }
 
     [Fact]

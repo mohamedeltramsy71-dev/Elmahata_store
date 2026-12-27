@@ -48,6 +48,14 @@ public sealed class PermissionMutationTests(ApiFactory factory) : AccessTest(fac
         await SeedAsync();
         using var owner = Client(await ReadyOwnerAsync());
         var staff = await AddStaffAsync(UserType.DesktopStaff);
+        await using (var scope = CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            var stored = await db.Users.SingleAsync(row => row.Id == staff.Id, Token);
+            stored.BranchId = await db.Branches.Where(row => row.IsMain).Select(row => row.Id).SingleAsync(Token);
+            await db.SaveChangesAsync(Token);
+            staff.BranchId = stored.BranchId;
+        }
         using var client = Client(staff);
         var cashier = await RoleIdAsync(SystemRoles.Cashier, PermissionScope.Desktop);
 

@@ -127,7 +127,7 @@ public sealed class UserService
 
     /// <summary>
     /// Changes the details, branch and roles of a user. The user name and type stay as they are.
-    /// A new branch applies once the user's access token is renewed.
+    /// An access token with the previous branch is rejected; refresh issues the current branch.
     /// </summary>
     public async Task<Result<UserDetails>> UpdateAsync(
         int id,

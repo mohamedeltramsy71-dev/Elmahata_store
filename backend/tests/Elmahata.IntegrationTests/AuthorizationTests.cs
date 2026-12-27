@@ -178,7 +178,10 @@ public class AuthorizationTests : AccessTest
             token => token.Claims[TokenClaims.SessionId] = long.MaxValue,
             token => token.Claims[TokenClaims.SessionId] = otherSessionId,
             token => token.Claims[TokenClaims.UserType] = "unknown",
+            token => token.Claims[TokenClaims.UserType] = nameof(UserType.Owner),
+            token => token.Claims[TokenClaims.UserType] = nameof(UserType.WebStaff),
             token => token.Claims[TokenClaims.BranchId] = -1,
+            token => token.Claims[TokenClaims.BranchId] = 123,
         ];
         foreach (var modify in invalid)
         {
