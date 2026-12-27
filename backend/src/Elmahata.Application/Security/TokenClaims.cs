@@ -4,6 +4,7 @@ namespace Elmahata.Application.Security;
 public static class TokenClaims
 {
     public const string UserId = "sub";
+    public const string SessionId = "sid";
     public const string UserName = "name";
     public const string UserType = "user_type";
     public const string BranchId = "branch_id";

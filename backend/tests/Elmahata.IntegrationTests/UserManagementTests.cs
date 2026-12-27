@@ -377,6 +377,10 @@ public class UserManagementTests : AccessTest
 
         using var deactivated = await owner.PostAsync($"{address}/deactivate", null, Token);
         using var activated = await owner.PostAsync($"{address}/activate", null, Token);
+        using var previousClient = Factory.CreateClient();
+        previousClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", session.AccessToken);
+        using var previousAccess = await previousClient.GetAsync(Me, Token);
+        previousAccess.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
         using var refreshed = await RefreshAsync(client, session.RefreshToken);
         using var signIn = await LoginAsync(client, staff.UserName, _password);
 
@@ -416,6 +420,10 @@ public class UserManagementTests : AccessTest
         }
 
         using var reset = await owner.PostAsync($"{Users}/{Text(staff.Id)}/reset-password", null, Token);
+        using var previousClient = Factory.CreateClient();
+        previousClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", session.AccessToken);
+        using var previousAccess = await previousClient.GetAsync(Me, Token);
+        previousAccess.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
 
         reset.StatusCode.ShouldBe(HttpStatusCode.OK);
         var password = (await BodyAsync(reset)).GetProperty("temporaryPassword").GetString()
@@ -677,7 +685,7 @@ public class UserManagementTests : AccessTest
 
     private HttpClient ClientOf(User user)
     {
-        var token = Factory.Services.GetRequiredService<ITokenService>().CreateAccessToken(user);
+        var token = StaffTestSession.Issue(Factory.Services, user);
         var client = Factory.CreateClient();
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token.Value);
 

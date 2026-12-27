@@ -143,8 +143,8 @@ public sealed class WebStoreFoundationTests(ApiFactory factory) : AccessTest(fac
     private async Task UseTokenAsync(HttpClient client, User user)
     {
         await using var scope = CreateScope();
-        var tokenService = scope.ServiceProvider.GetRequiredService<ITokenService>();
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", tokenService.CreateAccessToken(user).Value);
+        var staffToken = StaffTestSession.Issue(scope.ServiceProvider, user);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", staffToken.Value);
     }
 
     private async Task<(int Branch, int OtherBranch, int Account)> ArrangeAsync()

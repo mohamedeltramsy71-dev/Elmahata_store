@@ -86,7 +86,7 @@ public sealed class WebCustomerTests(ApiFactory factory) : AccessTest(factory)
         await using var scope = CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var governorate = await db.Governorates.Where(row => row.IsActive).Select(row => row.Id).FirstAsync(Token);
-        var staffToken = scope.ServiceProvider.GetRequiredService<ITokenService>().CreateAccessToken(owner);
+        var staffToken = StaffTestSession.Issue(scope.ServiceProvider, owner);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", staffToken.Value);
         (await client.GetAsync(route, Token)).StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", first.AccessToken);

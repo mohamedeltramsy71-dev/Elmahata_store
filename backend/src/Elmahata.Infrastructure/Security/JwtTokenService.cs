@@ -22,9 +22,10 @@ public sealed class JwtTokenService : ITokenService
         _clock = clock;
     }
 
-    public AccessToken CreateAccessToken(User user)
+    public AccessToken CreateAccessToken(User user, long sessionId)
     {
         ArgumentNullException.ThrowIfNull(user);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(sessionId);
 
         var settings = _options.Value;
         var now = _clock.UtcNow;
@@ -36,6 +37,7 @@ public sealed class JwtTokenService : ITokenService
         var claims = new Dictionary<string, object>
         {
             [TokenClaims.UserId] = user.Id.ToString(CultureInfo.InvariantCulture),
+            [TokenClaims.SessionId] = sessionId.ToString(CultureInfo.InvariantCulture),
             [TokenClaims.UserName] = user.UserName,
             [TokenClaims.UserType] = user.UserType.ToString(),
         };

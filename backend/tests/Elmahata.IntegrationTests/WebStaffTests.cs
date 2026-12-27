@@ -140,8 +140,8 @@ public sealed class WebStaffTests(ApiFactory factory) : AccessTest(factory)
     private async Task UseStaffAsync(HttpClient client, User user)
     {
         await using var scope = CreateScope();
-        var tokens = scope.ServiceProvider.GetRequiredService<ITokenService>();
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", tokens.CreateAccessToken(user).Value);
+        var staffToken = StaffTestSession.Issue(scope.ServiceProvider, user);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", staffToken.Value);
     }
 
     private static SetUserPermissionsRequest Grant(string code) => new()
