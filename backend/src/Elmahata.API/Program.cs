@@ -216,6 +216,9 @@ app.UseMiddleware<BrowserMutationOrigin>();
 app.UseClientVersionGate();
 app.UseAuthentication();
 app.UseAuthorization();
+// The early IP budget still applies. Valid account identities now share a second
+// budget across addresses and sessions, before any controller business operation.
+app.UseMiddleware<IdentityRateLimitMiddleware>();
 app.MapControllers();
 app.MapApiHealth();
 

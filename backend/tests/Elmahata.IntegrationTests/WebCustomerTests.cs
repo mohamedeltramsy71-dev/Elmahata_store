@@ -8,6 +8,9 @@ using Elmahata.Infrastructure.Persistence;
 using Elmahata.IntegrationTests.Support;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Configuration;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
 using Shouldly;
 
 namespace Elmahata.IntegrationTests;
@@ -196,6 +199,35 @@ public sealed class WebCustomerTests(ApiFactory factory) : AccessTest(factory)
         (await accounts.LoginAsync(new() { Email = Email, Password = Password }, Token)).IsSuccess.ShouldBeTrue();
         (await accounts.LoginAsync(new() { Email = Email, Password = "Replacement777" }, Token)).IsFailure.ShouldBeTrue();
         (await check.ServiceProvider.GetRequiredService<CustomerSessions>().ResolveAsync(registered.AccessToken, Token)).ShouldNotBeNull();
+    }
+
+    [Fact]
+    public async Task Customer_identity_budget_covers_required_and_optional_customer_authentication()
+    {
+        var first = await RegisterAsync(Email, Phone);
+        var second = await RegisterAsync("second@example.test", "01123456789");
+        using var host = Factory.WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureAppConfiguration(config => config.AddInMemoryCollection(
+                new Dictionary<string, string?> { ["RateLimits:IdentityPerMinute"] = "1" }));
+            builder.ConfigureTestServices(services => services.AddSingleton<IStartupFilter, RemoteAddressFilter>());
+        });
+        using var client = host.CreateClient();
+        async Task<HttpResponseMessage> Call(string token, string address, string path)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, path);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            request.Headers.Add(RemoteAddressFilter.Header, address);
+            return await client.SendAsync(request, Token);
+        }
+        const string addresses = "/api/v1/store/me/addresses";
+        using var allowed = await Call(first.AccessToken, "10.0.0.1", addresses);
+        using var blockedCart = await Call(first.AccessToken, "10.0.0.2", "/api/v1/store/cart");
+        using var other = await Call(second.AccessToken, "10.0.0.1", addresses);
+        allowed.StatusCode.ShouldBe(HttpStatusCode.OK);
+        blockedCart.StatusCode.ShouldBe(HttpStatusCode.TooManyRequests);
+        blockedCart.Headers.RetryAfter.ShouldNotBeNull();
+        other.StatusCode.ShouldBe(HttpStatusCode.OK);
     }
 
     private async Task<CustomerSession> RegisterAsync(string email, string phone)

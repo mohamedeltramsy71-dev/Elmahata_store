@@ -21,6 +21,7 @@ internal static class NetworkProtectionRegistration
         AddForwardedHeaders(services);
         AddCrossOriginRequests(services);
         AddRateLimits(services);
+        services.AddSingleton<IdentityRequestLimiter>();
 
         return services;
     }
@@ -84,7 +85,7 @@ internal static class NetworkProtectionRegistration
             .Configure<IOptions<CorsSettings>>((cors, settings) => cors.AddDefaultPolicy(policy => policy
                 .WithOrigins(settings.Value.AllowedOrigins)
                 .WithHeaders("Accept", "Authorization", "Content-Type", "Idempotency-Key",
-                    RefreshCookie.ClientTypeHeader, "X-Client-Version", CorrelationIdMiddleware.HeaderName)
+                    RefreshCookie.ClientTypeHeader, "X-Client-Version", CorrelationIdMiddleware.HeaderName, "X-Order-Grant")
                 .WithMethods("GET", "HEAD", "POST", "PUT", "DELETE")
                 // The website sends its refresh token in a cookie.
                 .AllowCredentials()
@@ -119,8 +120,11 @@ internal static class NetworkProtectionRegistration
     {
         var settings = context.RequestServices.GetRequiredService<IOptions<RateLimitSettings>>().Value;
 
+        var address = context.Connection.RemoteIpAddress;
+        if (address is { IsIPv4MappedToIPv6: true }) address = address.MapToIPv4();
+
         return RateLimitPartition.GetFixedWindowLimiter(
-            context.Connection.RemoteIpAddress?.ToString() ?? string.Empty,
+            address?.ToString() ?? string.Empty,
             _ => new FixedWindowRateLimiterOptions
             {
                 PermitLimit = limit(settings),
@@ -129,16 +133,18 @@ internal static class NetworkProtectionRegistration
             });
     }
 
-    private static async ValueTask RejectAsync(OnRejectedContext context, CancellationToken cancellationToken)
-    {
-        if (context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var wait))
-        {
-            context.HttpContext.Response.Headers.RetryAfter =
-                ((int)Math.Ceiling(wait.TotalSeconds)).ToString(CultureInfo.InvariantCulture);
-        }
+    private static async ValueTask RejectAsync(OnRejectedContext context, CancellationToken cancellationToken) =>
+        await WriteRateLimitRejectionAsync(context.HttpContext, context.Lease);
 
-        await ApiProblem.WriteAsync(
-            context.HttpContext,
+    internal static Task WriteRateLimitRejectionAsync(HttpContext context, RateLimitLease lease)
+    {
+        var seconds = lease.TryGetMetadata(MetadataName.RetryAfter, out var wait)
+            ? Math.Max(1, (int)Math.Ceiling(wait.TotalSeconds)) : 1;
+        context.Response.Headers.RetryAfter = seconds.ToString(CultureInfo.InvariantCulture);
+        context.Response.Headers.CacheControl = "no-store";
+
+        return ApiProblem.WriteAsync(
+            context,
             StatusCodes.Status429TooManyRequests,
             ErrorCodes.TooManyRequests,
             "طلبات كثيرة جداً. انتظر قليلاً ثم حاول مرة أخرى.");
