@@ -26,7 +26,7 @@ public class FinanceProtectionTests : DatabaseTest
     [InlineData(typeof(BenefitEvent), 7)]
     [InlineData(typeof(CarrierEntry), 5)]
     [InlineData(typeof(ServiceOperation), 3)]
-    [InlineData(typeof(Elmahata.Domain.WebStore.WebReceipt), 10)]
+    [InlineData(typeof(Elmahata.Domain.WebStore.WebReceipt), 11)]
     public async Task Runtime_grants_allow_inserts_and_protect_history_tables(Type historyType, int expectedCount)
     {
         var token = TestContext.Current.CancellationToken;

@@ -119,6 +119,21 @@ $b = New-Object byte[] 48
   encryption-key rotation separately to avoid losing access to encrypted data.
 - B2 reviews provider startup validation and the operational rotation procedure.
 
+## Backend readiness G1 - runtime SQL identity
+
+- Use a dedicated SQL login/user for runtime operations, not a database owner
+  or member of database/server roles. Provision after migrations with a
+  separate operator. The migration metadata rejects runtime inserts, updates
+  and deletes; all 39 history tables must allow SELECT/INSERT and reject
+  UPDATE/DELETE. The final SQL permission gate fails deployment if the
+  tested effective permissions differ.
+- The integration test uses a transactional database-only principal without a
+  server login; actual login privileges, TLS certificate validation, backup
+  protection and restore/reconciliation must still be rehearsed separately.
+- Existing elevated runtime identities must be reviewed and replaced or
+  stripped of excess rights by the operator before reapplying the script.
+  Do not grant broader access to bypass a failed check.
+
 ## Backend readiness F5 - upload boundaries
 
 - Image preflight enforces existing per-purpose byte limits, dimensions up

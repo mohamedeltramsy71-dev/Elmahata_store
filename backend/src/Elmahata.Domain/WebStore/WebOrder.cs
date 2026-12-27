@@ -75,7 +75,7 @@ public enum WebOrderActorKind : byte
     Worker = 4,
 }
 
-public sealed class WebOrderEvent : IBranchOwned
+public sealed class WebOrderEvent : IBranchOwned, IAppendOnly
 {
     public long Id { get; set; }
     public int BranchId { get; set; }

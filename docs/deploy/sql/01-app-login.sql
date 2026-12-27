@@ -32,6 +32,21 @@ BEGIN
 END
 GO
 
+-- Runtime identity must be a dedicated, correctly mapped SQL login.
+IF NOT EXISTS (SELECT 1 FROM sys.database_principals
+               WHERE name=N'$(AppLogin)' AND sid=SUSER_SID(N'$(AppLogin)') AND type='S')
+    THROW 51001, 'Runtime login mapping is invalid.', 1;
+IF EXISTS (SELECT 1 FROM sys.database_role_members
+           WHERE member_principal_id=DATABASE_PRINCIPAL_ID(N'$(AppLogin)'))
+    THROW 51002, 'Runtime user must not belong to a database role.', 1;
+IF IS_SRVROLEMEMBER(N'sysadmin', N'$(AppLogin)') <> 0
+   OR EXISTS (SELECT 1 FROM sys.server_role_members
+              WHERE member_principal_id=SUSER_ID(N'$(AppLogin)'))
+    THROW 51003, 'Runtime login must not belong to a server role.', 1;
+IF SUSER_SID(N'$(AppLogin)') = (SELECT owner_sid FROM sys.databases WHERE database_id=DB_ID())
+    THROW 51004, 'Runtime login must not own the database.', 1;
+GO
+
 -- Data only: no creating, altering or dropping of tables.
 GRANT SELECT, INSERT, UPDATE, DELETE ON SCHEMA::[dbo] TO [$(AppLogin)];
 GO
@@ -177,3 +192,113 @@ DENY UPDATE, DELETE ON OBJECT::[dbo].[WebReturnLines] TO [$(AppLogin)];
 DENY UPDATE, DELETE ON OBJECT::[dbo].[WebReturnUnits] TO [$(AppLogin)];
 DENY UPDATE, DELETE ON OBJECT::[dbo].[WebRefundPayments] TO [$(AppLogin)];
 DENY UPDATE, DELETE ON OBJECT::[dbo].[WebOrderEvents] TO [$(AppLogin)];
+
+
+-- Migration metadata is written only by the separate migration identity.
+DENY INSERT, UPDATE, DELETE ON OBJECT::[dbo].[__EFMigrationsHistory] TO [$(AppLogin)];
+GO
+
+-- Verify effective permissions after ALL grants and denials.
+DECLARE @History TABLE (Name sysname PRIMARY KEY);
+INSERT INTO @History VALUES
+    (N'ActivityLogs'),
+    (N'StockMovements'),
+    (N'SupplierEntries'),
+    (N'CustomerEntries'),
+    (N'FinanceActivations'),
+    (N'MoneyTransactions'),
+    (N'MoneyEntries'),
+    (N'Expenses'),
+    (N'SalaryTerms'),
+    (N'EmployeeAdvances'),
+    (N'PayrollRuns'),
+    (N'AdvanceDeductions'),
+    (N'PayrollPayments'),
+    (N'CouponDistributions'),
+    (N'CouponRecipients'),
+    (N'PriceDocuments'),
+    (N'PriceLines'),
+    (N'DiscountAllocations'),
+    (N'BenefitEvents'),
+    (N'WebPriceReturns'),
+    (N'ShippingEvents'),
+    (N'ShippingCustomerEffects'),
+    (N'CarrierEntries'),
+    (N'CarrierSettlements'),
+    (N'CarrierAllocations'),
+    (N'ServiceOperations'),
+    (N'ServiceTopUps'),
+    (N'ServiceDayClosures'),
+    (N'WebPaymentProofEvents'),
+    (N'WebReceipts'),
+    (N'WebRefundDues'),
+    (N'WebFulfillments'),
+    (N'WebFulfillmentLines'),
+    (N'WebFulfillmentUnits'),
+    (N'WebCorrections'),
+    (N'WebReturnLines'),
+    (N'WebReturnUnits'),
+    (N'WebRefundPayments'),
+    (N'WebOrderEvents');
+DECLARE @ImmutableColumns TABLE (TableName sysname, ColumnName sysname);
+INSERT INTO @ImmutableColumns VALUES
+    (N'WebRequestKeys',N'BranchId'),(N'WebRequestKeys',N'PrincipalKind'),
+    (N'WebRequestKeys',N'PrincipalKey'),(N'WebRequestKeys',N'Operation'),
+    (N'WebRequestKeys',N'ClientKey'),(N'WebRequestKeys',N'RequestDigest'),
+    (N'WebGuestSessions',N'BranchId'),(N'WebGuestSessions',N'SessionHash'),
+    (N'WebGuestSessions',N'ExpiresAtUtc'),
+    (N'WebPaymentProofs',N'BranchId'),(N'WebPaymentProofs',N'OrderId'),
+    (N'WebPaymentProofs',N'MediaId'),(N'WebPaymentProofs',N'DestinationWalletId'),
+    (N'WebPaymentProofs',N'DeclaredAmount'),(N'WebPaymentProofs',N'TransferReference'),
+    (N'WebPaymentProofs',N'NormalizedReference'),(N'WebPaymentProofs',N'SubmittedAtUtc');
+DECLARE @MutableColumns TABLE (TableName sysname, ColumnName sysname);
+INSERT INTO @MutableColumns VALUES
+    (N'WebRequestKeys',N'ResourceId'),(N'WebRequestKeys',N'ResultCode'),
+    (N'WebGuestSessions',N'RevokedAtUtc'),(N'WebPaymentProofs',N'Status'),
+    (N'WebPaymentProofs',N'ReviewedAtUtc');
+DECLARE @DeniedDeletes TABLE (Name sysname);
+INSERT INTO @DeniedDeletes VALUES
+    (N'WebRequestKeys'),(N'WebGuestSessions'),(N'WebPaymentProofs'),
+    (N'ServiceProviders'),(N'ServiceMachines');
+DECLARE @Failed bit=0;
+EXECUTE AS USER=N'$(AppLogin)';
+BEGIN TRY
+    IF EXISTS (SELECT 1 FROM @History
+        WHERE ISNULL(HAS_PERMS_BY_NAME(N'dbo.'+Name,'OBJECT','SELECT'),-1)<>1
+           OR ISNULL(HAS_PERMS_BY_NAME(N'dbo.'+Name,'OBJECT','INSERT'),-1)<>1
+           OR ISNULL(HAS_PERMS_BY_NAME(N'dbo.'+Name,'OBJECT','UPDATE'),-1)<>0
+           OR ISNULL(HAS_PERMS_BY_NAME(N'dbo.'+Name,'OBJECT','DELETE'),-1)<>0)
+        SET @Failed=1;
+    -- Column grants can override a table-level DENY.
+    IF EXISTS (SELECT 1 FROM @History h JOIN sys.columns c ON c.object_id=OBJECT_ID(N'dbo.'+h.Name)
+        WHERE ISNULL(HAS_PERMS_BY_NAME(N'dbo.'+h.Name,'OBJECT','UPDATE',c.name,'COLUMN'),-1)<>0)
+        SET @Failed=1;
+    IF EXISTS (SELECT 1 FROM @ImmutableColumns
+        WHERE ISNULL(HAS_PERMS_BY_NAME(N'dbo.'+TableName,'OBJECT','UPDATE',ColumnName,'COLUMN'),-1)<>0)
+        SET @Failed=1;
+    IF EXISTS (SELECT 1 FROM @MutableColumns
+        WHERE ISNULL(HAS_PERMS_BY_NAME(N'dbo.'+TableName,'OBJECT','UPDATE',ColumnName,'COLUMN'),-1)<>1)
+        SET @Failed=1;
+    IF EXISTS (SELECT 1 FROM @DeniedDeletes
+        WHERE ISNULL(HAS_PERMS_BY_NAME(N'dbo.'+Name,'OBJECT','DELETE'),-1)<>0)
+        SET @Failed=1;
+    IF ISNULL(HAS_PERMS_BY_NAME(N'dbo.__EFMigrationsHistory','OBJECT','INSERT'),-1)<>0
+       OR ISNULL(HAS_PERMS_BY_NAME(N'dbo.__EFMigrationsHistory','OBJECT','UPDATE'),-1)<>0
+       OR ISNULL(HAS_PERMS_BY_NAME(N'dbo.__EFMigrationsHistory','OBJECT','DELETE'),-1)<>0
+       OR ISNULL(HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','CREATE TABLE'),-1)<>0
+       OR ISNULL(HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','CONTROL'),-1)<>0
+       OR ISNULL(HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','ALTER ANY USER'),-1)<>0
+       OR ISNULL(HAS_PERMS_BY_NAME(DB_NAME(),'DATABASE','ALTER ANY ROLE'),-1)<>0
+       OR ISNULL(HAS_PERMS_BY_NAME(N'dbo','SCHEMA','ALTER'),-1)<>0
+       OR ISNULL(HAS_PERMS_BY_NAME(N'dbo.Users','OBJECT','UPDATE'),-1)<>1
+        SET @Failed=1;
+END TRY
+BEGIN CATCH
+    REVERT;
+    THROW;
+END CATCH;
+REVERT;
+IF @Failed=1
+    THROW 51005, 'Runtime permission verification failed. Do not deploy.', 1;
+SELECT COUNT(*) AS ProtectedHistoryTables, N'PASSED' AS RuntimePermissionVerification FROM @History;
+GO
