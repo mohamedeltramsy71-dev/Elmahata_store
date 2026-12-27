@@ -136,6 +136,75 @@ public class AuthEndpointsTests : AccessTest
     }
 
     [Fact]
+    public async Task Reassigned_cashier_cannot_use_previous_branch_tokens_and_refresh_uses_current_branch()
+    {
+        var user = await AddCashierAsync();
+        int originalBranch;
+        int cashierRole;
+        await using (var scope = CreateScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            originalBranch = await db.Branches.Where(row => row.IsMain).Select(row => row.Id).SingleAsync(Token);
+            cashierRole = await db.UserRoles.Where(row => row.UserId == user.Id).Select(row => row.RoleId).SingleAsync(Token);
+            var stored = await db.Users.SingleAsync(row => row.Id == user.Id, Token);
+            stored.BranchId = originalBranch;
+            await db.SaveChangesAsync(Token);
+        }
+
+        using var admin = CreateClient();
+        var ownerToken = StaffTestSession.Issue(Factory.Services, await ReadyOwnerAsync()).Value;
+        using var branch = await PostAsync(admin, "/api/v1/branches", new { name = "Reassignment branch" }, accessToken: ownerToken);
+        branch.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var newBranch = (await BodyAsync(branch)).GetProperty("id").GetInt32();
+        const string terminals = "/api/v1/terminals";
+        var previousMachine = Guid.NewGuid().ToString("N");
+        using var oldTerminal = await PostAsync(admin, terminals, new { name = "Previous counter", machineKey = previousMachine, branchId = originalBranch }, accessToken: ownerToken);
+        oldTerminal.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var oldId = (await BodyAsync(oldTerminal)).GetProperty("id").GetInt32();
+        using var newTerminal = await PostAsync(admin, terminals, new { name = "New counter", machineKey = Guid.NewGuid().ToString("N"), branchId = newBranch }, accessToken: ownerToken);
+        newTerminal.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var newId = (await BodyAsync(newTerminal)).GetProperty("id").GetInt32();
+
+        using var client = CreateClient();
+        using var firstLogin = await LoginAsync(client, user, _password);
+        firstLogin.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var first = await BodyAsync(firstLogin);
+        var access = Text(first, "accessToken");
+        var refresh = Text(first, "refreshToken");
+        var secondAccess = await AccessTokenOfNewSessionAsync(client, user);
+        using var previous = await GetAsync(client, terminals, access);
+        previous.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await BodyAsync(previous)).EnumerateArray().Select(row => row.GetProperty("id").GetInt32()).ShouldBe(new[] { oldId });
+
+        using var transfer = new HttpRequestMessage(HttpMethod.Put, $"/api/v1/users/{user.Id}");
+        Authorize(transfer, ownerToken);
+        transfer.Content = JsonContent.Create(new { fullName = user.FullName, branchId = newBranch, roleIds = new[] { cashierRole } });
+        using var moved = await admin.SendAsync(transfer, Token);
+        moved.StatusCode.ShouldBe(HttpStatusCode.OK);
+
+        foreach (var stale in new[] { access, secondAccess })
+        {
+            using var read = await GetAsync(client, terminals, stale);
+            read.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+            using var open = await PostAsync(client, "/api/v1/shifts/open", new { machineKey = previousMachine, openingCash = 100m }, accessToken: stale);
+            open.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        }
+
+        using var renewed = await PostAsync(client, Refresh, new { refreshToken = refresh });
+        renewed.StatusCode.ShouldBe(HttpStatusCode.OK);
+        var current = Text(await BodyAsync(renewed), "accessToken");
+        using var visible = await GetAsync(client, terminals, current);
+        visible.StatusCode.ShouldBe(HttpStatusCode.OK);
+        (await BodyAsync(visible)).EnumerateArray().Select(row => row.GetProperty("id").GetInt32()).ShouldBe(new[] { newId });
+        using var denied = await PostAsync(client, "/api/v1/shifts/open", new { machineKey = previousMachine, openingCash = 100m }, accessToken: current);
+        denied.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        using var oldRead = await GetAsync(client, terminals, access);
+        oldRead.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        await using var check = CreateScope();
+        (await check.ServiceProvider.GetRequiredService<AppDbContext>().Shifts.IgnoreQueryFilters().AnyAsync(Token)).ShouldBeFalse();
+    }
+
+    [Fact]
     public async Task Web_refresh_works_with_the_cookie_and_no_body()
     {
         var user = await AddCashierAsync();

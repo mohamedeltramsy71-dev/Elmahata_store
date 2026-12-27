@@ -95,10 +95,17 @@ internal sealed class JwtBearerOptionsSetup : IConfigureNamedOptions<JwtBearerOp
         var cancellationToken = context.HttpContext.RequestAborted;
         var now = _clock.UtcNow;
         var db = services.GetRequiredService<IAppDbContext>();
+        // A signed but stale branch claim must not retain access after reassignment.
+        // Compare the persisted staff identity in the same session query, before
+        // the principal can authorize a request. A valid refresh still issues the
+        // current branch; permissions continue to be read separately per request.
+        var claimedType = Enum.Parse<UserType>(principal.FindFirst(TokenClaims.UserType)!.Value);
+        var claimedBranch = principal.GetNumber(TokenClaims.BranchId);
         var activeSession = await db.RefreshTokens.AsNoTracking().AnyAsync(session =>
             session.Id == sessionId && session.UserId == userId && session.CustomerAccountId == null &&
             session.RevokedAtUtc == null && session.ReplacedByTokenId == null &&
-            session.ExpiresAtUtc > now, cancellationToken);
+            session.ExpiresAtUtc > now && session.User != null &&
+            session.User.UserType == claimedType && session.User.BranchId == claimedBranch, cancellationToken);
         if (!activeSession)
         {
             context.Fail("The staff session is not active.");

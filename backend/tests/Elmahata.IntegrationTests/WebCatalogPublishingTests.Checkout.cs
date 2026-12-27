@@ -114,6 +114,16 @@ public sealed partial class WebCatalogPublishingTests
         refreshed.StatusCode.ShouldBe(HttpStatusCode.OK);
         var accepted = (await refreshed.Content.ReadFromJsonAsync<WebCheckoutDetails>(Token))!;
         const string orders = "/api/v1/store/orders";
+        var reservedBeforeForeignSubmit = await db.StockLevels.IgnoreQueryFilters().AsNoTracking()
+            .Where(row => row.VariantId == stockVariant).Select(row => row.ReservedQuantity).SingleAsync(Token);
+        other.DefaultRequestHeaders.Add("Idempotency-Key", "integration-submit");
+        using var foreignSubmit = await other.PostAsJsonAsync(orders, new { quoteId = accepted.Id }, Token);
+        foreignSubmit.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        other.DefaultRequestHeaders.Remove("Idempotency-Key");
+        (await db.WebOrders.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(0);
+        (await db.WebOrderAttempts.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(0);
+        (await db.StockLevels.IgnoreQueryFilters().AsNoTracking().Where(row => row.VariantId == stockVariant)
+            .Select(row => row.ReservedQuantity).SingleAsync(Token)).ShouldBe(reservedBeforeForeignSubmit);
         guest.DefaultRequestHeaders.Add("Idempotency-Key", "integration-submit");
         var submissions = await Task.WhenAll(
             guest.PostAsJsonAsync(orders, new { quoteId = accepted.Id }, Token),
@@ -158,7 +168,7 @@ public sealed partial class WebCatalogPublishingTests
         var proofRoute = orders + $"/{order.Id}/payment-proofs";
         var wallets = await guest.GetFromJsonAsync<WebProofWallet[]>(orders + $"/{order.Id}/payment-wallets", Token);
         wallets!.Single(item => item.Id == wallet.Id).Destination.ShouldBe(wallet.WalletKey);
-        async Task<HttpResponseMessage> UploadProofAsync(string key, string reference = "Transfer-001", decimal amount = 35m)
+        async Task<HttpResponseMessage> UploadProofAsync(string key, string reference = "Transfer-001", decimal amount = 35m, HttpClient? sender = null)
         {
             using var request = new HttpRequestMessage(HttpMethod.Post, proofRoute);
             request.Headers.Add("Idempotency-Key", key);
@@ -168,8 +178,17 @@ public sealed partial class WebCatalogPublishingTests
             form.Add(new StringContent(reference), "transferReference");
             form.Add(new ByteArrayContent(Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAAIHRFWHRDb21tZW50AFBSSVZBVEVfRklYVFVSRV9NRVRBREFUQe5VLHsAAABPSURBVHgBAUQAu/8AEECA/xBAgP8QQID/EECA/wAQQID/EECA/xBAgP8QQID/ABBAgP8QQID/EECA/xBAgP8AEECA/xBAgP8QQID/EECA/7/pHPErAqBJAAAAAElFTkSuQmCC")), "file", "receipt.png");
             request.Content = form;
-            return await guest.SendAsync(request, Token);
+            return await (sender ?? guest).SendAsync(request, Token);
         }
+
+        using var foreignWallets = await other.GetAsync(orders + $"/{order.Id}/payment-wallets", Token);
+        foreignWallets.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        var mediaBeforeForeignProof = await db.WebMedia.IgnoreQueryFilters().CountAsync(Token);
+        using var foreignUpload = await UploadProofAsync("foreign-proof", sender: other);
+        foreignUpload.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        (await db.WebPaymentProofs.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(0);
+        (await db.WebMedia.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(mediaBeforeForeignProof);
+        (await db.MoneyTransactions.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(transactionsBefore);
 
         // The proof endpoint accepts a separate action key from order submission.
         guest.DefaultRequestHeaders.Remove("Idempotency-Key");
