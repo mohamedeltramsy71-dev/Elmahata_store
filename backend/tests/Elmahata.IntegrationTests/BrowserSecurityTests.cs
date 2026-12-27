@@ -63,6 +63,10 @@ public class BrowserSecurityTests : NetworkTest
     [InlineData("shop.test")]
     [InlineData("https://shop.test/")]
     [InlineData("https://shop.test/app")]
+    [InlineData("https://user@shop.test")]
+    [InlineData("https://*.shop.test")]
+    [InlineData("https://shop.test?x=1")]
+    [InlineData("https://shop.test#fragment")]
     public void Unusable_origin_stops_the_application(string origin)
     {
         using var factory = CreateFactory((Origins, origin));
@@ -147,6 +151,57 @@ public class BrowserSecurityTests : NetworkTest
         same.StatusCode.ShouldBe(HttpStatusCode.NoContent);
         using var native = await SendAsync(client, HttpMethod.Post, logout, ("X-Client-Type", "web"));
         native.StatusCode.ShouldBe(HttpStatusCode.NoContent);
+    }
+
+    [Fact]
+    public async Task Preflight_exposes_only_the_documented_browser_contract()
+    {
+        using var factory = CreateFactory((Origins, Website));
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Remove("X-Client-Version");
+        using var response = await SendAsync(client, HttpMethod.Options, Login,
+            ("Origin", Website), ("Access-Control-Request-Method", "POST"),
+            ("Access-Control-Request-Headers", "authorization,content-type,idempotency-key,x-client-type,x-client-version,x-correlation-id"));
+        response.StatusCode.ShouldBe(HttpStatusCode.NoContent);
+        Header(response, AllowOrigin).ShouldBe(Website);
+        Header(response, "Access-Control-Allow-Credentials").ShouldBe("true");
+        var methods = string.Join(",", response.Headers.GetValues("Access-Control-Allow-Methods")).Split(',').Select(value => value.Trim()).ToArray();
+        methods.OrderBy(value => value).ShouldBe(new[] { "DELETE", "GET", "HEAD", "POST", "PUT" });
+        var headers = string.Join(",", response.Headers.GetValues("Access-Control-Allow-Headers")).Split(',').Select(value => value.Trim().ToLowerInvariant()).ToArray();
+        headers.OrderBy(value => value).ShouldBe(new[] { "accept", "authorization", "content-type", "idempotency-key", "x-client-type", "x-client-version", "x-correlation-id" });
+    }
+
+    [Fact]
+    public async Task Preflight_does_not_grant_unlisted_methods_or_headers()
+    {
+        using var factory = CreateFactory((Origins, Website));
+        using var client = factory.CreateClient();
+        using var response = await SendAsync(client, HttpMethod.Options, Login,
+            ("Origin", Website), ("Access-Control-Request-Method", "TRACE"),
+            ("Access-Control-Request-Headers", "x-unlisted"));
+        response.StatusCode.ShouldBe(HttpStatusCode.NoContent);
+        string.Join(",", response.Headers.GetValues("Access-Control-Allow-Methods")).ShouldNotContain("TRACE");
+        string.Join(",", response.Headers.GetValues("Access-Control-Allow-Headers")).ShouldNotContain("x-unlisted");
+    }
+
+    [Fact]
+    public async Task Empty_origin_list_does_not_grant_cross_origin_credentials()
+    {
+        using var factory = CreateFactory();
+        using var client = factory.CreateClient();
+        using var response = await PreflightAsync(client, Website);
+        response.Headers.Contains(AllowOrigin).ShouldBeFalse();
+        response.Headers.Contains("Access-Control-Allow-Credentials").ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData("not-an-ip")]
+    [InlineData("0.0.0.0")]
+    [InlineData("::")]
+    public void Invalid_proxy_address_stops_the_application(string address)
+    {
+        using var factory = CreateFactory(("Proxy:KnownProxies:0", address));
+        Should.Throw<OptionsValidationException>(() => factory.CreateClient());
     }
 
     private static Task<HttpResponseMessage> PreflightAsync(HttpClient client, string origin) =>

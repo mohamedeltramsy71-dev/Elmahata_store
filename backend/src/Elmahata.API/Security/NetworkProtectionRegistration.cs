@@ -32,43 +32,63 @@ internal static class NetworkProtectionRegistration
     // Without a list they are ignored, because any client can send these headers.
     private static void AddForwardedHeaders(IServiceCollection services) =>
         services.AddOptions<ForwardedHeadersOptions>()
-            .Configure<IConfiguration>((options, configuration) =>
+            .PostConfigure<IConfiguration>((options, configuration) =>
             {
-                var proxies = configuration.GetSection(KnownProxiesKey).Get<string[]>() ?? [];
-
-                if (proxies.Length == 0)
+                // This application owns the middleware and processes exactly one trusted hop.
+                // The hosting auto-registration could otherwise run forwarding twice.
+                if (configuration.GetValue<bool>("ForwardedHeaders_Enabled") ||
+                    configuration.GetValue<bool>("ASPNETCORE_FORWARDEDHEADERS_ENABLED"))
                 {
-                    return;
+                    throw new OptionsValidationException(Options.DefaultName, typeof(ForwardedHeadersOptions),
+                        ["Disable automatic forwarded headers and configure Proxy:KnownProxies instead."]);
                 }
 
-                options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+                var proxies = configuration.GetSection(KnownProxiesKey).Get<string[]>() ?? [];
+                options.ForwardedHeaders = ForwardedHeaders.None;
+                options.ForwardLimit = 1;
                 options.KnownNetworks.Clear();
                 options.KnownProxies.Clear();
 
                 foreach (var proxy in proxies)
                 {
-                    options.KnownProxies.Add(IPAddress.Parse(proxy));
+                    if (!IPAddress.TryParse(proxy, out var address) ||
+                        address.Equals(IPAddress.Any) || address.Equals(IPAddress.IPv6Any) ||
+                        address.IsIPv6Multicast)
+                    {
+                        throw new OptionsValidationException(Options.DefaultName, typeof(ForwardedHeadersOptions),
+                            ["Proxy:KnownProxies requires explicit proxy IP addresses."]);
+                    }
+                    options.KnownProxies.Add(address);
                 }
-            });
+
+                if (options.KnownProxies.Count > 0)
+                {
+                    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+                }
+            })
+            .ValidateOnStart();
 
     private static void AddCrossOriginRequests(IServiceCollection services)
     {
         services.AddOptions<CorsSettings>()
             .BindConfiguration(CorsSettings.SectionName)
-            .Validate(
-                settings => settings.IsValid(),
-                "Cors:AllowedOrigins takes addresses such as https://shop.example, without a path.")
+            .Validate<IHostEnvironment>(
+                (settings, environment) => settings.IsValid()
+                    && (environment.IsDevelopment() || environment.IsEnvironment("Testing")
+                        || settings.AllowedOrigins.All(origin => origin.StartsWith("https://", StringComparison.OrdinalIgnoreCase))),
+                "Cors:AllowedOrigins requires exact origins without a path or credentials; deployed origins must use HTTPS.")
             .ValidateOnStart();
 
         services.AddCors();
         services.AddOptions<CorsOptions>()
             .Configure<IOptions<CorsSettings>>((cors, settings) => cors.AddDefaultPolicy(policy => policy
                 .WithOrigins(settings.Value.AllowedOrigins)
-                .AllowAnyHeader()
-                .AllowAnyMethod()
+                .WithHeaders("Accept", "Authorization", "Content-Type", "Idempotency-Key",
+                    RefreshCookie.ClientTypeHeader, "X-Client-Version", CorrelationIdMiddleware.HeaderName)
+                .WithMethods("GET", "HEAD", "POST", "PUT", "DELETE")
                 // The website sends its refresh token in a cookie.
                 .AllowCredentials()
-                .WithExposedHeaders(CorrelationIdMiddleware.HeaderName, RetryAfterHeader)));
+                .WithExposedHeaders(CorrelationIdMiddleware.HeaderName, RetryAfterHeader, "Content-Disposition")));
     }
 
     private static void AddRateLimits(IServiceCollection services)
