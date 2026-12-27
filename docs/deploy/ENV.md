@@ -184,3 +184,23 @@ $b = New-Object byte[] 48
 - Login already issues fresh independent account session secrets. A confirmed
   cart merge requires current versions of both carts; guest order access is
   deliberately retained, and replay is scoped to the original account.
+
+
+## HTTPS and response headers (E1)
+
+- Development HTTP and Swagger remain development-only. Never deploy with
+  ASPNETCORE_ENVIRONMENT=Development or Testing. Testing permits in-process
+  synthetic HTTP for integration tests; it is not a deployment mode.
+- In deployed environments HTTPS redirection remains enabled. Configure the
+  public HTTPS port (HTTPS_PORT, normally 443) or terminate HTTPS at a trusted
+  reverse proxy with the correct X-Forwarded-Proto. If redirection cannot
+  determine a port and the request remains HTTP, the API returns 400
+  https_required before controllers, including health endpoints. Configure
+  monitoring through HTTPS or the trusted proxy accordingly.
+- HSTS uses the framework policy and is preserved on HTTPS error responses;
+  API CSP remains default-src 'none'; frame-ancestors 'none'. nosniff,
+  DENY and no-referrer remain on API responses. Swagger is not exposed in
+  Production. Angular needs its own CSP independently of the API.
+- TLS termination, real DNS/certificates, proxy isolation, AllowedHosts and
+  browser preflight must be verified in a deployment rehearsal; TestServer
+  assertions do not establish actual transport encryption.

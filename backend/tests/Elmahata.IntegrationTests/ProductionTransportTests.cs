@@ -1,0 +1,150 @@
+using System.Net;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using Elmahata.IntegrationTests.Support;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.HttpsPolicy;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Shouldly;
+
+namespace Elmahata.IntegrationTests;
+
+[Collection(DatabaseTestGroup.Name)]
+public sealed class ProductionTransportTests(ApiFactory factory) : DatabaseTest(factory)
+{
+    private const string AppInfo = "/api/v1/app/info";
+    private static CancellationToken Token => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task Production_https_responses_preserve_security_headers_including_denials_and_exceptions()
+    {
+        await WithProductionAsync(async host =>
+        {
+            using var client = host.CreateClient(new WebApplicationFactoryClientOptions
+            {
+                BaseAddress = new Uri("https://api.test"), AllowAutoRedirect = false,
+            });
+            foreach (var (path, status) in new[]
+            {
+                (AppInfo, HttpStatusCode.OK), ("/test/unmarked", HttpStatusCode.Unauthorized),
+                ("/test/errors/forbidden", HttpStatusCode.Forbidden), ("/test/errors/missing", HttpStatusCode.NotFound),
+                ("/test/errors/crash", HttpStatusCode.InternalServerError),
+            })
+            {
+                using var response = await client.GetAsync(path, Token);
+                response.StatusCode.ShouldBe(status);
+                AssertHeaders(response, secure: true);
+                if (status == HttpStatusCode.InternalServerError)
+                    (await response.Content.ReadAsStringAsync(Token)).ShouldNotContain(ErrorProbeController.InternalDetail);
+            }
+
+            foreach (var path in new[] { "/swagger/v1/swagger.json", "/swagger/index.html" })
+            {
+                using var response = await client.GetAsync(path, Token);
+                response.StatusCode.ShouldNotBe(HttpStatusCode.OK);
+                AssertHeaders(response, secure: true);
+            }
+        });
+    }
+
+    [Fact]
+    public async Task Production_http_redirects_when_https_port_is_configured()
+    {
+        await WithProductionAsync(async host =>
+        {
+            using var client = host.CreateClient(new WebApplicationFactoryClientOptions
+            {
+                BaseAddress = new Uri("http://api.test"), AllowAutoRedirect = false,
+            });
+            using var response = await client.GetAsync(AppInfo, Token);
+            response.StatusCode.ShouldBe(HttpStatusCode.TemporaryRedirect);
+            response.Headers.Location!.Scheme.ShouldBe("https");
+            AssertHeaders(response, secure: false);
+        }, httpsPort: 443);
+    }
+
+    [Fact]
+    public async Task Production_http_without_a_discoverable_https_port_cannot_reach_the_api()
+    {
+        await WithProductionAsync(async host =>
+        {
+            using var client = host.CreateClient(new WebApplicationFactoryClientOptions
+            {
+                BaseAddress = new Uri("http://api.test"), AllowAutoRedirect = false,
+            });
+            using var response = await client.GetAsync(AppInfo, Token);
+            response.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+            (await response.Content.ReadAsStringAsync(Token)).ShouldContain("https_required");
+            AssertHeaders(response, secure: false);
+        });
+    }
+
+    [Fact]
+    public async Task Production_https_rate_limit_response_preserves_security_headers()
+    {
+        await WithProductionAsync(async host =>
+        {
+            using var client = host.CreateClient(new WebApplicationFactoryClientOptions { BaseAddress = new Uri("https://api.test") });
+            using var first = await client.GetAsync(AppInfo, Token);
+            first.StatusCode.ShouldBe(HttpStatusCode.OK);
+            using var rejected = await client.GetAsync(AppInfo, Token);
+            rejected.StatusCode.ShouldBe(HttpStatusCode.TooManyRequests);
+            AssertHeaders(rejected, secure: true);
+            rejected.Headers.Contains("Retry-After").ShouldBeTrue();
+        }, generalLimit: 1);
+    }
+
+    private static void AssertHeaders(HttpResponseMessage response, bool secure)
+    {
+        response.Headers.GetValues("X-Content-Type-Options").ShouldHaveSingleItem().ShouldBe("nosniff");
+        response.Headers.GetValues("X-Frame-Options").ShouldHaveSingleItem().ShouldBe("DENY");
+        response.Headers.GetValues("Referrer-Policy").ShouldHaveSingleItem().ShouldBe("no-referrer");
+        response.Headers.GetValues("Content-Security-Policy").ShouldHaveSingleItem()
+            .ShouldBe("default-src 'none'; frame-ancestors 'none'");
+        response.Headers.Contains("Strict-Transport-Security").ShouldBe(secure);
+        if (secure) response.Headers.GetValues("Strict-Transport-Security").ShouldHaveSingleItem().ShouldContain("max-age=");
+    }
+
+    // Actual Production environment, using an isolated synthetic certificate and key ring.
+    private async Task WithProductionAsync(Func<WebApplicationFactory<Program>, Task> run, int? httpsPort = null, int generalLimit = 100000)
+    {
+        var folder = Directory.CreateTempSubdirectory("elmahata-e1-");
+        try
+        {
+            var ring = folder.CreateSubdirectory("keys");
+            var password = Guid.NewGuid().ToString("N");
+            var certificatePath = Path.Combine(folder.FullName, "fixture.pfx");
+            using var rsa = RSA.Create(2048);
+            var request = new CertificateRequest("CN=Elmahata E1 test fixture", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+            using var cert = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddDays(1));
+            File.WriteAllBytes(certificatePath, cert.Export(X509ContentType.Pfx, password));
+            using var host = Factory.WithWebHostBuilder(builder =>
+            {
+                builder.UseEnvironment("Production");
+                builder.ConfigureAppConfiguration(config => config.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["DataProtection:KeyDirectory"] = ring.FullName,
+                    ["DataProtection:ApplicationName"] = "elmahata-e1-transport-fixture",
+                    ["DataProtection:CertificatePath"] = certificatePath,
+                    ["DataProtection:CertificatePassword"] = password,
+                    ["HTTPS_PORT"] = "", ["ANCM_HTTPS_PORT"] = "",
+                    ["RateLimits:GeneralPerMinute"] = generalLimit.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                }));
+                builder.ConfigureTestServices(services =>
+                {
+                    services.PostConfigure<HttpsRedirectionOptions>(options => options.HttpsPort = httpsPort);
+                    // No production worker should touch the isolated DB in this transport-only host.
+                    foreach (var descriptor in services.Where(item => item.ServiceType == typeof(IHostedService) &&
+                        item.ImplementationType?.FullName == "Elmahata.API.Services.WebOrderExpiryWorker").ToArray())
+                        services.Remove(descriptor);
+                });
+            });
+            await run(host);
+        }
+        finally { folder.Delete(recursive: true); }
+    }
+}
