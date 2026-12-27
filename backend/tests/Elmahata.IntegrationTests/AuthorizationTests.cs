@@ -10,6 +10,9 @@ using Elmahata.Domain.Identity;
 using Elmahata.Infrastructure.Security;
 using Elmahata.IntegrationTests.Support;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Configuration;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Options;
 using Shouldly;
 
@@ -27,6 +30,40 @@ public class AuthorizationTests : AccessTest
     public AuthorizationTests(ApiFactory factory)
         : base(factory)
     {
+    }
+
+    [Fact]
+    public async Task Staff_identity_budget_is_shared_across_sessions_and_addresses_but_not_accounts()
+    {
+        await SeedAsync();
+        var first = await AddStaffAsync(UserType.DesktopStaff);
+        var second = await AddStaffAsync(UserType.DesktopStaff);
+        var firstToken = StaffTestSession.Issue(Factory.Services, first).Value;
+        var nextToken = StaffTestSession.Issue(Factory.Services, first).Value;
+        var otherToken = StaffTestSession.Issue(Factory.Services, second).Value;
+        using var host = Factory.WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureAppConfiguration(config => config.AddInMemoryCollection(
+                new Dictionary<string, string?> { ["RateLimits:IdentityPerMinute"] = "1" }));
+            builder.ConfigureTestServices(services => services.AddSingleton<Microsoft.AspNetCore.Hosting.IStartupFilter, RemoteAddressFilter>());
+        });
+        using var client = host.CreateClient();
+        async Task<HttpResponseMessage> Call(string token, string address)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, Unmarked);
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+            request.Headers.Add(RemoteAddressFilter.Header, address);
+            return await client.SendAsync(request, Token);
+        }
+        using var allowed = await Call(firstToken, "10.0.0.1");
+        using var blocked = await Call(nextToken, "10.0.0.2");
+        using var other = await Call(otherToken, "10.0.0.1");
+        allowed.StatusCode.ShouldBe(HttpStatusCode.OK);
+        blocked.StatusCode.ShouldBe(HttpStatusCode.TooManyRequests);
+        blocked.Headers.RetryAfter.ShouldNotBeNull();
+        blocked.Headers.CacheControl!.NoStore.ShouldBeTrue();
+        (await blocked.Content.ReadAsStringAsync(Token)).ShouldContain("too_many_requests");
+        other.StatusCode.ShouldBe(HttpStatusCode.OK);
     }
 
     [Fact]

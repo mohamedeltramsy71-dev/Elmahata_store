@@ -161,14 +161,29 @@ public class BrowserSecurityTests : NetworkTest
         client.DefaultRequestHeaders.Remove("X-Client-Version");
         using var response = await SendAsync(client, HttpMethod.Options, Login,
             ("Origin", Website), ("Access-Control-Request-Method", "POST"),
-            ("Access-Control-Request-Headers", "authorization,content-type,idempotency-key,x-client-type,x-client-version,x-correlation-id"));
+            ("Access-Control-Request-Headers", "authorization,content-type,idempotency-key,x-client-type,x-client-version,x-correlation-id,x-order-grant"));
         response.StatusCode.ShouldBe(HttpStatusCode.NoContent);
         Header(response, AllowOrigin).ShouldBe(Website);
         Header(response, "Access-Control-Allow-Credentials").ShouldBe("true");
         var methods = string.Join(",", response.Headers.GetValues("Access-Control-Allow-Methods")).Split(',').Select(value => value.Trim()).ToArray();
         methods.OrderBy(value => value).ShouldBe(new[] { "DELETE", "GET", "HEAD", "POST", "PUT" });
         var headers = string.Join(",", response.Headers.GetValues("Access-Control-Allow-Headers")).Split(',').Select(value => value.Trim().ToLowerInvariant()).ToArray();
-        headers.OrderBy(value => value).ShouldBe(new[] { "accept", "authorization", "content-type", "idempotency-key", "x-client-type", "x-client-version", "x-correlation-id" });
+        headers.OrderBy(value => value).ShouldBe(new[] { "accept", "authorization", "content-type", "idempotency-key", "x-client-type", "x-client-version", "x-correlation-id", "x-order-grant" });
+    }
+
+    [Fact]
+    public async Task Order_grant_header_is_allowed_for_tracking_preflight()
+    {
+        using var factory = CreateFactory((Origins, Website));
+        using var client = factory.CreateClient();
+        using var response = await SendAsync(client, HttpMethod.Options,
+            "/api/v1/store/orders/00000000-0000-0000-0000-000000000001/tracking",
+            ("Origin", Website), ("Access-Control-Request-Method", "GET"),
+            ("Access-Control-Request-Headers", "x-order-grant"));
+        response.StatusCode.ShouldBe(HttpStatusCode.NoContent);
+        Header(response, AllowOrigin).ShouldBe(Website);
+        string.Join(",", response.Headers.GetValues("Access-Control-Allow-Headers")).ToLowerInvariant()
+            .ShouldContain("x-order-grant");
     }
 
     [Fact]

@@ -211,7 +211,7 @@ $b = New-Object byte[] 48
   permitted only in Development or Testing.
 - Browser CORS methods: GET, HEAD, POST, PUT, DELETE. Request headers: Accept,
   Authorization, Content-Type, Idempotency-Key, X-Client-Type, X-Client-Version,
-  X-Correlation-Id. Credentials are allowed only for listed origins. Response headers
+  X-Correlation-Id, X-Order-Grant. Credentials are allowed only for listed origins. Response headers
   exposed to JavaScript: X-Correlation-Id, Retry-After, Content-Disposition.
 - Configure the immediate trusted TLS proxy's explicit IP through Proxy__KnownProxies__0
   (additional entries are indexed). The API consumes one hop of X-Forwarded-For and
@@ -221,3 +221,20 @@ $b = New-Object byte[] 48
 - Restrict public access to the proxy, configure the actual AllowedHosts, HTTPS origin
   and proxy IP at deployment, and verify preflight and credentialed requests from the
   deployed frontend. In-process tests do not prove the real proxy or browser setup.
+
+### E3 - Request budgets
+- Early IP limits retain 5 login/proof/contact requests, 30 refresh/logout requests,
+  and 300 general requests per minute by default. Staff and customer sign-in/proof
+  operations share the existing login budget. IPv4-mapped IPv6 uses the IPv4 bucket.
+- RateLimits__IdentityPerMinute (default 300) is an additional budget per validated
+  staff user or customer account, independent of client IP and session/token.
+  Customer cart/order actions using optional customer authentication also use it.
+  Anonymous/guest traffic still uses the early IP budget; no raw tokens or contact data
+  are used as keys. Staff and customer namespaces are separate.
+- Limits are fixed-window, per process, with no waiting queue. A refusal returns 429,
+  Retry-After, no-store and the normal problem envelope. CORS allows listed browser
+  origins to read Retry-After. Shared NAT addresses still share the early IP budget.
+- These values are initial configuration, not capacity claims. Measure shared-network
+  workloads and expensive search, report/export, upload and proof flows in isolated
+  load tests before tuning specific budgets. For multiple API replicas enforce a
+  shared/edge budget as well; process-local counters do not provide cluster-wide limits.

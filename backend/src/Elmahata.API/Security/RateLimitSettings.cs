@@ -12,5 +12,9 @@ public sealed class RateLimitSettings
     /// <summary>Counts every request, including the two above.</summary>
     public int GeneralPerMinute { get; set; } = 300;
 
-    public bool IsValid() => LoginPerMinute >= 1 && RefreshPerMinute >= 1 && GeneralPerMinute >= 1;
+    /// <summary>Additional per-account limit, across all client addresses and sessions.</summary>
+    public int IdentityPerMinute { get; set; } = 300;
+
+    public bool IsValid() => LoginPerMinute >= 1 && RefreshPerMinute >= 1 &&
+        GeneralPerMinute >= 1 && IdentityPerMinute >= 1;
 }

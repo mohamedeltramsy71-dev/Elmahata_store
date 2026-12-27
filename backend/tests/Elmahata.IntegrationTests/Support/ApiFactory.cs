@@ -138,6 +138,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
                 ["RateLimits:LoginPerMinute"] = "100000",
                 ["RateLimits:RefreshPerMinute"] = "100000",
                 ["RateLimits:GeneralPerMinute"] = "100000",
+                ["RateLimits:IdentityPerMinute"] = "100000",
                 ["Seed:Owner:FullName"] = "Test Owner",
                 ["Seed:Owner:UserName"] = "Owner",
                 ["Seed:Owner:Password"] = OwnerPassword,
