@@ -18,6 +18,24 @@ public class ProductImportPreviewTests : ImportTestBase
     }
 
     [Fact]
+    public async Task Formula_boundary_rejects_preview_without_persisting_a_batch()
+    {
+        await PrepareAsync();
+        var file = Book(Row((Name, "Plain"), (Category, "Cases"), (Price, 10)));
+        using var original = new MemoryStream(file);
+        using var workbook = new ClosedXML.Excel.XLWorkbook(original);
+        var sheet = workbook.Worksheet(ImportLimits.SheetName);
+        sheet.Cell(2, ProductSheetColumns.All.ToList().IndexOf(Price) + 1).FormulaA1 = "1+2";
+        using var modified = new MemoryStream();
+        workbook.SaveAs(modified);
+
+        var result = await PreviewAsync(modified.ToArray());
+        result.IsFailure.ShouldBeTrue();
+        result.Error!.Code.ShouldBe("formula_not_allowed");
+        (await BatchesAsync()).ShouldBeEmpty();
+    }
+
+    [Fact]
     public async Task A_clean_file_is_kept_as_a_previewed_batch_with_its_rows()
     {
         await PrepareAsync();
