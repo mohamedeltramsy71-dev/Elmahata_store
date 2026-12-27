@@ -1,4 +1,8 @@
 using Elmahata.IntegrationTests.Support;
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.Extensions.DependencyInjection;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Options;
@@ -9,6 +13,64 @@ namespace Elmahata.IntegrationTests;
 [Collection(DatabaseTestGroup.Name)]
 public class StartupTests : DatabaseTest
 {
+    [Fact]
+    public void Production_cannot_start_without_an_explicit_protected_key_ring()
+    {
+        using var factory = Factory.WithWebHostBuilder(builder => builder.UseEnvironment("Production"));
+        var exception = Should.Throw<OptionsValidationException>(() => factory.CreateClient());
+        exception.Message.ShouldContain("DataProtection");
+    }
+
+    [Fact]
+    public void Protected_key_ring_survives_restarting_the_host_and_isolates_application_names()
+    {
+        var folder = Directory.CreateTempSubdirectory("elmahata-c4-");
+        try
+        {
+            var ring = folder.CreateSubdirectory("keys");
+            var certificatePath = Path.Combine(folder.FullName, "test.pfx");
+            var password = Guid.NewGuid().ToString("N");
+            using var rsa = RSA.Create(2048);
+            var request = new CertificateRequest("CN=Elmahata C4 test fixture", rsa,
+                HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+            using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5),
+                DateTimeOffset.UtcNow.AddDays(1));
+            File.WriteAllBytes(certificatePath, certificate.Export(X509ContentType.Pfx, password));
+
+            Microsoft.AspNetCore.Mvc.Testing.WebApplicationFactory<Program> Host(string name) =>
+                Factory.WithWebHostBuilder(builder => builder.ConfigureAppConfiguration(configuration =>
+                    configuration.AddInMemoryCollection(new Dictionary<string, string?>
+                    {
+                        ["DataProtection:KeyDirectory"] = ring.FullName,
+                        ["DataProtection:ApplicationName"] = name,
+                        ["DataProtection:CertificatePath"] = certificatePath,
+                        ["DataProtection:CertificatePassword"] = password
+                    })));
+
+            const string fixture = "synthetic-review-code";
+            string protectedCode;
+            using (var first = Host("elmahata-c4-test"))
+            {
+                protectedCode = first.Services.GetRequiredService<IDataProtectionProvider>()
+                    .CreateProtector("Elmahata.WebOrderPhoneCode.v1").Protect(fixture);
+            }
+            ring.GetFiles("key-*.xml").ShouldNotBeEmpty();
+            foreach (var key in ring.GetFiles("key-*.xml"))
+                File.ReadAllText(key.FullName).ShouldContain("encryptedSecret");
+
+            using var restarted = Host("elmahata-c4-test");
+            restarted.Services.GetRequiredService<IDataProtectionProvider>()
+                .CreateProtector("Elmahata.WebOrderPhoneCode.v1").Unprotect(protectedCode).ShouldBe(fixture);
+            using var isolated = Host("elmahata-c4-other");
+            Should.Throw<CryptographicException>(() => isolated.Services.GetRequiredService<IDataProtectionProvider>()
+                .CreateProtector("Elmahata.WebOrderPhoneCode.v1").Unprotect(protectedCode));
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+    }
+
     public StartupTests(ApiFactory factory)
         : base(factory)
     {

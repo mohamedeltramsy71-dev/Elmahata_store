@@ -34,6 +34,9 @@ public sealed partial class WebCatalogPublishingTests
         var cookie = opened.Headers.GetValues("Set-Cookie").Single(value => value.StartsWith("elmahata_store_guest="));
         cookie.ShouldContain("httponly", Case.Insensitive);
         cookie.ShouldContain("secure", Case.Insensitive);
+        cookie.ShouldContain("samesite=strict", Case.Insensitive);
+        cookie.ShouldContain("path=/api/v1/store", Case.Insensitive);
+        cookie.ShouldNotContain("domain=", Case.Insensitive);
         guest.DefaultRequestHeaders.Add("Cookie", cookie.Split(';')[0]);
         using var missingHeader = await guest.PutAsJsonAsync(item, new { quantity = 1 }, Token);
         missingHeader.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
@@ -42,6 +45,13 @@ public sealed partial class WebCatalogPublishingTests
         using var added = await guest.PutAsJsonAsync(item, new { quantity = 1 }, Token);
         added.StatusCode.ShouldBe(HttpStatusCode.OK);
         var guestCart = (await added.Content.ReadFromJsonAsync<WebCartDetails>(Token))!;
+        // A syntactically supplied but invalid customer credential cannot fall back
+        // to the existing guest identity or modify that cart.
+        guest.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", "invalid-customer-session");
+        using var confused = await guest.PutAsJsonAsync(item, new { quantity = 2 }, Token);
+        confused.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        guest.DefaultRequestHeaders.Authorization = null;
+        (await guest.GetFromJsonAsync<WebCartDetails>(CartRoute, Token))!.Items.Single().Quantity.ShouldBe(1);
         guestCart.Items.Single().ListingId.ShouldBe(listing);
         guestCart.Items.Single().Available.ShouldBeTrue();
 

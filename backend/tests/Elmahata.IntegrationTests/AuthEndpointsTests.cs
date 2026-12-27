@@ -150,6 +150,22 @@ public class AuthEndpointsTests : AccessTest
     }
 
     [Fact]
+    public async Task Cross_origin_web_refresh_does_not_consume_the_valid_cookie()
+    {
+        var user = await AddCashierAsync();
+        using var client = CreateClient();
+        var cookie = await CookieOfNewSessionAsync(client, user);
+        client.DefaultRequestHeaders.Add("Origin", "https://untrusted.example.test");
+        using var rejected = await PostAsync(client, Refresh, body: null, web: true, cookie: cookie);
+        rejected.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        rejected.Headers.Contains("Set-Cookie").ShouldBeFalse();
+        client.DefaultRequestHeaders.Remove("Origin");
+        using var genuine = await PostAsync(client, Refresh, body: null, web: true, cookie: cookie);
+        genuine.StatusCode.ShouldBe(HttpStatusCode.OK);
+        CookieValue(genuine).ShouldNotBe(cookie);
+    }
+
+    [Fact]
     public async Task Cookie_is_ignored_without_the_client_type_header()
     {
         var user = await AddCashierAsync();

@@ -117,6 +117,11 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
                 ["Jwt:SigningKey"] = _signingKey,
                 ["Security:PiiEncryptionKey"] = _piiEncryptionKey,
                 ["Seed:Enabled"] = "false",
+                // Tests never use a developer or production Data Protection ring.
+                ["DataProtection:KeyDirectory"] = "",
+                ["DataProtection:ApplicationName"] = "",
+                ["DataProtection:CertificatePath"] = "",
+                ["DataProtection:CertificatePassword"] = "",
                 // Never inherit real delivery credentials or OAuth configuration in tests.
                 ["WebCustomerProof:Email:Endpoint"] = "",
                 ["WebCustomerProof:Email:BearerToken"] = "",
