@@ -902,10 +902,11 @@ public sealed partial class WebCatalogPublishingTests
         var restricted = (await reviewVisitor.GetFromJsonAsync<WebGuestTracking>(orders + $"/{deliverable.Id}/tracking", OrderJson, Token))!;
         restricted.Shipment!.Status.ShouldBe(ShippingStatus.Delivered);
 
-        var productReviewBody = new { productId, stars = 5, comment = "Good product" };
+        var productReviewBody = new { productId, stars = 5, comment = PlainTextFixture };
         using var writtenReview = await reviewVisitor.PostAsJsonAsync(reviewPath, productReviewBody, Token);
-        writtenReview.StatusCode.ShouldBe(HttpStatusCode.OK);
+        await AssertPlainJsonAsync(writtenReview);
         var productReview = (await writtenReview.Content.ReadFromJsonAsync<PublicWebReview>(Token))!;
+        productReview.Comment.ShouldBe(PlainTextFixture);
 
         using var staffGrantResponse = await admin.PostAsync($"/api/v1/web-admin/orders/{deliveryId}/review-grant", null, Token);
         staffGrantResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
@@ -940,7 +941,10 @@ public sealed partial class WebCatalogPublishingTests
         storeReview.StatusCode.ShouldBe(HttpStatusCode.OK);
 
         const string publicReviews = "/api/v1/store/products/cart-phone/reviews";
-        var visible = (await reviewVisitor.GetFromJsonAsync<WebReviewPage>(publicReviews, Token))!;
+        using var visibleResponse = await reviewVisitor.GetAsync(publicReviews, Token);
+        await AssertPlainJsonAsync(visibleResponse);
+        var visible = (await visibleResponse.Content.ReadFromJsonAsync<WebReviewPage>(Token))!;
+        visible.Items.ShouldHaveSingleItem().Comment.ShouldBe(PlainTextFixture);
         visible.Count.ShouldBe(1);
         visible.Average.ShouldBe(5m);
         SetAdminKey("hide-web-product-review");
