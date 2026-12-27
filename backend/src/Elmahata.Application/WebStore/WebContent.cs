@@ -99,7 +99,9 @@ public sealed class WebContent(IAppDbContext db, WebCatalogDiscovery catalog, We
         var rows = await db.WebVideos.AsNoTracking().Where(row => row.BranchId == branch && (!active || row.IsActive) &&
              (position == null || row.Position == position.Value)).OrderBy(row => row.Position).ThenBy(row => row.SortOrder)
             .ThenBy(row => row.Id).Take(100).ToArrayAsync(token);
-        return rows.Select(Video).ToArray();
+        // A URL is generated only from a validated identifier, even if a legacy
+        // or externally maintained row contains unexpected data.
+        return rows.Where(row => WebYouTube.IsVideoId(row.YouTubeId)).Select(Video).ToArray();
     }
 
     public async Task<Result<WebVideoDetails>> SaveVideoAsync(int branch, long? id, WebVideoRequest request, CancellationToken token)
@@ -164,6 +166,9 @@ public static class WebYouTube
                 if (values.Length == 1) id = values[0][2..];
             }
         }
-        return id is { Length: 11 } && id.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_') ? id : null;
+        return IsVideoId(id) ? id : null;
     }
+
+    internal static bool IsVideoId(string? id) =>
+        id is { Length: 11 } && id.All(c => char.IsAsciiLetterOrDigit(c) || c is '-' or '_');
 }

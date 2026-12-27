@@ -23,3 +23,28 @@
 - اعرض التقارير حسب الفرع وتاريخ العمل. اجعل حقول القبض ورد الأموال والتسوية مستقلة عن الإيراد والربح في العرض. [عقد التقارير](../deploy/WEB-REPORTING.md)
 
 اربط رسائل الواجهة بكود الخطأ الذي يرجعه الخادم. اعرض إعادة تسجيل الدخول عند `401`، وعدم إتاحة الإجراء عند `403`، واطلب تحديث البيانات عند تعارض النسخة أو التسعير. اعرض المعاينة الجديدة قبل إعادة الإرسال إذا تغيّر الطلب.
+
+## Backend readiness F1 - Safe rendering contract
+
+- Every user/admin-supplied text field is plain text, including product and category
+  names, descriptions, page titles, review comments, contact names/messages and
+  activity/audit strings. Use Angular interpolation or textContent; do not insert
+  them into innerHTML, outerHTML, document.write, script, CSS, or event attributes.
+  JSON escaping is transport encoding, not a sanitizer after JSON is decoded.
+  Do not call bypassSecurityTrustHtml for API/user strings, or HTML-decode them again.
+- No rich HTML editor or arbitrary HTML/iframe content is supported by the current
+  API. If rich content is later required, agree a separate allowlisted sanitizer
+  and content contract before implementation.
+- Bind external navigation URLs through normal URL-safe bindings. For video iframe
+  resource URLs, validate the exact HTTPS origin https://www.youtube-nocookie.com
+  and path /embed/<11 ASCII letters, digits, dash or underscore>; reject credentials,
+  ports other than 443, query/fragment, extra path and non-matching IDs. Construct
+  the resource URL locally from that ID and only mark that constructed value as
+  trusted if Angular requires it. Never trust a raw supplied URL or HTML snippet.
+- The frontend CSP must be separate from the API CSP: restrict script/style/connect
+  sources to the actual deployed application, and frame-src to the required video
+  origin. Do not allow unsafe-inline or unsafe-eval without a separately reviewed
+  need. Test actual frontend rendering, including the stored text fixture and video
+  URLs, in the Angular delivery phase. These backend tests do not execute a browser DOM.
+- The contact delivery gateway must render sender/body as text (or context-encode
+  them if building an HTML email); never treat those fields as markup or headers.

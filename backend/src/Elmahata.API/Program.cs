@@ -40,8 +40,16 @@ builder.WebHost.ConfigureKestrel(options => options.AddServerHeader = false);
 builder.Services
     .AddControllers(options => options.Conventions.Add(
         new RouteTokenTransformerConvention(new KebabCaseParameterTransformer())))
-    .AddJsonOptions(options => options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter()))
+    .AddJsonOptions(options =>
+    {
+        options.JsonSerializerOptions.Converters.Add(new JsonStringEnumConverter());
+        // Explicit encoder: MVC responses and idempotent replay must both escape HTML-sensitive characters.
+        options.JsonSerializerOptions.Encoder = System.Text.Encodings.Web.JavaScriptEncoder.Default;
+    })
     .AddUtcDates();
+// Apply the same transport encoding outside MVC (e.g. middleware errors).
+builder.Services.ConfigureHttpJsonOptions(options =>
+    options.SerializerOptions.Encoder = System.Text.Encodings.Web.JavaScriptEncoder.Default);
 builder.Services.AddApiErrorHandling();
 builder.Services.AddInfrastructure();
 builder.Services.AddApiSecurity();
