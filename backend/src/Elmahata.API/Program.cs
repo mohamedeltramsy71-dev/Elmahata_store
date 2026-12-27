@@ -116,7 +116,7 @@ builder.Services.AddScoped<WebPaymentProofs>();
 builder.Services.AddScoped<WebReceiptPosting>();
 builder.Services.AddScoped<WebRefundPosting>();
 builder.Services.AddScoped<WebRefusalResolution>();
-builder.Services.AddDataProtection();
+builder.AddProtectedKeyRing();
 builder.Services.AddScoped<IWebReviewCodeProtection, WebReviewCodeProtection>();
 builder.Services.AddScoped<WebReviewAccess>();
 builder.Services.AddScoped<WebReviews>();
@@ -150,6 +150,9 @@ if (configurationErrors.Count != 0)
 {
     throw new OptionsValidationException("Startup", typeof(StartupConfigurationPolicy), configurationErrors);
 }
+
+// Resolve the final host key-ring configuration before seeding or other database I/O.
+_ = app.Services.GetRequiredService<Microsoft.AspNetCore.DataProtection.IDataProtectionProvider>();
 
 // On by default. The integration tests turn it off and seed their own database.
 if (app.Configuration.GetValue("Seed:Enabled", true))
@@ -187,6 +190,7 @@ else
 // Before the checks below, so a browser can read their answers and its preflight passes.
 app.UseCors();
 app.UseRateLimiter();
+app.UseMiddleware<BrowserMutationOrigin>();
 
 // Before authentication, so an old client is told to update rather than to sign in.
 app.UseClientVersionGate();

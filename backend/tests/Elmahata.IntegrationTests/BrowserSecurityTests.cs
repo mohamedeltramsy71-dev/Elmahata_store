@@ -111,6 +111,44 @@ public class BrowserSecurityTests : NetworkTest
         response.Headers.Location!.Scheme.ShouldBe("https");
     }
 
+    [Theory]
+    [InlineData("/api/v1/auth/refresh", "https://other.test")]
+    [InlineData("/api/v1/store/auth/logout", "https://other.test")]
+    [InlineData("/api/v1/store/cart/merge", "null")]
+    [InlineData("/api/v1/store/orders", "https://shop.test.evil.test")]
+    public async Task Untrusted_browser_write_is_rejected_before_the_action(string path, string origin)
+    {
+        using var factory = CreateFactory((Origins, Website));
+        using var client = factory.CreateClient();
+        using var response = await SendAsync(client, HttpMethod.Post, path,
+            ("Origin", origin), ("X-Client-Type", "web"));
+        response.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        (await response.Content.ReadAsStringAsync(Token)).ShouldContain("browser_origin_forbidden");
+        response.Headers.Contains("Set-Cookie").ShouldBeFalse();
+    }
+
+    [Fact]
+    public async Task Fetch_metadata_and_allowed_origin_preserve_the_browser_contract()
+    {
+        using var factory = CreateFactory((Origins, Website));
+        using var client = factory.CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri("https://api.test")
+        });
+        const string logout = "/api/v1/store/auth/logout";
+        using var missingOrigin = await SendAsync(client, HttpMethod.Post, logout,
+            ("Sec-Fetch-Site", "same-site"), ("X-Client-Type", "web"));
+        missingOrigin.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        using var trusted = await SendAsync(client, HttpMethod.Post, logout,
+            ("Origin", Website), ("Sec-Fetch-Site", "same-site"), ("X-Client-Type", "web"));
+        trusted.StatusCode.ShouldBe(HttpStatusCode.NoContent);
+        using var same = await SendAsync(client, HttpMethod.Post, logout,
+            ("Origin", "https://api.test"), ("Sec-Fetch-Site", "same-origin"), ("X-Client-Type", "web"));
+        same.StatusCode.ShouldBe(HttpStatusCode.NoContent);
+        using var native = await SendAsync(client, HttpMethod.Post, logout, ("X-Client-Type", "web"));
+        native.StatusCode.ShouldBe(HttpStatusCode.NoContent);
+    }
+
     private static Task<HttpResponseMessage> PreflightAsync(HttpClient client, string origin) =>
         SendAsync(
             client,

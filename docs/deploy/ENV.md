@@ -154,3 +154,33 @@ $b = New-Object byte[] 48
   restore rehearsal before changing the PII key. Preserve the shared Data
   Protection key ring across instances and deployments as required by WEB-REVIEWS.md.
 - No actual secret was rotated or provider contacted by this phase.
+
+## Browser authentication and Data Protection (C4)
+
+- Staff and customer refresh cookies remain host-only, Secure, HttpOnly and
+  SameSite=Strict, scoped to their respective auth routes. The guest cookie
+  remains host-only, Secure and HttpOnly on /api/v1/store. Send
+  X-Client-Type: web for cookie-based mutations. Use same-site HTTPS hosts.
+- Unsafe requests to /api/v1/auth and /api/v1/store with an Origin must match
+  the API origin or an exact Cors:AllowedOrigins entry; a same-site/cross-site
+  Fetch Metadata request without Origin is rejected. Native clients without
+  these browser headers retain their existing authentication. Browser CORS,
+  cookie scope and the custom header remain separate defenses. Verify real
+  domains, proxy forwarding and preflight in staging before deployment.
+- Production now requires DataProtection__KeyDirectory (existing absolute
+  directory), DataProtection__ApplicationName (stable per environment),
+  DataProtection__CertificatePath (absolute password-protected RSA PFX file),
+  and DataProtection__CertificatePassword (secret provider). Use a restricted,
+  durable directory outside the deployment, repo and public files; share it
+  between instances of the same environment only. Restrict PFX/key-directory
+  access to the service identity, keep certificate backups separately and
+  never publish them. The explicitly configured ring encrypts new keys at rest.
+  Do not reuse a plaintext ring. Retain old keys and decryption certificates
+  for rotation; coordinate certificate migration before switching profiles.
+- Changing a previously unconfigured key ring/app discriminator can invalidate
+  existing protected phone-review codes. Plan cutover after expiry or reissue
+  the codes; never delete keys to force rotation. Real host permissions,
+  key recovery and certificate rotation still require deployment rehearsal.
+- Login already issues fresh independent account session secrets. A confirmed
+  cart merge requires current versions of both carts; guest order access is
+  deliberately retained, and replay is scoped to the original account.
