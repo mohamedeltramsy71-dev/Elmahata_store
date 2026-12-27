@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using Elmahata.Infrastructure.Security;
 using Shouldly;
 
@@ -34,6 +35,27 @@ public class Pbkdf2PasswordHasherTests
     public void Hash_states_its_algorithm_and_iterations()
     {
         _hasher.Hash(_password).ShouldStartWith("pbkdf2-sha256.600000.");
+    }
+
+    [Fact]
+    public void Existing_iteration_count_with_unicode_password_remains_verifiable()
+    {
+        const string fixture = "Fixture-\u0639\u0631\u0628\u064a-42";
+        byte[] salt = Enumerable.Range(0, 16).Select(index => (byte)index).ToArray();
+        var expected = Rfc2898DeriveBytes.Pbkdf2(fixture, salt, 120_000, HashAlgorithmName.SHA256, 32);
+        var stored = $"pbkdf2-sha256.120000.{Convert.ToBase64String(salt)}.{Convert.ToBase64String(expected)}";
+        _hasher.Verify(fixture, stored).ShouldBeTrue();
+        _hasher.Verify(fixture + "x", stored).ShouldBeFalse();
+    }
+
+    [Fact]
+    public void New_hash_has_exact_salt_and_digest_sizes()
+    {
+        var parts = _hasher.Hash(_password).Split('.');
+        parts.Length.ShouldBe(4);
+        parts[1].ShouldBe("600000");
+        Convert.FromBase64String(parts[2]).Length.ShouldBe(16);
+        Convert.FromBase64String(parts[3]).Length.ShouldBe(32);
     }
 
     [Theory]

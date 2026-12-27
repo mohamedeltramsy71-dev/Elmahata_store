@@ -111,6 +111,87 @@ public sealed class WebCustomerTests(ApiFactory factory) : AccessTest(factory)
             .StatusCode.ShouldBe(HttpStatusCode.NotFound);
     }
 
+    [Fact]
+    public async Task Concurrent_customer_refresh_rotates_once_and_replay_revokes_the_winner()
+    {
+        var first = await RegisterAsync(Email, Phone);
+        var other = await RegisterAsync("second@example.test", "01123456789");
+        async Task<Elmahata.Application.Common.Result<CustomerSession>> RefreshOnce()
+        {
+            await using var scope = CreateScope();
+            return await scope.ServiceProvider.GetRequiredService<CustomerSessions>().RefreshAsync(first.RefreshToken, Token);
+        }
+
+        var results = await Task.WhenAll(Enumerable.Range(0, 3).Select(_ => RefreshOnce()));
+        var winner = results.Where(result => result.IsSuccess).ShouldHaveSingleItem().Value;
+        results.Count(result => result.IsFailure).ShouldBe(2);
+        await using var check = CreateScope();
+        var sessions = check.ServiceProvider.GetRequiredService<CustomerSessions>();
+        (await sessions.ResolveAsync(first.AccessToken, Token)).ShouldBeNull();
+        (await sessions.ResolveAsync(winner.AccessToken, Token)).ShouldBeNull();
+        (await sessions.ResolveAsync(other.AccessToken, Token)).ShouldNotBeNull();
+    }
+
+    [Fact]
+    public async Task Customer_rotation_and_logout_revoke_only_the_targeted_session()
+    {
+        var original = await RegisterAsync(Email, Phone);
+        var unrelated = await RegisterAsync("second@example.test", "01123456789");
+        CustomerSession replacement;
+        await using (var scope = CreateScope())
+        {
+            var sessions = scope.ServiceProvider.GetRequiredService<CustomerSessions>();
+            replacement = (await sessions.RefreshAsync(original.RefreshToken, Token)).Value;
+        }
+        await using (var scope = CreateScope())
+        {
+            var sessions = scope.ServiceProvider.GetRequiredService<CustomerSessions>();
+            (await sessions.ResolveAsync(original.AccessToken, Token)).ShouldBeNull();
+            (await sessions.ResolveAsync(replacement.AccessToken, Token)).ShouldNotBeNull();
+            await sessions.LogOutAsync(replacement.RefreshToken, Token);
+        }
+        await using var check = CreateScope();
+        var current = check.ServiceProvider.GetRequiredService<CustomerSessions>();
+        (await current.ResolveAsync(replacement.AccessToken, Token)).ShouldBeNull();
+        (await current.RefreshAsync(replacement.RefreshToken, Token)).IsFailure.ShouldBeTrue();
+        (await current.ResolveAsync(unrelated.AccessToken, Token)).ShouldNotBeNull();
+    }
+
+    [Fact]
+    public async Task Signup_proofs_expire_and_cannot_be_replayed_after_registration()
+    {
+        var provider = new TestProof();
+        await using var scope = CreateScope();
+        var accounts = Accounts(scope.ServiceProvider, provider, new TestGoogle());
+        (await accounts.BeginSignupAsync(new() { Email = Email, Phone = Phone }, Token)).IsSuccess.ShouldBeTrue();
+        var expired = Registration(Email, provider);
+        Factory.Clock.Advance(TimeSpan.FromMinutes(20) + TimeSpan.FromSeconds(1));
+        (await accounts.RegisterAsync(expired, Token)).IsFailure.ShouldBeTrue();
+        (await accounts.BeginSignupAsync(new() { Email = Email, Phone = Phone }, Token)).IsSuccess.ShouldBeTrue();
+        var fresh = Registration(Email, provider);
+        (await accounts.RegisterAsync(fresh, Token)).IsSuccess.ShouldBeTrue();
+        (await accounts.RegisterAsync(fresh, Token)).IsFailure.ShouldBeTrue();
+    }
+
+    [Fact]
+    public async Task Expired_reset_does_not_change_the_password_or_restore_a_session()
+    {
+        var registered = await RegisterAsync(Email, Phone);
+        var provider = new TestProof();
+        await using (var scope = CreateScope())
+        {
+            await Accounts(scope.ServiceProvider, provider, new TestGoogle()).ForgotAsync(Email, Token);
+        }
+        var expired = provider.Email;
+        Factory.Clock.Advance(TimeSpan.FromMinutes(20) + TimeSpan.FromSeconds(1));
+        await using var check = CreateScope();
+        var accounts = Accounts(check.ServiceProvider, provider, new TestGoogle());
+        (await accounts.ResetAsync(new() { Token = expired, Password = "Replacement777" }, Token)).IsFailure.ShouldBeTrue();
+        (await accounts.LoginAsync(new() { Email = Email, Password = Password }, Token)).IsSuccess.ShouldBeTrue();
+        (await accounts.LoginAsync(new() { Email = Email, Password = "Replacement777" }, Token)).IsFailure.ShouldBeTrue();
+        (await check.ServiceProvider.GetRequiredService<CustomerSessions>().ResolveAsync(registered.AccessToken, Token)).ShouldNotBeNull();
+    }
+
     private async Task<CustomerSession> RegisterAsync(string email, string phone)
     {
         await using var scope = CreateScope();

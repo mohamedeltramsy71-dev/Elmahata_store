@@ -47,6 +47,7 @@ public static class DependencyInjection
         services.AddDbContext<AppDbContext>(ConfigureDatabase);
         services.AddScoped<IAppDbContext>(provider => provider.GetRequiredService<AppDbContext>());
         services.AddScoped<IUserLock, UserRowLock>();
+        services.AddScoped<ICustomerAccountLock, CustomerAccountRowLock>();
         services.AddScoped<IStockRowLock, StockRowLock>();
         services.AddScoped<ISerialLock, SerialLock>();
         services.AddScoped<ISupplierBalanceLock, SupplierBalanceLock>();
