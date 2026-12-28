@@ -284,6 +284,31 @@ public sealed partial class WebCatalogPublishingTests
 
         using var admin = Factory.CreateClient();
         await UseTokenAsync(admin, staff);
+        var adminDetailsRoute = $"/api/v1/web-admin/orders/{orderId}";
+        using var publicDetails = await guest.GetAsync(adminDetailsRoute, Token);
+        publicDetails.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+        var unrelatedBranch = new Elmahata.Domain.Branches.Branch { Name = "Unrelated checkout branch" };
+        db.Branches.Add(unrelatedBranch);
+        await db.SaveChangesAsync(Token);
+        using var foreignDetails = await admin.GetAsync(adminDetailsRoute + $"?branchId={unrelatedBranch.Id}", Token);
+        foreignDetails.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        using var adminDetailsResponse = await admin.GetAsync(adminDetailsRoute, Token);
+        adminDetailsResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
+        adminDetailsResponse.Headers.CacheControl!.NoStore.ShouldBeTrue();
+        var detailJson = await adminDetailsResponse.Content.ReadFromJsonAsync<JsonElement>(Token);
+        foreach (var field in new[] { "address", "phone", "recipientName", "guestSessionId", "accountId", "proofs" })
+            detailJson.TryGetProperty(field, out _).ShouldBeFalse(field);
+        var adminDetails = detailJson.Deserialize<WebOrderAdminDetails>(OrderJson)!;
+        adminDetails.PublicId.ShouldBe(order.Id);
+        adminDetails.BranchId.ShouldBe(branch.Id);
+        adminDetails.Status.ShouldBe(WebOrderStatus.PendingReview);
+        adminDetails.Reservation.IsCurrent.ShouldBeTrue();
+        adminDetails.Reservation.Status.ShouldBe(Elmahata.Domain.Promotions.WebBenefitStatus.Pending);
+        adminDetails.Lines.Single().Quantity.ShouldBe(1);
+        adminDetails.Payments.Applied.ShouldBe(order.Total);
+        adminDetails.HasPendingPaymentProof.ShouldBeTrue();
+        adminDetails.Shipment.ShouldBeNull();
+
         admin.DefaultRequestHeaders.Add("Idempotency-Key", "requote-integration");
         using var proposed = await admin.PostAsJsonAsync($"/api/v1/web-admin/orders/{orderId}/requote",
             new { companyId = company.Id }, Token);
@@ -444,6 +469,14 @@ public sealed partial class WebCatalogPublishingTests
         result.Shipment.Status.ShouldBe(ShippingStatus.Ready);
         result.Shipment.PaidAtDispatch.ShouldBe(35m);
         result.Shipment.CodExpected.ShouldBe(25m);
+        var fulfilledDetails = (await admin.GetFromJsonAsync<WebOrderAdminDetails>(
+            $"/api/v1/web-admin/orders/{deliveryId}", OrderJson, Token))!;
+        fulfilledDetails.Status.ShouldBe(WebOrderStatus.Fulfilled);
+        fulfilledDetails.Reservation.Status.ShouldBe(Elmahata.Domain.Promotions.WebBenefitStatus.Confirmed);
+        fulfilledDetails.HasPendingPaymentProof.ShouldBeFalse();
+        fulfilledDetails.Shipment!.Id.ShouldBe(result.Shipment.Id);
+        fulfilledDetails.Shipment.PaidAtDispatch.ShouldBe(35m);
+        fulfilledDetails.Shipment.CodExpected.ShouldBe(25m);
         using var fulfilledAgain = await admin.PostAsJsonAsync(confirmRoute, new { }, Token);
         fulfilledAgain.StatusCode.ShouldBe(HttpStatusCode.OK);
         (await fulfilledAgain.Content.ReadFromJsonAsync<WebFulfillmentResult>(OrderJson, Token))!.Shipment!.Id

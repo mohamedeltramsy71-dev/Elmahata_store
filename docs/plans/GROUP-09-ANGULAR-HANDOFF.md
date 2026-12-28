@@ -52,3 +52,14 @@
 ### Web fulfillment with pending payment proof
 
 If confirmation returns HTTP 409 with `web_order_payment_proof_pending`, refresh proof status and send authorized staff to the order's proof review. After review, retry the same confirmation payload and idempotency key. Display prepaid and remaining COD from the confirmation result.
+
+### Staff order details
+
+GET `/api/v1/web-admin/orders/{id}` takes the numeric ID from the staff
+order list. It requires WebOrders.View and uses the existing branch scope.
+The response includes the order state, latest accepted attempt and reservation,
+line snapshots, shipping quote, payment totals, pending-proof indicator, and
+shipment when available. An attempt can be inactive while an updated quote is
+awaiting acceptance. Use the receipt and proof endpoints with their dedicated
+permissions for individual payment records. This summary omits customer
+contact details, account and session IDs, and proof contents.

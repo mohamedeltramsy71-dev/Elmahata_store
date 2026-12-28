@@ -21,6 +21,16 @@ public sealed class WebOrderAdminController(WebCatalogScope scope, WebOrderLifec
         return branch.IsFailure ? branch.Error.ToResponse() : Ok(await lifecycle.ReviewAsync(branch.Value, afterId, token));
     }
 
+    [HttpGet(Path + "/{id:long}")]
+    [HasPermission("WebOrders.View")]
+    public async Task<ActionResult<WebOrderAdminDetails>> Details(long id, [FromQuery] int? branchId, CancellationToken token)
+    {
+        var branch = await scope.AdminAsync(branchId, token);
+        if (branch.IsFailure) return branch.Error.ToResponse();
+        var result = await lifecycle.AdminDetailsAsync(branch.Value, id, token);
+        return result.IsSuccess ? Ok(result.Value) : result.Error.ToResponse();
+    }
+
     [HttpGet(Path + "/{id:long}/fulfillment-lines")]
     [HasPermission("WebOrders.View")]
     public async Task<ActionResult<IReadOnlyList<WebFulfillmentLineDetails>>> FulfillmentLines(long id, [FromQuery] int? branchId,
