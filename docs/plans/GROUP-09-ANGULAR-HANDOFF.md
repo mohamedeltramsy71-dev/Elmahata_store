@@ -63,3 +63,13 @@ shipment when available. An attempt can be inactive while an updated quote is
 awaiting acceptance. Use the receipt and proof endpoints with their dedicated
 permissions for individual payment records. This summary omits customer
 contact details, account and session IDs, and proof contents.
+
+### My orders
+
+GET `/api/v1/store/orders?pageSize=20` requires a customer session and lists
+orders for that account in the active store branch, newest order ID first.
+It returns `items` with the public ID, order number, status, submission time
+and latest accepted total, plus a nullable `nextBefore`. Pass that UUID as
+`before` with the same page size to continue. Valid sizes are 1 through 100.
+A cursor outside the current account and branch returns 404. Open the existing
+GET `/api/v1/store/orders/{publicId}` for details.
