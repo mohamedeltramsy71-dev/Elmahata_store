@@ -317,6 +317,9 @@ public sealed partial class WebCatalogPublishingTests
         proposal.Total.ShouldBe(60m);
         var pending = (await guest.GetFromJsonAsync<WebOrderDetails>(orders + $"/{order.Id}", OrderJson, Token))!;
         pending.Status.ShouldBe(WebOrderStatus.AwaitingApproval);
+        var requoteRecovery = await CaptureOrderCodeAsync(order.Id);
+        requoteRecovery.Phone.ShouldBe("+201012345678");
+        requoteRecovery.Code.Length.ShouldBe(6);
         pending.ProposedQuote!.Id.ShouldBe(proposal.Id);
         pending.Total.ShouldBe(55m);
         (await db.StockLevels.IgnoreQueryFilters().AsNoTracking().SingleAsync(row => row.VariantId == stockVariant, Token))
@@ -1032,6 +1035,8 @@ public sealed partial class WebCatalogPublishingTests
         ownerGrant.StatusCode.ShouldBe(HttpStatusCode.OK);
         var trackingGrant = (await ownerGrant.Content.ReadFromJsonAsync<WebOrderGrant>(Token))!;
         using var reviewVisitor = Factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false });
+        using var bareTracking = await reviewVisitor.GetAsync(orders + $"/{deliverable.Id}/tracking", Token);
+        bareTracking.StatusCode.ShouldBe(HttpStatusCode.NotFound);
         reviewVisitor.DefaultRequestHeaders.Add("X-Order-Grant", trackingGrant.Token);
         var restricted = (await reviewVisitor.GetFromJsonAsync<WebGuestTracking>(orders + $"/{deliverable.Id}/tracking", OrderJson, Token))!;
         restricted.Shipment!.Status.ShouldBe(ShippingStatus.Delivered);
@@ -1055,15 +1060,28 @@ public sealed partial class WebCatalogPublishingTests
         replayReview.StatusCode.ShouldBe(HttpStatusCode.OK);
         (await replayReview.Content.ReadFromJsonAsync<PublicWebReview>(Token))!.Id.ShouldBe(productReview.Id);
 
-        var phoneDelivery = new TestReviewPhoneDelivery();
-        await using (var phoneScope = CreateScope())
+        async Task<TestReviewPhoneDelivery> CaptureOrderCodeAsync(Guid publicId)
         {
+            var captured = new TestReviewPhoneDelivery();
+            await using var phoneScope = CreateScope();
             var scopeBinding = phoneScope.ServiceProvider.GetRequiredService<WebCatalogScope>();
             (await scopeBinding.PublicAsync(Token)).IsSuccess.ShouldBeTrue();
-            var phoneAccess = ActivatorUtilities.CreateInstance<WebReviewAccess>(phoneScope.ServiceProvider, phoneDelivery);
-            await phoneAccess.RequestCodeAsync(branch.Id, deliverable.Id, Token);
+            var phoneAccess = ActivatorUtilities.CreateInstance<WebReviewAccess>(phoneScope.ServiceProvider, captured);
+            await phoneAccess.RequestCodeAsync(branch.Id, publicId, Token);
+            return captured;
         }
+
+        var phoneDelivery = await CaptureOrderCodeAsync(deliverable.Id);
         phoneDelivery.Phone.ShouldBe("+201012345678");
+        using var knownRecovery = await reviewVisitor.PostAsync(orders + $"/{deliverable.Id}/request-code", null, Token);
+        using var unknownRecovery = await reviewVisitor.PostAsync(orders + $"/{Guid.NewGuid()}/request-code", null, Token);
+        knownRecovery.StatusCode.ShouldBe(HttpStatusCode.Accepted);
+        unknownRecovery.StatusCode.ShouldBe(HttpStatusCode.Accepted);
+        (await knownRecovery.Content.ReadAsStringAsync(Token)).ShouldBe(await unknownRecovery.Content.ReadAsStringAsync(Token));
+
+        var wrongCode = phoneDelivery.Code == "000000" ? "111111" : "000000";
+        using var invalidCode = await reviewVisitor.PostAsJsonAsync(orders + $"/{deliverable.Id}/verify-code", new { code = wrongCode }, Token);
+        invalidCode.StatusCode.ShouldBe(HttpStatusCode.NotFound);
         var codeRequest = new { code = phoneDelivery.Code };
         using var verifiedPhone = await reviewVisitor.PostAsJsonAsync(orders + $"/{deliverable.Id}/verify-code", codeRequest, Token);
         verifiedPhone.StatusCode.ShouldBe(HttpStatusCode.OK);
@@ -1125,6 +1143,23 @@ public sealed partial class WebCatalogPublishingTests
         finance.Shipping!.RefundedDeliveryFees.ShouldBe(40m);
         finance.Shipping.RefusalCharges.ShouldBe(45m);
         await WebStoreRehearsalTests.AssertReconciledAsync(db, Token);
+
+        Factory.Clock.Advance(TimeSpan.FromHours(1).Add(TimeSpan.FromSeconds(1)));
+        using var expiredTracking = await reviewVisitor.GetAsync(orders + $"/{deliverable.Id}/tracking", Token);
+        expiredTracking.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+
+        reviewVisitor.DefaultRequestHeaders.Remove("X-Order-Grant");
+        reviewVisitor.DefaultRequestHeaders.Add("X-Order-Grant", trackingGrant.Token);
+        using var stillValidTracking = await reviewVisitor.GetAsync(orders + $"/{deliverable.Id}/tracking", Token);
+        stillValidTracking.StatusCode.ShouldBe(HttpStatusCode.OK);
+        await UseTokenAsync(admin, staff);
+        SetAdminKey("revoke-review-access");
+        using var revoke = await admin.PostAsync($"/api/v1/web-admin/orders/{deliveryId}/revoke-guest-access", null, Token);
+        revoke.StatusCode.ShouldBe(HttpStatusCode.NoContent);
+        using var revokedTracking = await reviewVisitor.GetAsync(orders + $"/{deliverable.Id}/tracking", Token);
+        revokedTracking.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        using var sessionDetails = await guest.GetAsync(orders + $"/{deliverable.Id}", Token);
+        sessionDetails.StatusCode.ShouldBe(HttpStatusCode.OK);
     }
 
     private sealed class TestReviewPhoneDelivery : ICustomerProofDelivery
