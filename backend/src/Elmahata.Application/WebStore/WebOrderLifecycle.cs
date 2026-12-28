@@ -94,6 +94,51 @@ public sealed class WebOrderLifecycle(IAppDbContext db, IClock clock, ICurrentUs
             .Select(row => new WebOrderReviewItem(row.Id, row.PublicId, row.Number, row.Status, row.ExpiresAtUtc)).ToListAsync(token);
     }
 
+    public async Task<Result<WebOrderAdminDetails>> AdminDetailsAsync(int branch, long id, CancellationToken token)
+    {
+        if (scope.BranchId != branch || staff.UserId is null)
+            throw new InvalidOperationException("Order details require a staff branch.");
+
+        await using var transaction = await db.BeginConsistentReadAsync(token);
+        var order = await db.WebOrders.AsNoTracking().Where(row => row.BranchId == branch && row.Id == id)
+            .Select(row => new { row.Id, row.PublicId, row.Number, row.Status, row.SubmittedAtUtc,
+                row.ExpiresAtUtc, row.PendingQuoteId }).SingleOrDefaultAsync(token);
+        if (order is null) return Result<WebOrderAdminDetails>.Failure(Missing);
+
+        var attempt = await db.WebOrderAttempts.AsNoTracking()
+            .Where(row => row.BranchId == branch && row.OrderId == id)
+            .OrderByDescending(row => row.AttemptNo)
+            .Select(row => new { row.Id, row.AttemptNo, row.IsCurrent, row.AcceptedAtUtc, row.PriceDocumentId, row.Snapshot })
+            .FirstAsync(token);
+
+        var snapshot = JsonSerializer.Deserialize<WebCheckoutDetails>(attempt.Snapshot)!;
+        var lines = await (from line in db.WebOrderLineSnapshots.AsNoTracking()
+                           join price in db.PriceLines.IgnoreQueryFilters().AsNoTracking() on line.PriceLineId equals price.Id
+                           where line.BranchId == branch && line.AttemptId == attempt.Id && price.PriceDocumentId == attempt.PriceDocumentId
+                           orderby price.LineNo
+                           select new WebOrderAdminLine(price.Id, line.ListingVariantId, line.ProductName, line.VariantLabel,
+                               line.Sku, price.Quantity, price.ChargedUnitPrice, price.NetAmount)).ToArrayAsync(token);
+        var reservation = await db.WebBenefitReservations.IgnoreQueryFilters().AsNoTracking()
+            .Where(row => row.PriceDocumentId == attempt.PriceDocumentId && row.Document.BranchId == branch)
+            .Select(row => new { row.Status, row.ExpiresAtUtc }).SingleOrDefaultAsync(token);
+
+        var shipment = await (from fulfillment in db.WebFulfillments.AsNoTracking()
+                              join parcel in db.ShippingOrders.AsNoTracking() on fulfillment.ShippingOrderId equals parcel.Id
+                              where fulfillment.BranchId == branch && fulfillment.OrderId == id && parcel.BranchId == branch
+                              select new WebOrderAdminShipment(parcel.Id, parcel.Number, parcel.Status, parcel.TrackingNo,
+                                  parcel.DispatchedAtUtc, parcel.DeliveredAtUtc, parcel.PaidAtDispatch, parcel.CodExpected))
+            .SingleOrDefaultAsync(token);
+        var paid = await payments.ReadAsync(branch, id, token);
+        var pendingProof = await db.WebPaymentProofs.AsNoTracking().AnyAsync(row =>
+            row.BranchId == branch && row.OrderId == id && row.Status == WebPaymentProofStatus.Pending, token);
+
+        await transaction.CommitAsync(token);
+        return Result<WebOrderAdminDetails>.Success(new(order.Id, order.PublicId, branch, order.Number, order.Status,
+            order.SubmittedAtUtc, order.ExpiresAtUtc, order.PendingQuoteId is not null,
+            new(attempt.AttemptNo, attempt.IsCurrent, attempt.AcceptedAtUtc, reservation?.Status, reservation?.ExpiresAtUtc),
+            lines, snapshot.Shipping, snapshot.GoodsNet, snapshot.Total, paid, pendingProof, shipment));
+    }
+
     public async Task<IReadOnlyList<WebOrderExpiry>> DueAsync(CancellationToken token)
     {
         var now = clock.UtcNow;
