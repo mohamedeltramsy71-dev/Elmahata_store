@@ -20,6 +20,9 @@ public sealed record WebOrderDetails(Guid Id, string Number, WebOrderStatus Stat
     DateTime ExpiresAtUtc, WebCheckoutAddress Address, WebCheckoutShipping Shipping,
     IReadOnlyList<WebCheckoutLine> Lines, decimal GoodsNet, decimal Total, WebCheckoutDetails? ProposedQuote = null, WebOrderMoney? Payments = null, WebShipmentTracking? Shipment = null);
 
+public sealed record WebOrderListItem(Guid Id, string Number, WebOrderStatus Status, DateTime SubmittedAtUtc, decimal Total);
+public sealed record WebOrderListPage(IReadOnlyList<WebOrderListItem> Items, Guid? NextBefore);
+
 public sealed record WebShipmentTracking(string Number, ShippingStatus Status, string? TrackingNo,
     DateTime? DispatchedAtUtc, DateTime? DeliveredAtUtc);
 
@@ -49,6 +52,36 @@ public sealed class WebOrders(IAppDbContext db, WebCarts carts, WebCheckout chec
 
     public Task<Result<WebOrderDetails>> GetAsync(WebStoreAccess owner, Guid id, CancellationToken token) =>
         ReadAsync(owner, Owned(owner).Where(row => row.PublicId == id), token);
+
+    public async Task<Result<WebOrderListPage>> ListAsync(WebStoreAccess owner, Guid? before, int pageSize, CancellationToken token)
+    {
+        var owned = Owned(owner).AsNoTracking();
+        if (owner.PrincipalKind != WebPrincipalKind.Customer)
+            return Result<WebOrderListPage>.Failure(Error.Unauthorized("سجّل الدخول لعرض طلباتك.", "web_identity_invalid"));
+
+        if (pageSize is < 1 or > 100)
+            return Result<WebOrderListPage>.Failure(Error.Validation("حجم الصفحة لازم يكون بين 1 و100.", "web_order_page_size_invalid"));
+
+        if (before is Guid cursor)
+        {
+            var lastId = await owned.Where(row => row.PublicId == cursor).Select(row => (long?)row.Id).SingleOrDefaultAsync(token);
+            if (lastId is not long id) return Result<WebOrderListPage>.Failure(Missing);
+            owned = owned.Where(row => row.Id < id);
+        }
+
+        var rows = await (from order in owned
+                          join attempt in db.WebOrderAttempts.AsNoTracking() on order.Id equals attempt.OrderId
+                          join price in db.PriceDocuments.IgnoreQueryFilters().AsNoTracking() on attempt.PriceDocumentId equals price.Id
+                          where attempt.BranchId == owner.BranchId && price.BranchId == owner.BranchId &&
+                              attempt.AttemptNo == order.Attempts.Max(row => row.AttemptNo)
+                          orderby order.Id descending
+                          select new WebOrderListItem(order.PublicId, order.Number, order.Status, order.SubmittedAtUtc, price.Total))
+            .Take(pageSize + 1).ToListAsync(token);
+
+        var items = rows.Take(pageSize).ToArray();
+        Guid? next = rows.Count > pageSize ? items[^1].Id : null;
+        return Result<WebOrderListPage>.Success(new(items, next));
+    }
 
     private async Task<Result<WebRequestResult>> CreateAsync(WebStoreAccess owner, Guid quoteId, string key, CancellationToken token)
     {

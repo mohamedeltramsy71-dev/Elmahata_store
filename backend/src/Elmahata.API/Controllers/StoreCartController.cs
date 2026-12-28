@@ -146,6 +146,17 @@ public sealed class StoreCartController(WebStoreIdentity identity, WebCarts cart
         return result.IsSuccess ? StatusCode(StatusCodes.Status201Created, result.Value) : result.Error.ToResponse();
     }
 
+    [CustomerSessionRequired]
+    [HttpGet("~/api/v1/store/orders")]
+    public async Task<ActionResult<WebOrderListPage>> MyOrders([FromQuery] Guid? before,
+        [FromQuery] int pageSize = 20, CancellationToken token = default)
+    {
+        var owner = await identity.ResolveCustomerAsync(CustomerSessionAuthentication.AccountId(User), token);
+        if (owner.IsFailure) return owner.Error.ToResponse();
+        var result = await orders.ListAsync(owner.Value, before, pageSize, token);
+        return result.IsSuccess ? Ok(result.Value) : result.Error.ToResponse();
+    }
+
     [AllowAnonymous]
     [HttpGet("~/api/v1/store/orders/{id:guid}")]
     public async Task<ActionResult<WebOrderDetails>> GetOrder(Guid id, CancellationToken token)

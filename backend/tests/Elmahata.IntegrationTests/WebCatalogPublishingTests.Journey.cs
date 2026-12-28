@@ -155,6 +155,64 @@ public sealed partial class WebCatalogPublishingTests
         tracked.Status.ShouldBe(ShippingStatus.Delivered);
         tracked.Number.ShouldBe(shipment.Number);
 
+        using var guestList = await guest.GetAsync(orders, Token);
+        await ExpectJourneyStatusAsync(guestList, HttpStatusCode.Unauthorized);
+        using var staffList = await admin.GetAsync(orders, Token);
+        await ExpectJourneyStatusAsync(staffList, HttpStatusCode.Unauthorized);
+        using var badPageSize = await account.GetAsync(orders + "?pageSize=101", Token);
+        await ExpectJourneyStatusAsync(badPageSize, HttpStatusCode.BadRequest);
+
+        // Supply stock for two further orders after the single-unit race assertions.
+        await db.StockLevels.IgnoreQueryFilters().Where(row => row.BranchId == branch && row.VariantId == purchased.Id)
+            .ExecuteUpdateAsync(set => set.SetProperty(row => row.Quantity, row => row.Quantity + 2), Token);
+        var secondQuote = await QuoteAsync(account, null);
+        using var secondPlaced = await PostJourneyAsync(account, orders, "journey-account-second", new { quoteId = secondQuote.Id });
+        await ExpectJourneyStatusAsync(secondPlaced, HttpStatusCode.Created);
+        var secondOrder = (await secondPlaced.Content.ReadFromJsonAsync<WebOrderDetails>(OrderJson, Token)).ShouldNotBeNull();
+
+        using var otherAccount = Factory.CreateClient();
+        otherAccount.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
+            await CreateCartCustomerAsync("journey-other-account", "+201012345679"));
+        otherAccount.DefaultRequestHeaders.Add("X-Client-Type", "web");
+        var emptyOrders = await otherAccount.GetFromJsonAsync<WebOrderListPage>(orders, OrderJson, Token);
+        emptyOrders.ShouldNotBeNull().Items.ShouldBeEmpty();
+
+        var foreignQuote = await QuoteAsync(otherAccount, null);
+        using var foreignPlaced = await PostJourneyAsync(otherAccount, orders, "journey-other-order", new { quoteId = foreignQuote.Id });
+        await ExpectJourneyStatusAsync(foreignPlaced, HttpStatusCode.Created);
+        var foreignOrder = (await foreignPlaced.Content.ReadFromJsonAsync<WebOrderDetails>(OrderJson, Token)).ShouldNotBeNull();
+
+        using var firstPageResponse = await account.GetAsync(orders + "?pageSize=1", Token);
+        await ExpectJourneyStatusAsync(firstPageResponse, HttpStatusCode.OK);
+        firstPageResponse.Headers.CacheControl!.NoStore.ShouldBeTrue();
+        var firstPage = (await firstPageResponse.Content.ReadFromJsonAsync<WebOrderListPage>(OrderJson, Token)).ShouldNotBeNull();
+        firstPage.Items.ShouldHaveSingleItem().Id.ShouldBe(secondOrder.Id);
+        firstPage.Items[0].Total.ShouldBe(secondOrder.Total);
+        firstPage.NextBefore.ShouldBe(secondOrder.Id);
+
+        var secondPage = (await account.GetFromJsonAsync<WebOrderListPage>(
+            orders + $"?pageSize=1&before={firstPage.NextBefore}", OrderJson, Token)).ShouldNotBeNull();
+        secondPage.Items.ShouldHaveSingleItem().Id.ShouldBe(order.Id);
+        secondPage.Items[0].Total.ShouldBe(order.Total);
+        secondPage.NextBefore.ShouldBeNull();
+
+        using var foreignCursor = await account.GetAsync(orders + $"?before={foreignOrder.Id}", Token);
+        await ExpectJourneyStatusAsync(foreignCursor, HttpStatusCode.NotFound);
+        using var foreignOrderDetails = await account.GetAsync(orders + $"/{foreignOrder.Id}", Token);
+        await ExpectJourneyStatusAsync(foreignOrderDetails, HttpStatusCode.NotFound);
+
+        int otherBranch = await AddBranchAsync();
+        var activeSettings = await db.WebStoreSettings.IgnoreQueryFilters().SingleAsync(row => row.BranchId == branch, Token);
+        activeSettings.Enabled = false;
+        await db.SaveChangesAsync(Token);
+        db.WebStoreSettings.Add(new WebStoreSettings { BranchId = otherBranch, Enabled = true });
+        await db.SaveChangesAsync(Token);
+
+        var otherBranchOrders = (await account.GetFromJsonAsync<WebOrderListPage>(orders, OrderJson, Token)).ShouldNotBeNull();
+        otherBranchOrders.Items.ShouldBeEmpty();
+        using var wrongBranchCursor = await account.GetAsync(orders + $"?before={secondOrder.Id}", Token);
+        await ExpectJourneyStatusAsync(wrongBranchCursor, HttpStatusCode.NotFound);
+
         async Task<WebCheckoutDetails> QuoteAsync(HttpClient client, string? code)
         {
             using var item = await client.PutAsJsonAsync(CartRoute + $"/items/{option}", new { quantity = 1 }, Token);
