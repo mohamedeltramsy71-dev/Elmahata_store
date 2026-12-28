@@ -73,3 +73,12 @@ and latest accepted total, plus a nullable `nextBefore`. Pass that UUID as
 `before` with the same page size to continue. Valid sizes are 1 through 100.
 A cursor outside the current account and branch returns 404. Open the existing
 GET `/api/v1/store/orders/{publicId}` for details.
+
+### Delivery address proposal
+
+Use the existing staff requote action with an optional address object
+containing governorateId, city, and address. Show the accepted address and
+the proposed address separately while awaiting approval. The customer accepts
+the proposal by quote ID. After a conflict, refresh the order and keep the
+customer on the review screen. A retry of the same acceptance keeps the same
+idempotency key. The order number and original expiry stay fixed.
