@@ -112,7 +112,7 @@ public sealed class ShippingOrdersController(ShippingDispatchService dispatch, S
 
     [HttpPost("{id:long}/cancel-web")]
     [HasPermission("ShippingOrders.Approve")]
-    [HasPermission("WebOrders.Approve")]
+    [HasPermission("ShippingOrders.CloseWeb")]
     [Idempotent]
     public async Task<ActionResult<ClosedWebShipment>> CancelWeb(long id, [FromQuery] int? branchId,
         CloseWebShipmentRequest request, CancellationToken token)
@@ -123,7 +123,7 @@ public sealed class ShippingOrdersController(ShippingDispatchService dispatch, S
 
     [HttpPost("{id:long}/confirm-web-return")]
     [HasPermission("ShippingOrders.Approve")]
-    [HasPermission("WebOrders.Approve")]
+    [HasPermission("ShippingOrders.CloseWeb")]
     [Idempotent]
     public async Task<ActionResult<ClosedWebShipment>> ConfirmWebReturn(long id, [FromQuery] int? branchId,
         CloseWebShipmentRequest request, CancellationToken token)

@@ -19,10 +19,13 @@ public class PermissionCatalogTests
     {
         var all = PermissionCatalog.All;
 
-        all.Count(permission => permission.Scope == PermissionScope.Desktop).ShouldBe(153);
+        all.Count(permission => permission.Scope == PermissionScope.Desktop).ShouldBe(154);
         all.Count(permission => permission.Scope == PermissionScope.Web).ShouldBe(52);
         all.ShouldContain(permission => permission.Scope == PermissionScope.Web && permission.Code == "WebReturns.View");
         all.ShouldContain(permission => permission.Scope == PermissionScope.Web && permission.Code == "WebReturns.Create");
+        all.ShouldContain(permission => permission.Scope == PermissionScope.Desktop && permission.Code == "ShippingOrders.CloseWeb"
+            && !permission.IsOwnerOnly);
+        SystemRoles.CashierPermissions.ShouldNotContain("ShippingOrders.CloseWeb");
     }
 
     [Fact]

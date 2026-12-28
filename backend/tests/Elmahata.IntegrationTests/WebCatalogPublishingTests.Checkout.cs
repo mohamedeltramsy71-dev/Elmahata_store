@@ -664,12 +664,59 @@ public sealed partial class WebCatalogPublishingTests
         var ready = await FulfillForClosureAsync("cancel-web-shipment", 35m);
         var beforeCancel = await GoodsAsync();
         var closeRequest = new { reason = "Customer cancelled" };
-        using var aborted = await ChangeShippingAsync(ready.Shipment.Id, "cancel-web", "cancel-ready", closeRequest);
+        var shippingUser = await AddStaffAsync(Elmahata.Domain.Identity.UserType.DesktopStaff);
+        var shippingStaff = await db.Users.SingleAsync(row => row.Id == shippingUser.Id, Token);
+        shippingStaff.BranchId = branch.Id;
+        await db.SaveChangesAsync(Token);
+        await SetPermissionAsync(shippingStaff.Id, "ShippingOrders.Approve", Elmahata.Domain.Identity.PermissionEffect.Allow);
+        using var shippingClient = Factory.CreateClient();
+        await UseTokenAsync(shippingClient, shippingStaff);
+
+        var webUser = await AddStaffAsync(Elmahata.Domain.Identity.UserType.WebStaff);
+        await SetPermissionAsync(webUser.Id, "WebOrders.Approve", Elmahata.Domain.Identity.PermissionEffect.Allow);
+        using var webClient = Factory.CreateClient();
+        await UseTokenAsync(webClient, webUser);
+
+        var cashier = await AddStaffAsync(Elmahata.Domain.Identity.UserType.DesktopStaff, isCashier: true);
+        using var cashierClient = Factory.CreateClient();
+        await UseTokenAsync(cashierClient, cashier);
+
+        string closePath = $"/api/v1/shipping-orders/{ready.Shipment.Id}/cancel-web";
+        async Task<HttpResponseMessage> StaffCloseAsync(HttpClient client, string path, string key, object body)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = JsonContent.Create(body) };
+            request.Headers.Add("Idempotency-Key", key);
+            return await client.SendAsync(request, Token);
+        }
+
+        using var deniedShipping = await StaffCloseAsync(shippingClient, closePath, "cancel-ready", closeRequest);
+        deniedShipping.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        using var deniedWeb = await StaffCloseAsync(webClient, closePath, "cancel-ready-web", closeRequest);
+        deniedWeb.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        using var deniedCashier = await StaffCloseAsync(cashierClient, closePath, "cancel-ready-pos", closeRequest);
+        deniedCashier.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        (await GoodsAsync()).ShouldBe(beforeCancel);
+
+        await SetPermissionAsync(shippingStaff.Id, "ShippingOrders.CloseWeb", Elmahata.Domain.Identity.PermissionEffect.Allow);
+        using var deniedBranch = await StaffCloseAsync(shippingClient, closePath + $"?branchId={unrelatedBranch.Id}",
+            "cancel-ready-other-branch", closeRequest);
+        deniedBranch.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        (await GoodsAsync()).ShouldBe(beforeCancel);
+
+        using var aborted = await StaffCloseAsync(shippingClient, closePath, "cancel-ready", closeRequest);
         aborted.StatusCode.ShouldBe(HttpStatusCode.OK);
         var cancellation = (await aborted.Content.ReadFromJsonAsync<ClosedWebShipment>(OrderJson, Token))!;
         cancellation.Shipment.Status.ShouldBe(ShippingStatus.Cancelled);
         cancellation.RefundDue.ShouldBe(35m);
-        using var cancelledReplay = await ChangeShippingAsync(ready.Shipment.Id, "cancel-web", "cancel-ready", closeRequest);
+        var cancelledDueId = await db.WebRefundDues.IgnoreQueryFilters()
+            .Where(row => row.OrderId == ready.OrderId).Select(row => row.Id).SingleAsync(Token);
+        using var deniedPayout = await StaffCloseAsync(shippingClient, $"/api/v1/web-admin/refunds/{cancelledDueId}/pay",
+            "shipping-cannot-pay", new { });
+        deniedPayout.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        using var deniedSettlement = await StaffCloseAsync(shippingClient, "/api/v1/shipping-settlements",
+            "shipping-cannot-settle", new { });
+        deniedSettlement.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        using var cancelledReplay = await StaffCloseAsync(shippingClient, closePath, "cancel-ready", closeRequest);
         cancelledReplay.StatusCode.ShouldBe(HttpStatusCode.OK);
         (await GoodsAsync()).ShouldBe(beforeCancel + 1);
         using var closedDispatch = await ChangeShippingAsync(ready.Shipment.Id, "dispatch", "dispatch-cancelled", new { trackingNo = "CLOSED-1" });
@@ -749,13 +796,16 @@ public sealed partial class WebCatalogPublishingTests
             .ShouldBe(ProductUnitStatus.Sold);
         using var assign = await ChangeShippingAsync(refusedId, "assign-refusal-loss", "assign-web-loss", new { lossBearer = "Customer" });
         assign.StatusCode.ShouldBe(HttpStatusCode.OK);
-        using var returned = await ChangeShippingAsync(refusedId, "confirm-web-return", "return-refused-web", closeRequest);
+        string confirmWebReturn = $"/api/v1/shipping-orders/{refusedId}/confirm-web-return";
+        using var deniedWebReturn = await StaffCloseAsync(webClient, confirmWebReturn, "web-cannot-close-return", closeRequest);
+        deniedWebReturn.StatusCode.ShouldBe(HttpStatusCode.Forbidden);
+        using var returned = await StaffCloseAsync(shippingClient, confirmWebReturn, "return-refused-web", closeRequest);
         returned.StatusCode.ShouldBe(HttpStatusCode.OK);
         var closed = (await returned.Content.ReadFromJsonAsync<ClosedWebShipment>(OrderJson, Token))!;
         closed.Shipment.Status.ShouldBe(ShippingStatus.Returned);
         closed.RefundDue.ShouldBe(0m);
         closed.CustomerChargeForReview.ShouldBe(10m);
-        using var replayReturn = await ChangeShippingAsync(refusedId, "confirm-web-return", "return-refused-web", closeRequest);
+        using var replayReturn = await StaffCloseAsync(shippingClient, confirmWebReturn, "return-refused-web", closeRequest);
         replayReturn.StatusCode.ShouldBe(HttpStatusCode.OK);
         var returnedUnit = await db.ProductUnits.IgnoreQueryFilters().AsNoTracking().SingleAsync(row => row.Id == piece.Id, Token);
         returnedUnit.Status.ShouldBe(ProductUnitStatus.Defective);
