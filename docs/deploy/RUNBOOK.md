@@ -140,3 +140,38 @@ CREATE TABLE [dbo].[Group4LegacyCustomerLinks] (
 2. شغّل التطبيق بحساب التشغيل. اختبر Google ومزودي التحقق والتواصل ومفاتيح Data Protection الدائمة وHTTPS وخصوصية صور الإثبات على الاستضافة.
 3. نفّذ طلبًا تجريبيًا وراقب انقضاء الحجز بعد الموعد وتحرير المخزون، ثم نفّذ مسارًا يشمل اعتماد الدفع والتسليم والرد حسب [دليل تجربة النشر](WEB-REHEARSAL.md). اجمع نتيجة الاسترجاع وزمنه قبل اعتماد النشر.
 4. استخدم [عقود Angular](../plans/GROUP-09-ANGULAR-HANDOFF.md) و[مصفوفة التغطية](../plans/GROUP-09-CLOSURE.md) لمراجعة الواجهة مقابل الـ API.
+
+## Backend readiness G3 - backup and restore rehearsal
+
+The automated drill uses a synthetic Group 8 database. It takes a copy-only
+backup with a checksum, runs VERIFYONLY, restores to a new name and distinct
+files, and runs CHECKDB before and after applying the current EF migrations.
+It verifies the saved service-provider row and that a second migration run
+leaves the same migration history. The pre-upgrade database stays available
+during the drill as a rollback reference. Both disposable databases are
+removed after the check. The synthetic backup file is written to SQL Server's
+backup directory. For a shared SQL Express instance, have its operator remove
+only the exact synthetic path listed in the rehearsal output after review.
+
+The drill runs reconciliation scripts 02 through 06 on the restored,
+upgraded database. Any integrity row fails the drill. The second result
+from script 05 is an operational backlog and is reported separately. The
+database permissions check uses the repository grant batches with a
+temporary database-only principal. Test the actual runtime and migration
+logins separately on the target deployment platform.
+
+Before sending real backups to remote storage, protect the local backup folder
+with restricted access and encryption at rest, use an encrypted remote with
+restricted access, and keep recovery keys separately under authorized custody.
+Review the destination and retention policy before enabling the scheduled job.
+Verify that the backup and recovery keys can be retrieved from that destination.
+Record backup age and measured recovery time in a protected deployment drill.
+
+For deployment rehearsal, restore a protected copy into an isolated instance
+with unique target database and file paths. Keep the original database and
+backup intact. Apply migrations with the deployment identity, verify the
+runtime identity, and run reconciliation scripts 02 through 06. For rollback,
+stop writes, retain the failed copy for investigation, and restore the
+pre-upgrade backup on a separate instance or target. Reconcile any writes made
+since that backup before reopening. Empty reconciliation results cover the
+queries and data exercised by this rehearsal.

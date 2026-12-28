@@ -30,7 +30,7 @@ FROM dbo.PriceLines AS price
 JOIN dbo.PriceDocuments AS doc ON doc.Id = price.PriceDocumentId
 LEFT JOIN dbo.SaleInvoiceLines AS line ON line.Id = price.SaleInvoiceLineId
 WHERE (doc.Channel = 1 AND (line.Id IS NULL OR line.InvoiceId <> doc.SaleInvoiceId
-       OR line.LineNo <> price.LineNo OR line.VariantId <> price.VariantId OR line.Quantity <> price.Quantity
+       OR line.[LineNo] <> price.[LineNo] OR line.VariantId <> price.VariantId OR line.Quantity <> price.Quantity
        OR line.CatalogUnitPrice <> price.BaseUnitPrice OR line.ChargedUnitPrice <> price.ChargedUnitPrice
        OR line.NetAmount <> price.NetAmount))
    OR (doc.Channel = 2 AND price.SaleInvoiceLineId IS NOT NULL);
