@@ -56,21 +56,24 @@ public sealed class WebCatalogDiscovery(IAppDbContext db, WebCatalogListings lis
         IReadOnlyList<WebCatalogProduct> page;
         if (priceFilter)
         {
-            var cards = await LoadAsync(branch, ordered.Select(item => item.Row).ToArray(), false, token);
-            var filtered = cards.Select(card => card with
-                {
-                    Variants = card.Variants.Where(variant => variant.UnitPrice is decimal price &&
-                        (request.MinPrice == null || price >= request.MinPrice) && (request.MaxPrice == null || price <= request.MaxPrice)).ToArray(),
-                }).Where(card => card.Variants.Count != 0)
-                .Select(card => card with { FromPrice = card.Variants.Min(variant => variant.UnitPrice) }).ToArray();
+            var candidates = ordered.Select(item => item.Row).ToArray();
+            var options = await LoadOptionsAsync(branch, candidates, token);
+            var prices = await pricing.CatalogPricesAsync(branch, options.Select(item => item.Id).Distinct().ToArray(), token);
+            var matchingOptions = options.Where(item => prices.TryGetValue(item.Id, out var price) &&
+                (request.MinPrice == null || price.UnitPrice >= request.MinPrice) &&
+                (request.MaxPrice == null || price.UnitPrice <= request.MaxPrice)).ToLookup(item => item.ListingId);
+            var fromPrices = matchingOptions.ToDictionary(group => group.Key, group => group.Min(item => prices[item.Id].UnitPrice));
+            var filtered = candidates.Where(row => fromPrices.ContainsKey(row.Id)).ToArray();
             total = filtered.Length;
             var sorted = request.Sort switch
             {
-                WebCatalogSort.PriceAscending => filtered.OrderBy(card => card.FromPrice).ThenBy(card => card.Id),
-                WebCatalogSort.PriceDescending => filtered.OrderByDescending(card => card.FromPrice).ThenBy(card => card.Id),
+                WebCatalogSort.PriceAscending => filtered.OrderBy(row => fromPrices[row.Id]).ThenBy(row => row.Id),
+                WebCatalogSort.PriceDescending => filtered.OrderByDescending(row => fromPrices[row.Id]).ThenBy(row => row.Id),
                 _ => filtered.AsEnumerable(),
             };
-            page = sorted.Skip(skip).Take(request.PageSize).ToArray();
+            var pageRows = sorted.Skip(skip).Take(request.PageSize).ToArray();
+            var pageOptions = pageRows.SelectMany(row => matchingOptions[row.Id]).ToArray();
+            page = await LoadCardsAsync(branch, pageRows, pageOptions, prices, false, token);
         }
         else
         {
@@ -210,22 +213,35 @@ public sealed class WebCatalogDiscovery(IAppDbContext db, WebCatalogListings lis
     private async Task<WebCatalogProduct[]> LoadAsync(int branch, IReadOnlyList<Candidate> rows, bool withAttributes,
         CancellationToken token)
     {
-        if (rows.Count == 0)
-        {
-            return [];
-        }
+        var options = await LoadOptionsAsync(branch, rows, token);
+        var prices = await pricing.CatalogPricesAsync(branch, options.Select(item => item.Id).Distinct().ToArray(), token);
+        return await LoadCardsAsync(branch, rows, options, prices, withAttributes, token);
+    }
+
+    private async Task<List<CatalogOption>> LoadOptionsAsync(int branch, IReadOnlyList<Candidate> rows,
+        CancellationToken token)
+    {
+        if (rows.Count == 0) return [];
 
         var ids = rows.Select(row => row.Id).ToArray();
         var eligible = listings.Eligible(branch);
-        var options = await (from item in db.WebListingVariants.AsNoTracking()
-                             join variant in eligible on item.VariantId equals variant.Id
-                             where item.BranchId == branch && item.IsVisible && ids.Contains(item.ListingId)
-                             orderby item.SortOrder, item.Id
-                             select new { item.ListingId, ListingVariantId = item.Id, variant.Id, variant.DisplayName,
-                                 variant.Product.IsSerialTracked }).ToListAsync(token);
+        return await (from item in db.WebListingVariants.AsNoTracking()
+                      join variant in eligible on item.VariantId equals variant.Id
+                      where item.BranchId == branch && item.IsVisible && ids.Contains(item.ListingId)
+                      orderby item.SortOrder, item.Id
+                      select new CatalogOption(item.ListingId, item.Id, variant.Id, variant.DisplayName,
+                          variant.Product.IsSerialTracked)).ToListAsync(token);
+    }
+
+    private async Task<WebCatalogProduct[]> LoadCardsAsync(int branch, IReadOnlyList<Candidate> rows,
+        IReadOnlyList<CatalogOption> options, IReadOnlyDictionary<int, WebCartPricing.CatalogDisplayPrice> prices, bool withAttributes,
+        CancellationToken token)
+    {
+        if (rows.Count == 0) return [];
+
+        var ids = rows.Select(row => row.Id).ToArray();
         var variants = options.DistinctBy(row => row.Id).ToDictionary(row => row.Id, row => row.IsSerialTracked);
         var variantIds = variants.Keys.ToArray();
-        var prices = await pricing.CatalogPricesAsync(branch, variantIds, token);
         var availability = await stock.AvailableAsync(branch, variants, token);
         var attributes = withAttributes
             ? (await db.ProductVariantValues.AsNoTracking().Where(row => variantIds.Contains(row.VariantId))
@@ -257,12 +273,15 @@ public sealed class WebCatalogDiscovery(IAppDbContext db, WebCatalogListings lis
     private static List<Match> Rank(IReadOnlyList<Candidate> rows, string? query)
     {
         var normalized = SearchNormalizer.Normalize(query ?? string.Empty);
-        var exact = Matches(rows, normalized, false);
-        return exact.Count != 0 ? exact : Matches(rows, normalized, true);
+        if (normalized.Length == 0) return rows.Select(row => new Match(row, 0)).ToList();
+
+        var parts = normalized.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var exact = Matches(rows, normalized, parts, false);
+        return exact.Count != 0 ? exact : Matches(rows, normalized, parts, true);
     }
 
-    private static List<Match> Matches(IEnumerable<Candidate> rows, string query, bool fuzzy) => rows
-        .Select(row => new { Row = row, Score = WebSearchMatching.Score(query, row.Title, row.ProductName, row.CategoryName, fuzzy) })
+    private static List<Match> Matches(IEnumerable<Candidate> rows, string query, string[] parts, bool fuzzy) => rows
+        .Select(row => new { Row = row, Score = WebSearchMatching.Score(query, parts, row.Title, row.ProductName, row.CategoryName, fuzzy) })
         .Where(item => item.Score != null).Select(item => new Match(item.Row, item.Score!.Value)).ToList();
 
     private static IOrderedEnumerable<Match> Order(IEnumerable<Match> rows, WebCatalogSort sort) => sort switch
@@ -275,5 +294,6 @@ public sealed class WebCatalogDiscovery(IAppDbContext db, WebCatalogListings lis
     private static readonly Error NotFound = Error.NotFound("منتج المتجر غير موجود.", "web_product_not_found");
     private sealed record Candidate(long Id, string Slug, string Title, string? Description, long CategoryId,
         string CategoryName, string ProductName, int? BrandId, string? BrandName, int? FeaturedRank);
+    private sealed record CatalogOption(long ListingId, long ListingVariantId, int Id, string DisplayName, bool IsSerialTracked);
     private sealed record Match(Candidate Row, int Score);
 }

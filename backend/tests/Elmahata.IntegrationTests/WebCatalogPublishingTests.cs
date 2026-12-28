@@ -197,7 +197,25 @@ public sealed partial class WebCatalogPublishingTests(ApiFactory factory) : Acce
         featured.Items.Single().Id.ShouldBe(similar.Id);
         var byPrice = (await shopper.GetFromJsonAsync<PagedResult<WebCatalogProduct>>(
             PublicProducts + "?sort=PriceAscending&pageSize=1", Token))!;
-        byPrice.Items.Single().Id.ShouldBe(first.Id);
+        byPrice.TotalCount.ShouldBe(2);
+        var firstCard = byPrice.Items.Single();
+        firstCard.Id.ShouldBe(first.Id);
+        firstCard.FromPrice.ShouldBe(15m);
+        firstCard.CoverImageId.ShouldBe(detail.Product.CoverImageId);
+        firstCard.Variants.Single().Available.ShouldBe(detail.Product.Variants.Single().Available);
+        var nextPricePage = (await shopper.GetFromJsonAsync<PagedResult<WebCatalogProduct>>(
+            PublicProducts + "?sort=PriceAscending&pageSize=1&page=2", Token))!;
+        nextPricePage.TotalCount.ShouldBe(2);
+        nextPricePage.Items.Single().Id.ShouldBe(similar.Id);
+
+        var atPrice = (await shopper.GetFromJsonAsync<PagedResult<WebCatalogProduct>>(
+            PublicProducts + "?sort=PriceDescending&minPrice=15&maxPrice=15", Token))!;
+        atPrice.TotalCount.ShouldBe(1);
+        atPrice.Items.Single().Id.ShouldBe(first.Id);
+        var pastLastPage = (await shopper.GetFromJsonAsync<PagedResult<WebCatalogProduct>>(
+            PublicProducts + "?sort=PriceDescending&minPrice=15&maxPrice=15&pageSize=1&page=2", Token))!;
+        pastLastPage.TotalCount.ShouldBe(1);
+        pastLastPage.Items.ShouldBeEmpty();
         var related = (await shopper.GetFromJsonAsync<WebCatalogSuggestions>(PublicSuggestions + $"?listingId={first.Id}", Token))!;
         related.Related.Single().Id.ShouldBe(similar.Id);
         var excluded = (await shopper.GetFromJsonAsync<WebCatalogSuggestions>(
