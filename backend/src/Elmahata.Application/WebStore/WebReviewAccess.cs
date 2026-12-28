@@ -77,8 +77,12 @@ public sealed class WebReviewAccess(IAppDbContext db, IShippingRowLocks locks, I
         await using (var tx = await db.Database.BeginTransactionAsync(token))
         {
             await locks.WebOrdersAsync(branch, [order], token);
-            var snapshot = await db.WebOrderAttempts.AsNoTracking().Where(attempt => attempt.BranchId == branch &&
-                attempt.OrderId == order && attempt.IsCurrent).Select(attempt => attempt.Snapshot).SingleOrDefaultAsync(token);
+            // Repricing releases the current reservation before a replacement is accepted.
+            // Recover against the last accepted order, even with no current reservation.
+            var snapshot = await db.WebOrderAttempts.AsNoTracking()
+                .Where(attempt => attempt.BranchId == branch && attempt.OrderId == order)
+                .OrderByDescending(attempt => attempt.AttemptNo)
+                .Select(attempt => attempt.Snapshot).FirstOrDefaultAsync(token);
             phone = snapshot is null ? null : JsonSerializer.Deserialize<WebCheckoutDetails>(snapshot)?.Address.Phone;
             if (string.IsNullOrWhiteSpace(phone)) return;
             var now = clock.UtcNow;
