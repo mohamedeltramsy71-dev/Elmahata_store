@@ -207,6 +207,46 @@ public sealed partial class WebCatalogPublishingTests(ApiFactory factory) : Acce
         Factory.Clock.Advance(TimeSpan.FromMinutes(31));
         var expired = (await shopper.GetFromJsonAsync<WebCatalogProductDetail>(PublicProducts + "/iphone", Token))!;
         expired.Product.Variants.Single().UnitPrice.ShouldBe(24m);
+
+        await using var scope = CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var branch = await db.Branches.SingleAsync(row => row.IsMain, Token);
+        var supplier = await db.Suppliers.SingleAsync(Token);
+        var existingRelated = await db.WebListings.IgnoreQueryFilters().SingleAsync(row => row.Id == similar.Id, Token);
+        existingRelated.FeaturedRank = 2;
+        var stocklessProducts = Enumerable.Range(1, 17).Select(index =>
+            new Product { Name = $"Stockless {index}", SearchText = $"STOCKLESS {index}" }).ToArray();
+        db.Products.AddRange(stocklessProducts);
+        await db.SaveChangesAsync(Token);
+        var stocklessVariants = stocklessProducts.Select(item => Variant(item.Id, item.Name)).ToArray();
+        db.ProductVariants.AddRange(stocklessVariants);
+        await db.SaveChangesAsync(Token);
+        var history = new PurchaseInvoice
+        {
+            Number = "I1-RELATED", BranchId = branch.Id, SupplierId = supplier.Id,
+            InvoiceDateUtc = Factory.Clock.UtcNow, Total = stocklessVariants.Length * 20m,
+        };
+        foreach (var item in stocklessVariants)
+        {
+            history.Lines.Add(Line(item.Id, StockLocation.Goods));
+            var listing = new WebListing
+            {
+                BranchId = branch.Id, ProductId = item.ProductId, CategoryId = category.Id,
+                Slug = $"stockless-{item.Id}", Title = item.DisplayName, FeaturedRank = 1,
+                PublishedAtUtc = Factory.Clock.UtcNow,
+            };
+            listing.Variants.Add(new WebListingVariant { BranchId = branch.Id, VariantId = item.Id, IsVisible = true });
+            db.WebListings.Add(listing);
+        }
+        db.PurchaseInvoices.Add(history);
+        await db.SaveChangesAsync(Token);
+
+        var beyondFirstBatch = (await shopper.GetFromJsonAsync<WebCatalogSuggestions>(
+            PublicSuggestions + $"?listingId={first.Id}&take=1", Token))!;
+        beyondFirstBatch.Related.ShouldHaveSingleItem().Id.ShouldBe(similar.Id);
+        var noAvailable = (await shopper.GetFromJsonAsync<WebCatalogSuggestions>(
+            PublicSuggestions + $"?listingId={first.Id}&take=1&excludeListingIds={similar.Id}", Token))!;
+        noAvailable.Related.ShouldBeEmpty();
     }
 
     private async Task<(int Product, int Variant, int Brand)> ArrangeDiscoveryAsync(int actor, int product, int variant)
