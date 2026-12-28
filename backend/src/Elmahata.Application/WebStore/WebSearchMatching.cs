@@ -5,18 +5,14 @@ namespace Elmahata.Application.WebStore;
 /// <summary>Culture-independent storefront matching on the catalog's normalized Arabic text.</summary>
 internal static class WebSearchMatching
 {
-    public static int? Score(string normalized, string title, string product, string category, bool fuzzy)
+    public static int? Score(string normalized, string[] parts, string title, string product, string category, bool fuzzy)
     {
-        var names = new[] { SearchNormalizer.Normalize(title), SearchNormalizer.Normalize(product), SearchNormalizer.Normalize(category) };
-        if (normalized.Length == 0)
-        {
-            return 0;
-        }
+        var normalizedTitle = SearchNormalizer.Normalize(title);
+        if (normalizedTitle == normalized) return 0;
+        if (normalizedTitle.StartsWith(normalized, StringComparison.Ordinal)) return 1;
 
+        var names = new[] { normalizedTitle, SearchNormalizer.Normalize(product), SearchNormalizer.Normalize(category) };
         var words = names.SelectMany(value => value.Split(' ', StringSplitOptions.RemoveEmptyEntries)).ToArray();
-        var parts = normalized.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-        if (names[0] == normalized) return 0;
-        if (names[0].StartsWith(normalized, StringComparison.Ordinal)) return 1;
         if (parts.All(part => words.Any(word => word.StartsWith(part, StringComparison.Ordinal)))) return 2;
         if (parts.All(part => words.Any(word => word.Contains(part, StringComparison.Ordinal)))) return 3;
         if (!fuzzy || words.Length == 0)
