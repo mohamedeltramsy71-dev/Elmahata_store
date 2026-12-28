@@ -46,7 +46,7 @@ public sealed class WebCatalogDiscovery(IAppDbContext db, WebCatalogListings lis
             return Result<PagedResult<WebCatalogProduct>>.Success(new(cards, request.Page, request.PageSize, count));
         }
 
-        var found = Rank(await Project(query).ToListAsync(token), request.Q);
+        var found = Rank(await ProjectSearch(query).ToListAsync(token), request.Q);
         var ranking = request.Sort == WebCatalogSort.BestSelling
             ? await SalesScores(branch, clock.UtcNow.AddDays(-request.SalesDays)).ToDictionaryAsync(row => row.ListingId, row => row.Net, token)
             : null;
@@ -56,28 +56,31 @@ public sealed class WebCatalogDiscovery(IAppDbContext db, WebCatalogListings lis
         IReadOnlyList<WebCatalogProduct> page;
         if (priceFilter)
         {
-            var candidates = ordered.Select(item => item.Row).ToArray();
-            var options = await LoadOptionsAsync(branch, candidates, token);
+            var candidateIds = ordered.Select(item => item.Row.Id).ToArray();
+            var options = await LoadOptionsAsync(branch, candidateIds, token);
             var prices = await pricing.CatalogPricesAsync(branch, options.Select(item => item.Id).Distinct().ToArray(), token);
             var matchingOptions = options.Where(item => prices.TryGetValue(item.Id, out var price) &&
                 (request.MinPrice == null || price.UnitPrice >= request.MinPrice) &&
                 (request.MaxPrice == null || price.UnitPrice <= request.MaxPrice)).ToLookup(item => item.ListingId);
             var fromPrices = matchingOptions.ToDictionary(group => group.Key, group => group.Min(item => prices[item.Id].UnitPrice));
-            var filtered = candidates.Where(row => fromPrices.ContainsKey(row.Id)).ToArray();
+            var filtered = candidateIds.Where(fromPrices.ContainsKey).ToArray();
             total = filtered.Length;
             var sorted = request.Sort switch
             {
-                WebCatalogSort.PriceAscending => filtered.OrderBy(row => fromPrices[row.Id]).ThenBy(row => row.Id),
-                WebCatalogSort.PriceDescending => filtered.OrderByDescending(row => fromPrices[row.Id]).ThenBy(row => row.Id),
+                WebCatalogSort.PriceAscending => filtered.OrderBy(id => fromPrices[id]).ThenBy(id => id),
+                WebCatalogSort.PriceDescending => filtered.OrderByDescending(id => fromPrices[id]).ThenBy(id => id),
                 _ => filtered.AsEnumerable(),
             };
-            var pageRows = sorted.Skip(skip).Take(request.PageSize).ToArray();
-            var pageOptions = pageRows.SelectMany(row => matchingOptions[row.Id]).ToArray();
+            var pageIds = sorted.Skip(skip).Take(request.PageSize).ToArray();
+            var pageRows = await LoadPageRowsAsync(query, pageIds, token);
+            var pageOptions = pageIds.SelectMany(id => matchingOptions[id]).ToArray();
             page = await LoadCardsAsync(branch, pageRows, pageOptions, prices, false, token);
         }
         else
         {
-            page = await LoadAsync(branch, ordered.Skip(skip).Take(request.PageSize).Select(item => item.Row).ToArray(), false, token);
+            var pageIds = ordered.Skip(skip).Take(request.PageSize).Select(item => item.Row.Id).ToArray();
+            var pageRows = await LoadPageRowsAsync(query, pageIds, token);
+            page = await LoadAsync(branch, pageRows, false, token);
         }
 
         await transaction.CommitAsync(token);
@@ -114,7 +117,7 @@ public sealed class WebCatalogDiscovery(IAppDbContext db, WebCatalogListings lis
         IReadOnlyList<WebCatalogProduct> related = [];
         if (!string.IsNullOrWhiteSpace(request.Q))
         {
-            var found = await Project(query).ToListAsync(token);
+            var found = await ProjectSearch(query).ToListAsync(token);
             matches = Order(Rank(found, request.Q), WebCatalogSort.Relevance).Take(request.Take)
                 .Select(item => new WebSearchSuggestion(item.Row.Id, item.Row.Slug, item.Row.Title)).ToArray();
         }
@@ -206,24 +209,34 @@ public sealed class WebCatalogDiscovery(IAppDbContext db, WebCatalogListings lis
 
     private static IQueryable<Candidate> Project(IQueryable<WebListing> query) =>
         query.Select(row => new Candidate(row.Id, row.Slug, row.Title,
-            row.Description, row.CategoryId, row.Category.Name, row.Product.Name,
+            row.Description, row.CategoryId,
             row.Product.Brand != null && row.Product.Brand.IsActive ? row.Product.BrandId : null,
             row.Product.Brand != null && row.Product.Brand.IsActive ? row.Product.Brand.Name : null, row.FeaturedRank));
+
+    private static IQueryable<SearchCandidate> ProjectSearch(IQueryable<WebListing> query) =>
+        query.Select(row => new SearchCandidate(row.Id, row.Slug, row.Title,
+            row.Category.Name, row.Product.Name, row.FeaturedRank));
+
+    private static async Task<Candidate[]> LoadPageRowsAsync(IQueryable<WebListing> query, long[] pageIds,
+        CancellationToken token)
+    {
+        if (pageIds.Length == 0) return [];
+
+        var rows = await Project(query.Where(row => pageIds.Contains(row.Id))).ToDictionaryAsync(row => row.Id, token);
+        return pageIds.Select(id => rows[id]).ToArray();
+    }
 
     private async Task<WebCatalogProduct[]> LoadAsync(int branch, IReadOnlyList<Candidate> rows, bool withAttributes,
         CancellationToken token)
     {
-        var options = await LoadOptionsAsync(branch, rows, token);
+        var options = await LoadOptionsAsync(branch, rows.Select(row => row.Id).ToArray(), token);
         var prices = await pricing.CatalogPricesAsync(branch, options.Select(item => item.Id).Distinct().ToArray(), token);
         return await LoadCardsAsync(branch, rows, options, prices, withAttributes, token);
     }
 
-    private async Task<List<CatalogOption>> LoadOptionsAsync(int branch, IReadOnlyList<Candidate> rows,
-        CancellationToken token)
+    private async Task<List<CatalogOption>> LoadOptionsAsync(int branch, long[] ids, CancellationToken token)
     {
-        if (rows.Count == 0) return [];
-
-        var ids = rows.Select(row => row.Id).ToArray();
+        if (ids.Length == 0) return [];
         var eligible = listings.Eligible(branch);
         return await (from item in db.WebListingVariants.AsNoTracking()
                       join variant in eligible on item.VariantId equals variant.Id
@@ -270,7 +283,7 @@ public sealed class WebCatalogDiscovery(IAppDbContext db, WebCatalogListings lis
         }).ToArray();
     }
 
-    private static List<Match> Rank(IReadOnlyList<Candidate> rows, string? query)
+    private static List<Match> Rank(IReadOnlyList<SearchCandidate> rows, string? query)
     {
         var normalized = SearchNormalizer.Normalize(query ?? string.Empty);
         if (normalized.Length == 0) return rows.Select(row => new Match(row, 0)).ToList();
@@ -280,7 +293,7 @@ public sealed class WebCatalogDiscovery(IAppDbContext db, WebCatalogListings lis
         return exact.Count != 0 ? exact : Matches(rows, normalized, parts, true);
     }
 
-    private static List<Match> Matches(IEnumerable<Candidate> rows, string query, string[] parts, bool fuzzy) => rows
+    private static List<Match> Matches(IEnumerable<SearchCandidate> rows, string query, string[] parts, bool fuzzy) => rows
         .Select(row => new { Row = row, Score = WebSearchMatching.Score(query, parts, row.Title, row.ProductName, row.CategoryName, fuzzy) })
         .Where(item => item.Score != null).Select(item => new Match(item.Row, item.Score!.Value)).ToList();
 
@@ -293,7 +306,9 @@ public sealed class WebCatalogDiscovery(IAppDbContext db, WebCatalogListings lis
 
     private static readonly Error NotFound = Error.NotFound("منتج المتجر غير موجود.", "web_product_not_found");
     private sealed record Candidate(long Id, string Slug, string Title, string? Description, long CategoryId,
-        string CategoryName, string ProductName, int? BrandId, string? BrandName, int? FeaturedRank);
+        int? BrandId, string? BrandName, int? FeaturedRank);
+    private sealed record SearchCandidate(long Id, string Slug, string Title, string CategoryName,
+        string ProductName, int? FeaturedRank);
     private sealed record CatalogOption(long ListingId, long ListingVariantId, int Id, string DisplayName, bool IsSerialTracked);
-    private sealed record Match(Candidate Row, int Score);
+    private sealed record Match(SearchCandidate Row, int Score);
 }

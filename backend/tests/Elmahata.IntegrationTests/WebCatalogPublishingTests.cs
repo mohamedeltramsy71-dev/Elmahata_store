@@ -166,7 +166,7 @@ public sealed partial class WebCatalogPublishingTests(ApiFactory factory) : Acce
         var first = await CreatePublishedAsync(admin, new()
         {
             ProductId = product, CategoryId = category.Id, Slug = "iphone", Title = "أيفون برو",
-            FeaturedRank = 2, VariantIds = [variant],
+            FeaturedRank = 2, VariantIds = [variant], Description = "Public phone details",
         });
         var similar = await CreatePublishedAsync(admin, new()
         {
@@ -177,10 +177,18 @@ public sealed partial class WebCatalogPublishingTests(ApiFactory factory) : Acce
         var typo = Uri.EscapeDataString("ايفنو");
         var suggestions = (await shopper.GetFromJsonAsync<WebCatalogSuggestions>(PublicSuggestions + $"?q={typo}", Token))!;
         suggestions.Search.Single().ListingId.ShouldBe(first.Id);
+        suggestions.Search.Single().Slug.ShouldBe("iphone");
         var prefix = Uri.EscapeDataString("ايف");
         var matches = (await shopper.GetFromJsonAsync<PagedResult<WebCatalogProduct>>(
             PublicProducts + $"?q={prefix}&brandId={brand}&categoryId={category.Id}&maxPrice=16", Token))!;
         matches.Items.Single().FromPrice.ShouldBe(15m);
+        matches.Items.Single().Description.ShouldBe("Public phone details");
+        matches.Items.Single().BrandId.ShouldBe(brand);
+
+        var searchedFeatured = (await shopper.GetFromJsonAsync<PagedResult<WebCatalogProduct>>(
+            PublicProducts + "?q=phones&sort=Featured&pageSize=2", Token))!;
+        searchedFeatured.TotalCount.ShouldBe(2);
+        searchedFeatured.Items.Select(item => item.Id).ShouldBe(new[] { similar.Id, first.Id });
 
         using var response = await shopper.GetAsync(PublicProducts + "/iphone", Token);
         response.StatusCode.ShouldBe(HttpStatusCode.OK);
