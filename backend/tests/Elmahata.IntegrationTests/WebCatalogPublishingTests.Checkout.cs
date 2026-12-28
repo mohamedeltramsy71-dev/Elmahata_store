@@ -309,9 +309,30 @@ public sealed partial class WebCatalogPublishingTests
         adminDetails.HasPendingPaymentProof.ShouldBeTrue();
         adminDetails.Shipment.ShouldBeNull();
 
-        admin.DefaultRequestHeaders.Add("Idempotency-Key", "requote-integration");
-        using var proposed = await admin.PostAsJsonAsync($"/api/v1/web-admin/orders/{orderId}/requote",
-            new { companyId = company.Id }, Token);
+        string requotePath = $"/api/v1/web-admin/orders/{orderId}/requote";
+        var otherGovernorate = await db.Governorates.FirstAsync(row => row.Id != governorate.Id && row.IsActive, Token);
+        var newDestination = new { address = new { governorateId = otherGovernorate.Id, city = "New City", address = "New Street" } };
+
+        SetAdminKey("requote-no-route");
+        using var noDestinationRoute = await admin.PostAsJsonAsync(requotePath, newDestination, Token);
+        noDestinationRoute.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        (await db.StockLevels.IgnoreQueryFilters().AsNoTracking().SingleAsync(row => row.VariantId == stockVariant, Token))
+            .ReservedQuantity.ShouldBe(2);
+        (await guest.GetFromJsonAsync<WebOrderDetails>(orders + $"/{order.Id}", OrderJson, Token))!.Status
+            .ShouldBe(WebOrderStatus.PendingReview);
+
+        db.WebDeliveryRoutes.Add(new WebDeliveryRoute
+        {
+            BranchId = branch.Id, CompanyId = company.Id, GovernorateId = otherGovernorate.Id, IsActive = true,
+        });
+        db.ShippingRates.Add(new ShippingRate
+        {
+            CompanyId = company.Id, GovernorateId = otherGovernorate.Id, Amount = 40m, CreatedById = staff.Id,
+            CreatedAtUtc = Factory.Clock.UtcNow, EffectiveFromUtc = Factory.Clock.UtcNow,
+        });
+        await db.SaveChangesAsync(Token);
+        SetAdminKey("requote-integration");
+        using var proposed = await admin.PostAsJsonAsync(requotePath, newDestination, Token);
         proposed.StatusCode.ShouldBe(HttpStatusCode.OK);
         var proposal = (await proposed.Content.ReadFromJsonAsync<WebCheckoutDetails>(Token))!;
         proposal.Total.ShouldBe(60m);
@@ -322,15 +343,38 @@ public sealed partial class WebCatalogPublishingTests
         requoteRecovery.Code.Length.ShouldBe(6);
         pending.ProposedQuote!.Id.ShouldBe(proposal.Id);
         pending.Total.ShouldBe(55m);
+        pending.Address.ShouldBe(order.Address);
+        proposal.Address.GovernorateId.ShouldBe(otherGovernorate.Id);
+        proposal.Address.Address.ShouldBe("New Street");
+        proposal.Address.Phone.ShouldBe(order.Address.Phone);
+        proposal.Address.WhatsApp.ShouldBe(order.Address.WhatsApp);
+        proposal.Address.RecipientName.ShouldBe(order.Address.RecipientName);
         (await db.StockLevels.IgnoreQueryFilters().AsNoTracking().SingleAsync(row => row.VariantId == stockVariant, Token))
             .ReservedQuantity.ShouldBe(1);
 
-        using var approve = await guest.PostAsJsonAsync(orders + $"/{order.Id}/accept-quote", new { quoteId = proposal.Id }, Token);
+        string acceptPath = orders + $"/{order.Id}/accept-quote";
+        var acceptance = new { quoteId = proposal.Id };
+        var stockRows = db.StockLevels.IgnoreQueryFilters().Where(row => row.VariantId == stockVariant && row.BranchId == branch.Id);
+        await stockRows.ExecuteUpdateAsync(set => set.SetProperty(row => row.Quantity, 1), Token);
+        using var unavailableStock = await guest.PostAsJsonAsync(acceptPath, acceptance, Token);
+        unavailableStock.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        (await db.WebOrderAttempts.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(1);
+        var stillPending = (await guest.GetFromJsonAsync<WebOrderDetails>(orders + $"/{order.Id}", OrderJson, Token))!;
+        stillPending.ProposedQuote!.Id.ShouldBe(proposal.Id);
+        stillPending.Address.ShouldBe(order.Address);
+        await stockRows.ExecuteUpdateAsync(set => set.SetProperty(row => row.Quantity, 2), Token);
+
+        using var approve = await guest.PostAsJsonAsync(acceptPath, acceptance, Token);
         approve.StatusCode.ShouldBe(HttpStatusCode.OK);
+        using var approvalReplay = await guest.PostAsJsonAsync(acceptPath, acceptance, Token);
+        approvalReplay.StatusCode.ShouldBe(HttpStatusCode.OK);
         var updated = (await guest.GetFromJsonAsync<WebOrderDetails>(orders + $"/{order.Id}", OrderJson, Token))!;
         updated.Number.ShouldBe(order.Number);
         updated.Status.ShouldBe(WebOrderStatus.PendingReview);
         updated.Total.ShouldBe(60m);
+        updated.Address.ShouldBe(proposal.Address);
+        updated.Shipping.GovernorateId.ShouldBe(otherGovernorate.Id);
+        updated.Payments!.Applied.ShouldBe(pending.Payments!.Applied);
         updated.ExpiresAtUtc.ShouldBe(order.ExpiresAtUtc);
         (await db.WebOrderAttempts.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(2);
         (await db.StockLevels.IgnoreQueryFilters().AsNoTracking().SingleAsync(row => row.VariantId == stockVariant, Token))

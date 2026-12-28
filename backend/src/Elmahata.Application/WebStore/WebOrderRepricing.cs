@@ -13,6 +13,9 @@ public sealed class WebOrderRepricing(IAppDbContext db, IClock clock, ShippingQu
 {
     private static readonly Error Changed = Error.Conflict("معاينة التغيير لم تعد صالحة.", "web_quote_changed");
 
+    private static readonly Error RouteUnavailable = Error.NotFound(
+        "المحافظة المطلوبة خارج مسارات التوصيل المتاحة للفرع.", "web_route_unavailable");
+
     internal async Task<Result<WebCheckoutDetails>> ProposeAsync(WebOrder order, WebOrderAttempt old,
         WebOrderRequoteRequest request, CancellationToken token)
     {
@@ -21,13 +24,33 @@ public sealed class WebOrderRepricing(IAppDbContext db, IClock clock, ShippingQu
         var snapshot = JsonSerializer.Deserialize<WebCheckoutDetails>(old.Snapshot)!;
         var id = Guid.NewGuid();
         var expires = order.ExpiresAtUtc < clock.UtcNow.AddMinutes(15) ? order.ExpiresAtUtc : clock.UtcNow.AddMinutes(15);
-        var rebuilt = await PriceAsync(order, snapshot, request.CompanyId ?? old.CompanyId,
+        var address = snapshot.Address;
+        if (request.Address is { } change)
+        {
+            var destination = address with
+            {
+                GovernorateId = change.GovernorateId, City = change.City.Trim(), Address = change.Address.Trim(),
+            };
+            if (destination != address) address = destination with { PostalCode = null };
+        }
+
+        int company = request.CompanyId ?? old.CompanyId;
+        if (address.GovernorateId != old.GovernorateId)
+        {
+            var routedCompany = await ActiveCompanyAsync(order.BranchId, address.GovernorateId, token);
+            if (routedCompany is not int configured || (request.CompanyId is int requested && requested != configured))
+                return Result<WebCheckoutDetails>.Failure(RouteUnavailable);
+            company = configured;
+        }
+
+        var rebuilt = await PriceAsync(order, snapshot with { Address = address }, company,
             request.RemoveCoupon ? null : previous.CouponVersionId, expires, id, token);
         if (rebuilt.IsFailure) return Result<WebCheckoutDetails>.Failure(rebuilt.Error);
         var result = rebuilt.Value;
         if (result.Details.Fingerprint == snapshot.Fingerprint &&
             result.Details.Shipping.CompanyId == snapshot.Shipping.CompanyId &&
-            result.Details.Shipping.RateId == snapshot.Shipping.RateId)
+            result.Details.Shipping.RateId == snapshot.Shipping.RateId &&
+            result.Details.Address == snapshot.Address)
             return Result<WebCheckoutDetails>.Failure(Error.Conflict("السعر والتعريفة لسه زي ما هما.", "web_quote_unchanged"));
 
         db.WebCheckoutQuotes.Add(new WebCheckoutQuote
@@ -47,14 +70,18 @@ public sealed class WebOrderRepricing(IAppDbContext db, IClock clock, ShippingQu
             return Result<long>.Failure(Changed);
 
         var snapshot = JsonSerializer.Deserialize<WebCheckoutDetails>(quote.Snapshot)!;
+        var latest = await db.WebOrderAttempts.Where(row => row.BranchId == order.BranchId && row.OrderId == order.Id)
+            .OrderByDescending(row => row.AttemptNo).Include(row => row.Lines).FirstAsync(token);
+        if (latest.IsCurrent) return Result<long>.Failure(Changed);
+
+        if (snapshot.Address.GovernorateId != latest.GovernorateId &&
+            await ActiveCompanyAsync(order.BranchId, snapshot.Address.GovernorateId, token) != snapshot.Shipping.CompanyId)
+            return Result<long>.Failure(Changed);
+
         var rebuilt = await PriceAsync(order, snapshot, snapshot.Shipping.CompanyId, quote.CouponVersionId, quote.ExpiresAtUtc, id, token);
         if (rebuilt.IsFailure || rebuilt.Value.Details.Fingerprint != snapshot.Fingerprint ||
             rebuilt.Value.Details.Shipping.RateId != snapshot.Shipping.RateId)
             return Result<long>.Failure(Changed);
-
-        var latest = await db.WebOrderAttempts.Where(row => row.BranchId == order.BranchId && row.OrderId == order.Id)
-            .OrderByDescending(row => row.AttemptNo).Include(row => row.Lines).FirstAsync(token);
-        if (latest.IsCurrent) return Result<long>.Failure(Changed);
 
         var key = Guid.NewGuid();
         var reserved = await benefits.ReserveBenefitsAsync(new(new(order.BranchId, order.AccountId), key),
@@ -95,6 +122,11 @@ public sealed class WebOrderRepricing(IAppDbContext db, IClock clock, ShippingQu
         await db.SaveChangesAsync(token);
         return Result<long>.Success(attempt.Id);
     }
+
+    private Task<int?> ActiveCompanyAsync(int branch, int governorate, CancellationToken token) =>
+        db.WebDeliveryRoutes.IgnoreQueryFilters().AsNoTracking()
+            .Where(row => row.BranchId == branch && row.GovernorateId == governorate && row.IsActive)
+            .Select(row => (int?)row.CompanyId).SingleOrDefaultAsync(token);
 
     private async Task<Result<Priced>> PriceAsync(WebOrder order, WebCheckoutDetails snapshot, int company, long? couponVersion,
         DateTime expires, Guid id, CancellationToken token)

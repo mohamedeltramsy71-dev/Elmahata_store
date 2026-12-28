@@ -18,6 +18,20 @@ public sealed class WebOrderRequoteRequest
     public int? CompanyId { get; init; }
 
     public bool RemoveCoupon { get; init; }
+
+    public WebOrderRequoteAddressRequest? Address { get; init; }
+}
+
+public sealed class WebOrderRequoteAddressRequest
+{
+    [Range(1, int.MaxValue, ErrorMessage = ValidationMessages.Range)]
+    public int GovernorateId { get; init; }
+
+    [Required(ErrorMessage = ValidationMessages.Required), MaxLength(100, ErrorMessage = ValidationMessages.MaxLength)]
+    public string City { get; init; } = string.Empty;
+
+    [Required(ErrorMessage = ValidationMessages.Required), MaxLength(400, ErrorMessage = ValidationMessages.MaxLength)]
+    public string Address { get; init; } = string.Empty;
 }
 
 public sealed class WebOrderAcceptQuoteRequest
