@@ -18,6 +18,11 @@ public sealed class RuntimeDatabasePermissionTests(ApiFactory factory) : Databas
         var token = TestContext.Current.CancellationToken;
         await using var scope = CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        await AssertRuntimePermissionsAsync(db, token);
+    }
+
+    internal static async Task AssertRuntimePermissionsAsync(AppDbContext db, CancellationToken token)
+    {
         string connectionString = db.Database.GetConnectionString()!;
         TestDatabaseGuard.EnsureTestDatabase(connectionString);
         using var reader = new StreamReader(typeof(RuntimeDatabasePermissionTests).Assembly.GetManifestResourceStream("RuntimeLogin.sql")!);
