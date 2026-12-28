@@ -48,3 +48,7 @@
   URLs, in the Angular delivery phase. These backend tests do not execute a browser DOM.
 - The contact delivery gateway must render sender/body as text (or context-encode
   them if building an HTML email); never treat those fields as markup or headers.
+
+### Web fulfillment with pending payment proof
+
+If confirmation returns HTTP 409 with `web_order_payment_proof_pending`, refresh proof status and send authorized staff to the order's proof review. After review, retry the same confirmation payload and idempotency key. Display prepaid and remaining COD from the confirmation result.

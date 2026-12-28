@@ -41,6 +41,7 @@ public sealed class WebOrderFulfillment(IAppDbContext db, IClock clock, ICurrent
 {
     private static readonly Error Missing = Error.NotFound("الطلب غير متاح.", "web_order_not_found");
     private static readonly Error Closed = Error.Conflict("الطلب غير متاح للتنفيذ.", "web_order_state_conflict");
+    private static readonly Error PendingProof = Error.Conflict("راجع إثباتات الدفع المعلّقة قبل تأكيد الطلب.", "web_order_payment_proof_pending");
     private static readonly Error InvalidUnits = Error.Conflict("راجع القطع المختارة لكل بند.", "web_fulfillment_units_invalid");
 
     public async Task<Result<IReadOnlyList<WebFulfillmentLineDetails>>> LinesAsync(int branch, long id, CancellationToken token)
@@ -86,6 +87,13 @@ public sealed class WebOrderFulfillment(IAppDbContext db, IClock clock, ICurrent
 
         db.Entry(order).Property(row => row.Status).IsModified = true;
         await db.SaveChangesAsync(token);
+
+        // Approval takes the same order write lock. Proof submission holds its order read
+        // through its serializable transaction, so it cannot commit across this check.
+        if (await db.WebPaymentProofs.AnyAsync(row => row.BranchId == branch && row.OrderId == id &&
+                row.Status == WebPaymentProofStatus.Pending, token))
+            return Result<WebFulfillmentResult>.Failure(PendingProof);
+
         var attempt = await db.WebOrderAttempts.AsNoTracking()
             .SingleAsync(row => row.BranchId == branch && row.OrderId == id && row.IsCurrent, token);
         var document = await db.PriceDocuments.IgnoreQueryFilters().AsNoTracking().SingleAsync(row =>

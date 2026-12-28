@@ -381,10 +381,38 @@ public sealed partial class WebCatalogPublishingTests
         using var paidProof = await UploadProofAsync("proof-for-fulfillment", "Transfer-004");
         paidProof.StatusCode.ShouldBe(HttpStatusCode.Created);
         var paid = (await paidProof.Content.ReadFromJsonAsync<WebProofDetails>(OrderJson, Token))!;
+        var confirmRoute = $"/api/v1/web-admin/orders/{deliveryId}/confirm";
+        SetAdminKey("fulfill-integration");
+        using var pendingProofConflict = await admin.PostAsJsonAsync(confirmRoute, new { }, Token);
+        pendingProofConflict.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        (await pendingProofConflict.Content.ReadFromJsonAsync<JsonElement>(Token)).GetProperty("code").GetString()
+            .ShouldBe("web_order_payment_proof_pending");
+        (await db.WebFulfillments.IgnoreQueryFilters().AnyAsync(row => row.OrderId == deliveryId, Token)).ShouldBeFalse();
+        (await db.ShippingOrders.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(0);
+        var stillHeld = await db.StockLevels.IgnoreQueryFilters().AsNoTracking()
+            .SingleAsync(row => row.VariantId == stockVariant, Token);
+        stillHeld.ReservedQuantity.ShouldBe(2);
+        stillHeld.Quantity.ShouldBe(2);
+
+        var uploadDuringConfirmation = UploadProofAsync("proof-to-reject", "Transfer-005");
+        var confirmDuringUpload = admin.PostAsJsonAsync(confirmRoute, new { }, Token);
+        await Task.WhenAll(uploadDuringConfirmation, confirmDuringUpload);
+        using var unnecessaryProof = await uploadDuringConfirmation;
+        using var concurrentConfirmation = await confirmDuringUpload;
+        unnecessaryProof.StatusCode.ShouldBe(HttpStatusCode.Created);
+        concurrentConfirmation.StatusCode.ShouldBe(HttpStatusCode.Conflict);
+        (await concurrentConfirmation.Content.ReadFromJsonAsync<JsonElement>(Token)).GetProperty("code").GetString()
+            .ShouldBe("web_order_payment_proof_pending");
+        var rejectedId = (await unnecessaryProof.Content.ReadFromJsonAsync<WebProofDetails>(OrderJson, Token))!.Id;
+        reviewer.DefaultRequestHeaders.Remove("Idempotency-Key");
+        reviewer.DefaultRequestHeaders.Add("Idempotency-Key", "reject-extra-before-fulfillment");
+        using var rejectedExtra = await reviewer.PostAsJsonAsync($"/api/v1/web-admin/proofs/{rejectedId}/reject",
+            new { reason = "No matching wallet transfer" }, Token);
+        rejectedExtra.StatusCode.ShouldBe(HttpStatusCode.NoContent);
+
         using var approvedPayment = await ApproveProofAsync(paid.Id, "receipt-for-fulfillment", "Transfer-004");
         approvedPayment.StatusCode.ShouldBe(HttpStatusCode.OK);
 
-        var confirmRoute = $"/api/v1/web-admin/orders/{deliveryId}/confirm";
         var sequence = await db.DocumentSequences.IgnoreQueryFilters().SingleAsync(row =>
             row.BranchId == branch.Id && row.DocType == DocumentType.ShippingOrder && row.Year == 0, Token);
         var previousNumber = sequence.LastNumber;
@@ -559,9 +587,8 @@ public sealed partial class WebCatalogPublishingTests
         webRow.OpenBalance.ShouldBe(0m);
         cashierRow.OpenBalance.ShouldBe(0m);
 
-        long? pendingRefusalProof = null;
         async Task<(WebOrderDetails Order, SaleShipment Shipment, long OrderId)> FulfillForClosureAsync(string key, decimal prepaid,
-            long[]? productUnitIds = null, bool queueLateProof = false)
+            long[]? productUnitIds = null)
         {
             var placed = await SubmitAgainAsync(key);
             var id = await db.WebOrders.IgnoreQueryFilters().Where(row => row.PublicId == placed.Id)
@@ -575,13 +602,6 @@ public sealed partial class WebCatalogPublishingTests
                 var proof = (await proofResponse.Content.ReadFromJsonAsync<WebProofDetails>(OrderJson, Token))!;
                 using var receipt = await ApproveProofAsync(proof.Id, $"{key}-paid", key, prepaid);
                 receipt.StatusCode.ShouldBe(HttpStatusCode.OK);
-            }
-
-            if (queueLateProof)
-            {
-                using var proofResponse = await UploadProofAsync("refusal-late-proof", "refusal-late-transfer", 20m);
-                proofResponse.StatusCode.ShouldBe(HttpStatusCode.Created);
-                pendingRefusalProof = (await proofResponse.Content.ReadFromJsonAsync<WebProofDetails>(OrderJson, Token))!.Id;
             }
 
             IReadOnlyList<WebFulfillmentSelection> serials = [];
@@ -635,7 +655,38 @@ public sealed partial class WebCatalogPublishingTests
         };
         db.ProductUnits.Add(piece);
         await db.SaveChangesAsync(Token);
-        var refusedOrder = await FulfillForClosureAsync("refuse-web-shipment", 35m, [piece.Id], queueLateProof: true);
+        var refusedOrder = await FulfillForClosureAsync("refuse-web-shipment", 35m, [piece.Id]);
+
+        // Seed an order fulfilled before the pending-proof rule, to exercise legacy settlement.
+        var legacyOrder = await db.WebOrders.IgnoreQueryFilters().AsNoTracking()
+            .SingleAsync(row => row.Id == refusedOrder.OrderId, Token);
+        var existingMediaId = await db.WebPaymentProofs.IgnoreQueryFilters().Where(row => row.Id == readyProof.Id)
+            .Select(row => row.MediaId).SingleAsync(Token);
+        var proofBytes = await db.WebPaymentProofContents.IgnoreQueryFilters().Where(row => row.MediaId == existingMediaId)
+            .Select(row => row.Bytes).SingleAsync(Token);
+        var legacyMedia = new WebMedia
+        {
+            BranchId = branch.Id, Purpose = WebMediaPurpose.PaymentProof, ObjectKey = Guid.NewGuid(),
+            ContentType = "image/png", SizeBytes = proofBytes.Length, UploadedAtUtc = Factory.Clock.UtcNow,
+            OwnerAccountId = legacyOrder.AccountId, OwnerSessionId = legacyOrder.GuestSessionId,
+        };
+        db.WebPaymentProofContents.Add(new WebPaymentProofContent { Media = legacyMedia, Bytes = proofBytes });
+        await db.SaveChangesAsync(Token);
+        var pendingRefusalProof = new WebPaymentProof
+        {
+            BranchId = branch.Id, OrderId = legacyOrder.Id, MediaId = legacyMedia.Id, DestinationWalletId = wallet.Id,
+            DeclaredAmount = 20m, TransferReference = "refusal-late-transfer",
+            NormalizedReference = "REFUSAL-LATE-TRANSFER", Status = WebPaymentProofStatus.Pending,
+            SubmittedAtUtc = Factory.Clock.UtcNow,
+        };
+        db.WebPaymentProofs.Add(pendingRefusalProof);
+        await db.SaveChangesAsync(Token);
+        db.WebPaymentProofEvents.Add(new WebPaymentProofEvent
+        {
+            BranchId = branch.Id, ProofId = pendingRefusalProof.Id, Status = WebPaymentProofStatus.Pending,
+            OccurredAtUtc = pendingRefusalProof.SubmittedAtUtc,
+        });
+        await db.SaveChangesAsync(Token);
         var beforeRefusal = await GoodsAsync();
         var refusedId = refusedOrder.Shipment.Id;
         SetAdminKey("dispatch-for-refusal");
@@ -688,7 +739,7 @@ public sealed partial class WebCatalogPublishingTests
         var refusal = await db.ShipmentReturns.IgnoreQueryFilters().SingleAsync(row => row.ShippingOrderId == refusedId, Token);
         refusal.WebCorrectionKey.ShouldBe($"web-shipment-return:{refusedId}");
         (await db.WebRefundDues.IgnoreQueryFilters().CountAsync(row => row.OrderId == refusedOrder.OrderId, Token)).ShouldBe(0);
-        using var lateRefusalReceipt = await ApproveProofAsync(pendingRefusalProof!.Value, "refusal-late-receipt", "refusal-late-transfer", 20m);
+        using var lateRefusalReceipt = await ApproveProofAsync(pendingRefusalProof.Id, "refusal-late-receipt", "refusal-late-transfer", 20m);
         lateRefusalReceipt.StatusCode.ShouldBe(HttpStatusCode.OK);
         var lateDue = await db.WebRefundDues.IgnoreQueryFilters().SingleAsync(row => row.OrderId == refusedOrder.OrderId, Token);
         lateDue.ReasonKind.ShouldBe(WebRefundDueReason.LateReceipt);
