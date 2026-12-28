@@ -124,16 +124,49 @@ public sealed class WebCatalogDiscovery(IAppDbContext db, WebCatalogListings lis
                 return Result<WebCatalogSuggestions>.Failure(NotFound);
             }
 
-            var candidates = await Project(query.Where(row => row.Id != id && !request.ExcludeListingIds.Contains(row.Id) &&
-                (row.CategoryId == source.CategoryId || (source.BrandId != null && row.Product.BrandId == source.BrandId)))
-                .OrderByDescending(row => row.CategoryId == source.CategoryId)
-                .ThenBy(row => row.FeaturedRank ?? int.MaxValue).ThenBy(row => row.Id)).ToArrayAsync(token);
-            var cards = await LoadAsync(branch, candidates, false, token);
-            related = cards.Where(card => card.Variants.Any(variant => variant.Available)).Take(request.Take).ToArray();
+            related = await LoadRelatedAsync(branch, query, source, request, token);
         }
 
         await transaction.CommitAsync(token);
         return Result<WebCatalogSuggestions>.Success(new(matches, related));
+    }
+
+    private async Task<IReadOnlyList<WebCatalogProduct>> LoadRelatedAsync(int branch, IQueryable<WebListing> query,
+        Candidate source, WebSuggestionQuery request, CancellationToken token)
+    {
+        int batchSize = Math.Max(16, request.Take);
+        var candidates = query.Where(row => row.Id != source.Id && !request.ExcludeListingIds.Contains(row.Id) &&
+            (row.CategoryId == source.CategoryId || (source.BrandId != null && row.Product.BrandId == source.BrandId)));
+        var related = new List<WebCatalogProduct>(request.Take);
+        Candidate? last = null;
+
+        while (related.Count < request.Take)
+        {
+            var window = candidates;
+            if (last is not null)
+            {
+                bool wasSameCategory = last.CategoryId == source.CategoryId;
+                int lastRank = last.FeaturedRank ?? int.MaxValue;
+                long lastId = last.Id;
+                window = window.Where(row =>
+                    (wasSameCategory && row.CategoryId != source.CategoryId) ||
+                    ((row.CategoryId == source.CategoryId) == wasSameCategory &&
+                     ((row.FeaturedRank ?? int.MaxValue) > lastRank ||
+                      ((row.FeaturedRank ?? int.MaxValue) == lastRank && row.Id > lastId))));
+            }
+
+            var batch = await Project(window.OrderByDescending(row => row.CategoryId == source.CategoryId)
+                .ThenBy(row => row.FeaturedRank ?? int.MaxValue).ThenBy(row => row.Id).Take(batchSize)).ToArrayAsync(token);
+            if (batch.Length == 0) break;
+
+            var cards = await LoadAsync(branch, batch, false, token);
+            related.AddRange(cards.Where(card => card.Variants.Any(variant => variant.Available))
+                .Take(request.Take - related.Count));
+            if (batch.Length < batchSize) break;
+            last = batch[^1];
+        }
+
+        return related;
     }
 
     private IOrderedQueryable<WebListing> OrderBySales(IQueryable<WebListing> query, int branch, int salesDays)
