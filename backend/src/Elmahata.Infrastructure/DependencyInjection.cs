@@ -27,7 +27,7 @@ public static class DependencyInjection
     private const string ConnectionStringName = "Default";
 
     /// <summary>Registers the infrastructure services. The host must register the current user.</summary>
-    public static IServiceCollection AddInfrastructure(this IServiceCollection services)
+    public static IServiceCollection AddInfrastructure(this IServiceCollection services, bool requireVerifiedSqlTransport = false)
     {
         ArgumentNullException.ThrowIfNull(services);
 
@@ -44,7 +44,7 @@ public static class DependencyInjection
         services.AddScoped<ServiceDirectoryGuard>();
         services.AddScoped<ClosedShiftGuard>();
         services.AddScoped<ClosedStockCountGuard>();
-        services.AddDbContext<AppDbContext>(ConfigureDatabase);
+        services.AddDbContext<AppDbContext>((provider, options) => ConfigureDatabase(provider, options, requireVerifiedSqlTransport));
         services.AddScoped<IAppDbContext>(provider => provider.GetRequiredService<AppDbContext>());
         services.AddScoped<IUserLock, UserRowLock>();
         services.AddScoped<ICustomerAccountLock, CustomerAccountRowLock>();
@@ -137,7 +137,7 @@ public static class DependencyInjection
     }
 
     // The configuration is read when a context is created, so the host can still override it.
-    private static void ConfigureDatabase(IServiceProvider provider, DbContextOptionsBuilder options)
+    private static void ConfigureDatabase(IServiceProvider provider, DbContextOptionsBuilder options, bool requireVerifiedSqlTransport)
     {
         var connectionString = provider
             .GetRequiredService<IConfiguration>()
@@ -145,7 +145,7 @@ public static class DependencyInjection
             ?? throw new InvalidOperationException(
                 $"The connection string '{ConnectionStringName}' is not configured.");
 
-        ConnectionStringPolicy.Validate(connectionString);
+        ConnectionStringPolicy.Validate(connectionString, requireVerifiedSqlTransport);
 
         options
             .UseSqlServer(connectionString)

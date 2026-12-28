@@ -130,6 +130,21 @@ public sealed class ProductionTransportTests(ApiFactory factory) : DatabaseTest(
         }, origin: "http://shop.test");
     }
 
+    [Fact]
+    public async Task Deployed_context_rejects_insecure_sql_after_configuration_changes()
+    {
+        await WithProductionAsync(host =>
+        {
+            using var client = host.CreateClient();
+            var configuration = host.Services.GetRequiredService<IConfiguration>();
+            configuration["ConnectionStrings:Default"] = ApiFactory.TransportOnlyConnectionString + ";TrustServerCertificate=True";
+            using var scope = host.Services.CreateScope();
+            var error = Should.Throw<InvalidOperationException>(() => scope.ServiceProvider.GetRequiredService<Elmahata.Infrastructure.Persistence.AppDbContext>());
+            error.Message.ShouldContain("TrustServerCertificate=False");
+            return Task.CompletedTask;
+        });
+    }
+
     private static void AssertHeaders(HttpResponseMessage response, bool secure)
     {
         response.Headers.GetValues("X-Content-Type-Options").ShouldHaveSingleItem().ShouldBe("nosniff");
@@ -160,6 +175,7 @@ public sealed class ProductionTransportTests(ApiFactory factory) : DatabaseTest(
                 builder.UseEnvironment("Production");
                 builder.ConfigureAppConfiguration(config => config.AddInMemoryCollection(new Dictionary<string, string?>
                 {
+                    ["ConnectionStrings:Default"] = ApiFactory.TransportOnlyConnectionString,
                     ["DataProtection:KeyDirectory"] = ring.FullName,
                     ["DataProtection:ApplicationName"] = "elmahata-e1-transport-fixture",
                     ["DataProtection:CertificatePath"] = certificatePath,

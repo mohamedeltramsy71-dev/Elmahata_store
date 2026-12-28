@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Elmahata.Infrastructure.Persistence;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Configuration;
 
@@ -10,7 +11,7 @@ public static class StartupConfigurationPolicy
     private static readonly string[] DeliverySections =
         ["WebCustomerProof:Email", "WebCustomerProof:Phone", "WebContactDelivery"];
 
-    public static IReadOnlyList<string> GetErrors(IConfiguration configuration)
+    public static IReadOnlyList<string> GetErrors(IConfiguration configuration, bool requireVerifiedSqlTransport = false)
     {
         var errors = new List<string>();
         var connection = configuration.GetConnectionString("Default");
@@ -25,6 +26,8 @@ public static class StartupConfigurationPolicy
                     errors.Add("ConnectionStrings:Default must specify a server and database.");
                 if (sql.MultipleActiveResultSets)
                     errors.Add("ConnectionStrings:Default must disable MultipleActiveResultSets.");
+                if (requireVerifiedSqlTransport)
+                    errors.AddRange(ConnectionStringPolicy.GetTransportErrors(sql));
             }
         }
         catch (ArgumentException)

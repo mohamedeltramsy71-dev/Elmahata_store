@@ -16,9 +16,32 @@ public class StartupTests : DatabaseTest
     [Fact]
     public void Production_cannot_start_without_an_explicit_protected_key_ring()
     {
-        using var factory = Factory.WithWebHostBuilder(builder => builder.UseEnvironment("Production"));
+        using var factory = Factory.WithWebHostBuilder(builder =>
+        {
+            builder.UseEnvironment("Production");
+            builder.ConfigureAppConfiguration(configuration => configuration.AddInMemoryCollection(
+                new Dictionary<string, string?> { ["ConnectionStrings:Default"] = ApiFactory.TransportOnlyConnectionString }));
+        });
         var exception = Should.Throw<OptionsValidationException>(() => factory.CreateClient());
         exception.Message.ShouldContain("DataProtection");
+    }
+
+    [Fact]
+    public void Deployed_hosts_reject_insecure_sql_before_database_io()
+    {
+        foreach (var environment in new[] { "Production", "Staging" })
+        foreach (var suffix in new[] { ";Encrypt=False", ";TrustServerCertificate=True", ";PersistSecurityInfo=True" })
+        {
+            using var factory = Factory.WithWebHostBuilder(builder =>
+            {
+                builder.UseEnvironment(environment);
+                builder.ConfigureAppConfiguration(configuration => configuration.AddInMemoryCollection(
+                    new Dictionary<string, string?> { ["ConnectionStrings:Default"] = ApiFactory.TransportOnlyConnectionString + suffix }));
+            });
+            var error = Should.Throw<OptionsValidationException>(() => factory.CreateClient());
+            error.Message.ShouldContain("ConnectionStrings:Default");
+            error.Message.ShouldNotContain("127.0.0.1");
+        }
     }
 
     [Fact]

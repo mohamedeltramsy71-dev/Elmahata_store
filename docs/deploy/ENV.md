@@ -119,6 +119,28 @@ $b = New-Object byte[] 48
   encryption-key rotation separately to avoid losing access to encrypted data.
 - B2 reviews provider startup validation and the operational rotation procedure.
 
+## Backend readiness G2 - SQL transport
+
+- Deploy the API with Production (or Staging), never Development or Testing.
+  Configure the runtime and separate migration identity connections with
+  `Encrypt=True;TrustServerCertificate=False;PersistSecurityInfo=False`.
+  SqlClient 6.1 defaults to mandatory encryption; make it explicit in deployment.
+  `Encrypt=Strict` is supported only with a compatible TDS 8.0 server.
+- Provision a valid SQL Server TLS certificate, with the SQL hostname in its
+  SAN and a trusted issuing chain in the API and migration runner trust stores.
+  Prefer TCP and a DNS hostname matching the certificate. Do not bypass certificate
+  errors. Keep certificate private keys and connection secrets out of source control.
+- Startup rejects optional encryption, certificate trust bypass, persisted security
+  info and LocalDB in deployed environments. Context creation rechecks transport
+  if configuration changes. Development and Testing retain the isolated local SQL
+  workflow; the EF design-time tooling retains its local no-I/O fallback. Operators
+  must supply the verified connection settings explicitly to the migration runner.
+- Deployment gate (not established by TestServer): connect with each dedicated identity
+  over the actual network, verify encryption (the current session's encrypt_option
+  in sys.dm_exec_connections), and verify that an invalid/untrusted certificate or
+  wrong expected hostname fails in a disposable staging environment. Rotate the
+  server certificate with the new chain already trusted. Never log credentials.
+
 ## Backend readiness G1 - runtime SQL identity
 
 - Use a dedicated SQL login/user for runtime operations, not a database owner

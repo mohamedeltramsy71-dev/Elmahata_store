@@ -51,7 +51,8 @@ builder.Services
 builder.Services.ConfigureHttpJsonOptions(options =>
     options.SerializerOptions.Encoder = System.Text.Encodings.Web.JavaScriptEncoder.Default);
 builder.Services.AddApiErrorHandling();
-builder.Services.AddInfrastructure();
+var requireVerifiedSqlTransport = !builder.Environment.IsDevelopment() && !builder.Environment.IsEnvironment("Testing");
+builder.Services.AddInfrastructure(requireVerifiedSqlTransport);
 builder.Services.AddApiSecurity();
 builder.Services.AddClientVersioning();
 builder.Services.AddNetworkProtection();
@@ -160,7 +161,7 @@ var app = builder.Build();
 // Resolve existing validators and check the final host configuration before seeding or I/O.
 _ = app.Services.GetRequiredService<IOptions<JwtSettings>>().Value;
 _ = app.Services.GetRequiredService<IOptions<PiiEncryptionSettings>>().Value;
-var configurationErrors = StartupConfigurationPolicy.GetErrors(app.Configuration);
+var configurationErrors = StartupConfigurationPolicy.GetErrors(app.Configuration, requireVerifiedSqlTransport);
 if (configurationErrors.Count != 0)
 {
     throw new OptionsValidationException("Startup", typeof(StartupConfigurationPolicy), configurationErrors);
