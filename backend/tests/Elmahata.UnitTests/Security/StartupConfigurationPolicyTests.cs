@@ -90,6 +90,35 @@ public class StartupConfigurationPolicyTests
         credential.ShouldBeNull();
     }
 
+    [Fact]
+    public void Deployed_sql_requires_encryption_and_certificate_validation()
+    {
+        const string prefix = "Server=tcp:sql.example.test,1433;Database=fixture;User Id=fixture;Password=synthetic-secret;";
+        foreach (var suffix in new[] { "Encrypt=False", "Encrypt=Optional", "TrustServerCertificate=True", "Encrypt=Strict;TrustServerCertificate=True", "Persist Security Info=True" })
+        {
+            var config = Config(("ConnectionStrings:Default", prefix + suffix));
+            var error = StartupConfigurationPolicy.GetErrors(config, requireVerifiedSqlTransport: true).Single();
+            error.ShouldContain("ConnectionStrings:Default");
+            error.ShouldNotContain("synthetic-secret");
+            Should.Throw<InvalidOperationException>(() => Elmahata.Infrastructure.Persistence.ConnectionStringPolicy.Validate(prefix + suffix, true)).Message.ShouldNotContain("synthetic-secret");
+        }
+        foreach (var suffix in new[] { "", "Encrypt=True;TrustServerCertificate=False", "Encrypt=Mandatory", "Encrypt=Strict" })
+        {
+            StartupConfigurationPolicy.GetErrors(Config(("ConnectionStrings:Default", prefix + suffix)), true).ShouldBeEmpty();
+            Should.NotThrow(() => Elmahata.Infrastructure.Persistence.ConnectionStringPolicy.Validate(prefix + suffix, true));
+        }
+    }
+
+    [Fact]
+    public void Localdb_is_rejected_in_deployment_but_local_test_connections_remain_supported()
+    {
+        const string localDb = @"Server=(localdb)\MSSQLLocalDB;Database=fixture;Encrypt=True";
+        StartupConfigurationPolicy.GetErrors(Config(("ConnectionStrings:Default", localDb)), true).Single().ShouldContain("LocalDB");
+        const string testConnection = @"Server=.\SQLEXPRESS;Database=fixture_Test;Trusted_Connection=True;TrustServerCertificate=True";
+        StartupConfigurationPolicy.GetErrors(Config(("ConnectionStrings:Default", testConnection))).ShouldBeEmpty();
+        Should.NotThrow(() => Elmahata.Infrastructure.Persistence.ConnectionStringPolicy.Validate(testConnection));
+    }
+
     private static IConfigurationRoot Config(params (string Key, string? Value)[] values)
     {
         var settings = new Dictionary<string, string?> { ["ConnectionStrings:Default"] = "Server=unused;Database=unused;Trusted_Connection=True" };

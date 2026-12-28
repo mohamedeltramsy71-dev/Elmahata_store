@@ -20,6 +20,11 @@ public sealed class ApiFactory : WebApplicationFactory<Program>, IAsyncLifetime
     /// <summary>The oldest client the application under test accepts, and what its clients send.</summary>
     public const string MinClientVersion = "1.5.0";
 
+    // Never open SQL in transport-only hosts. Startup validates the secure shape;
+    // an accidental database operation fails against this unreachable loopback endpoint.
+    internal const string TransportOnlyConnectionString =
+        "Server=tcp:127.0.0.1,1;Database=Elmahata_TransportOnly_Test;Trusted_Connection=True;Encrypt=True;TrustServerCertificate=False;Connect Timeout=1";
+
     private const string ConnectionStringVariable = "ConnectionStrings__Default";
 
     // Used on a developer machine. The build server sets the environment variable.
