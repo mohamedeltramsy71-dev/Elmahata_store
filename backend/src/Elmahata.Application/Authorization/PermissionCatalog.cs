@@ -77,6 +77,7 @@ public static class PermissionCatalog
         .. Screen(Desktop, "Shipping", "ShippingOrders", "الشحنات", View, Update, Approve),
 
         Custom("Shipping", "ShippingOrders", "ConfirmCollection", "إثبات التحصيل عند التسليم"),
+        Custom("Shipping", "ShippingOrders", "CloseWeb", "إلغاء شحنة الموقع وتأكيد مرتجعها"),
         Custom("Shipping", "ShippingOrders", "AssignRefusalLoss", "تحديد من يتحمل تكلفة رفض الشحنة", ownerOnly: true),
         .. Screen(Desktop, "Shipping", "CarrierSettlements", "تسويات شركات الشحن", Create),
         Custom("Shipping", "CarrierSettlements", "Reverse", "عكس تسوية شركة الشحن"),
