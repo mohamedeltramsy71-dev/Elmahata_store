@@ -229,10 +229,18 @@ public sealed class WebCatalogDiscovery(IAppDbContext db, WebCatalogListings lis
                 .Select(row => new { row.VariantId, row.Attribute.Name, row.Value.Value }).ToListAsync(token))
                 .ToLookup(row => row.VariantId, row => new WebCatalogAttribute(row.Name, row.Value))
             : null;
-        var coverRows = await images.PublicImages(branch).Where(row => ids.Contains(row.ListingId))
-            .OrderByDescending(row => row.IsCover && row.ListingVariantId == null).ThenByDescending(row => row.IsCover)
-            .ThenBy(row => row.SortOrder).ThenBy(row => row.Id).Select(row => new { row.ListingId, row.Id }).ToListAsync(token);
-        var covers = coverRows.GroupBy(row => row.ListingId).ToDictionary(group => group.Key, group => group.First().Id);
+        var publicImages = images.PublicImages(branch);
+        var covers = await db.WebListings.AsNoTracking()
+            .Where(listing => listing.BranchId == branch && ids.Contains(listing.Id))
+            .Select(listing => new
+            {
+                listing.Id,
+                CoverId = publicImages.Where(image => image.ListingId == listing.Id)
+                    .OrderByDescending(image => image.IsCover && image.ListingVariantId == null)
+                    .ThenByDescending(image => image.IsCover)
+                    .ThenBy(image => image.SortOrder).ThenBy(image => image.Id)
+                    .Select(image => (long?)image.Id).FirstOrDefault(),
+            }).ToDictionaryAsync(row => row.Id, row => row.CoverId, token);
         var lookup = options.ToLookup(item => item.ListingId);
         return rows.Select(row =>
         {
@@ -245,7 +253,7 @@ public sealed class WebCatalogDiscovery(IAppDbContext db, WebCatalogListings lis
             return new WebCatalogProduct(row.Id, row.Slug, row.Title, row.Description, row.CategoryId, choices)
             {
                 BrandId = row.BrandId, BrandName = row.BrandName, FromPrice = choices.Min(item => item.UnitPrice),
-                CoverImageId = covers.TryGetValue(row.Id, out var cover) ? cover : null,
+                CoverImageId = covers.GetValueOrDefault(row.Id),
             };
         }).ToArray();
     }

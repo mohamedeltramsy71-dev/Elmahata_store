@@ -74,6 +74,7 @@ public sealed partial class WebCatalogPublishingTests(ApiFactory factory) : Acce
         var results = (await shopper.GetFromJsonAsync<PagedResult<WebCatalogProduct>>(PublicProducts, Token))!;
         var item = results.Items.Single();
         item.Variants.Select(row => row.Available).ShouldBe(new[] { true, false });
+        item.CoverImageId.ShouldBe(photo.Id);
         var photos = (await shopper.GetFromJsonAsync<WebProductImageDetails[]>(PublicProducts + $"/{listing.Id}/images", Token))!;
         photos.Single().ListingVariantId.ShouldBe(variant.ListingVariantId);
         using var read = await shopper.GetAsync($"/api/v1/store/images/{photo.Id}", Token);
@@ -89,8 +90,12 @@ public sealed partial class WebCatalogPublishingTests(ApiFactory factory) : Acce
         var reordered = (await shopper.GetFromJsonAsync<WebProductImageDetails[]>(PublicProducts + $"/{listing.Id}/images", Token))!;
         reordered.Select(row => row.Id).ShouldBe(new[] { photo.Id, second.Id });
         reordered.Single(row => row.IsCover).Id.ShouldBe(second.Id);
+        var updatedCards = (await shopper.GetFromJsonAsync<PagedResult<WebCatalogProduct>>(PublicProducts, Token))!;
+        updatedCards.Items.Single().CoverImageId.ShouldBe(second.Id);
         using var removeSecond = await admin.DeleteAsync(AdminProducts + $"/{listing.Id}/images/{second.Id}", Token);
         removeSecond.StatusCode.ShouldBe(HttpStatusCode.NoContent);
+        var fallbackCards = (await shopper.GetFromJsonAsync<PagedResult<WebCatalogProduct>>(PublicProducts, Token))!;
+        fallbackCards.Items.Single().CoverImageId.ShouldBe(photo.Id);
         using var deleteLast = await admin.DeleteAsync(AdminProducts + $"/{listing.Id}/images/{photo.Id}", Token);
         deleteLast.StatusCode.ShouldBe(HttpStatusCode.Conflict);
 
@@ -273,6 +278,11 @@ public sealed partial class WebCatalogPublishingTests(ApiFactory factory) : Acce
         var noAvailable = (await shopper.GetFromJsonAsync<WebCatalogSuggestions>(
             PublicSuggestions + $"?listingId={first.Id}&take=1&excludeListingIds={similar.Id}", Token))!;
         noAvailable.Related.ShouldBeEmpty();
+
+        var cardsWithoutImages = (await shopper.GetFromJsonAsync<PagedResult<WebCatalogProduct>>(
+            PublicProducts + "?q=stockless&pageSize=2", Token))!;
+        cardsWithoutImages.Items.Count.ShouldBe(2);
+        cardsWithoutImages.Items.ShouldAllBe(card => card.CoverImageId == null);
     }
 
     private async Task<(int Product, int Variant, int Brand)> ArrangeDiscoveryAsync(int actor, int product, int variant)
