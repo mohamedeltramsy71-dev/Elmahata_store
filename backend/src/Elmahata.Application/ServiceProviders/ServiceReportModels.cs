@@ -59,9 +59,3 @@ public sealed record ServiceProviderReport(int? BranchId, bool AllBranches, long
     ServiceDayStatus? Status, DateOnly From, DateOnly To, DateOnly AsOfBusinessDate,
     ServiceReportTotals Totals, IReadOnlyList<ServiceBranchReportGroup> Branches, IReadOnlyList<ServiceProviderReportGroup> Providers,
     IReadOnlyList<ServiceMachineReportGroup> Machines, PagedResult<ServiceReportDay> Days, PagedResult<ServiceReportHistory> History);
-
-public sealed record ServiceReportMachineRank
-{
-    public long MachineId { get; init; }
-    public int CodeRank { get; init; }
-}
