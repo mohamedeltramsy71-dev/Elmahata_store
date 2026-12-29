@@ -336,11 +336,25 @@ public class StockCountPostingTests : StockCountTestBase
         posted.UnitsWrittenOff.ShouldBe(3);
         posted.Movements.ShouldBe(3);
         (await GoodsAsync(phone, Main)).ShouldBe(0);
-        (await MovementsAsync(phone, StockMovementType.StocktakeOut)).Select(movement => movement.ProductUnitId).ShouldAllBe(id => id != null);
+        var line = (await LinesAsync(started.Id)).Single();
+        var movements = await MovementsAsync(phone, StockMovementType.StocktakeOut);
+        movements.Select(movement => movement.QuantityAfter).ShouldBe(new[] { 2, 1, 0 });
+        movements.ShouldAllBe(movement => movement.QuantityChange == -1
+            && movement.SourceType == DocumentType.StockCount
+            && movement.SourceId == started.Id
+            && movement.SourceLineId == line.Id
+            && movement.Location == StockLocation.Goods
+            && movement.Reason == "empty shelf");
+
+        var writtenOff = new List<long?>();
         foreach (var serial in new[] { "SN-1", "SN-2", "SN-3" })
         {
-            (await UnitAsync(serial)).Status.ShouldBe(ProductUnitStatus.WrittenOff);
+            var unit = await UnitAsync(serial);
+            unit.Status.ShouldBe(ProductUnitStatus.WrittenOff);
+            writtenOff.Add(unit.Id);
         }
+
+        movements.Select(movement => movement.ProductUnitId).ShouldBe(writtenOff.OrderBy(id => id));
     }
 
     [Fact]

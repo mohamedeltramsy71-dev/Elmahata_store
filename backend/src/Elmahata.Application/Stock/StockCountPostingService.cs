@@ -146,26 +146,28 @@ public sealed class StockCountPostingService
 
             if (trackedIds.Contains(line.VariantId))
             {
-                foreach (var unit in missing.Value[line.Id])
+                var units = missing.Value[line.Id];
+                var stockLines = units.Select(unit => new StockLine(line.VariantId, 1) { Unit = unit }).ToArray();
+                var moved = await MoveAsync(count, line, StockMovementType.StocktakeOut, stockLines, reason, cancellationToken);
+                if (moved.IsFailure)
                 {
-                    var moved = await MoveAsync(count, line, StockMovementType.StocktakeOut, new StockLine(line.VariantId, 1) { Unit = unit }, reason, cancellationToken);
-
-                    if (moved.IsFailure)
-                    {
-                        return Fail(moved.Error);
-                    }
-
-                    unit.Status = ProductUnitStatus.WrittenOff;
-                    movements++;
-                    written++;
-                    quantityOut++;
+                    return Fail(moved.Error);
                 }
+
+                foreach (var unit in units)
+                {
+                    unit.Status = ProductUnitStatus.WrittenOff;
+                }
+
+                movements += units.Count;
+                written += units.Count;
+                quantityOut += units.Count;
 
                 continue;
             }
 
             var type = difference > 0 ? StockMovementType.StocktakeIn : StockMovementType.StocktakeOut;
-            var result = await MoveAsync(count, line, type, new StockLine(line.VariantId, Math.Abs(difference)), reason, cancellationToken);
+            var result = await MoveAsync(count, line, type, [new StockLine(line.VariantId, Math.Abs(difference))], reason, cancellationToken);
 
             if (result.IsFailure)
             {
@@ -219,11 +221,11 @@ public sealed class StockCountPostingService
         StockCount count,
         StockCountLine line,
         StockMovementType type,
-        StockLine stockLine,
+        IReadOnlyList<StockLine> stockLines,
         string reason,
         CancellationToken cancellationToken) =>
         _stock.MoveAsync(
-            new StockMoveRequest(count.BranchId, type, count.Location, [stockLine])
+            new StockMoveRequest(count.BranchId, type, count.Location, stockLines)
             {
                 SourceType = DocumentType.StockCount,
                 SourceId = count.Id,
