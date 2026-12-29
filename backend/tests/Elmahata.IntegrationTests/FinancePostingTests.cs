@@ -159,6 +159,29 @@ public sealed class FinancePostingTests(ApiFactory factory) : AccessTest(factory
     }
 
     [Fact]
+    public async Task Transfer_rejects_a_future_destination_entry_before_numbering()
+    {
+        var data = await ArrangeAsync();
+        await MoveAsync(data, data.A, 50m);
+        Factory.Clock.Advance(TimeSpan.FromMinutes(2));
+        await MoveAsync(data, data.B, 20m);
+        Factory.Clock.Advance(TimeSpan.FromMinutes(-1));
+
+        var error = await Should.ThrowAsync<InvalidOperationException>(() =>
+            TransferAsync(new(data.Branch, new(data.A), new(data.B), 10m, "Backdated")));
+        error.Message.ShouldBe("Account chronology or ledger balance mismatch.");
+
+        await using var scope = CreateScope();
+        var db = Context(scope);
+        (await db.MoneyAccounts.SingleAsync(account => account.Id == data.A, Token)).Balance.ShouldBe(50m);
+        (await db.MoneyAccounts.SingleAsync(account => account.Id == data.B, Token)).Balance.ShouldBe(20m);
+        (await db.MoneyTransactions.CountAsync(Token)).ShouldBe(2);
+        (await db.MoneyEntries.CountAsync(Token)).ShouldBe(2);
+        (await db.DocumentSequences.SingleAsync(sequence => sequence.DocType == DocumentType.MoneyTransaction, Token))
+            .LastNumber.ShouldBe(2L);
+    }
+
+    [Fact]
     public async Task Drawer_requires_a_matching_open_shift()
     {
         var data = await ArrangeAsync();

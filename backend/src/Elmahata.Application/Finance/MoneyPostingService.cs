@@ -422,12 +422,21 @@ public sealed class MoneyPostingService(
             throw new InvalidOperationException("Posting predates activation.");
         }
 
-        foreach (long id in accounts.Keys)
+        var accountIds = accounts.Keys.ToArray();
+        var entries = db.MoneyEntries.AsNoTracking().Where(entry => entry.BranchId == branchId);
+        var latest = await (
+            from account in db.MoneyAccounts.AsNoTracking()
+            where account.BranchId == branchId && accountIds.Contains(account.Id)
+            let lastId = entries.Where(entry => entry.AccountId == account.Id)
+                .OrderByDescending(entry => entry.Id).Select(entry => (long?)entry.Id).FirstOrDefault()
+            join entry in entries on lastId equals (long?)entry.Id
+            select new { account.Id, entry.CreatedAtUtc, entry.BalanceAfter })
+            .ToDictionaryAsync(row => row.Id, token);
+
+        foreach (var (id, account) in accounts)
         {
-            var last = await db.MoneyEntries.AsNoTracking()
-                .Where(e => e.BranchId == branchId && e.AccountId == id)
-                .OrderByDescending(e => e.Id).Select(e => new { e.CreatedAtUtc, e.BalanceAfter }).FirstOrDefaultAsync(token);
-            if (last?.CreatedAtUtc > now || (last?.BalanceAfter ?? 0m) != accounts[id].Balance)
+            var last = latest.GetValueOrDefault(id);
+            if (last?.CreatedAtUtc > now || (last?.BalanceAfter ?? 0m) != account.Balance)
             {
                 throw new InvalidOperationException("Account chronology or ledger balance mismatch.");
             }
