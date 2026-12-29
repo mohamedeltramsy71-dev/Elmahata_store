@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using Elmahata.Application.Common;
 using Elmahata.Application.Purchasing;
 using Elmahata.Application.Sales;
 using Elmahata.Application.WebStore;
@@ -47,6 +48,12 @@ public sealed partial class WebCatalogPublishingTests
         await UseTokenAsync(pos, assignedCashier);
         var purchased = await PurchaseJourneyItemAsync(admin, db, branch, "Last phone");
         var category = await CreateCategoryAsync(admin, "last-phones");
+        var alternative = await PurchaseJourneyItemAsync(admin, db, branch, "Other phone", "journey-control-purchase");
+        var unsoldListing = await CreatePublishedAsync(admin, new WebListingRequest
+        {
+            ProductId = alternative.ProductId, CategoryId = category.Id, Slug = "other-phone",
+            Title = "Other phone", VariantIds = [alternative.Id],
+        });
         var listing = await CreatePublishedAsync(admin, new WebListingRequest
         {
             ProductId = purchased.ProductId, CategoryId = category.Id, Slug = "last-phone",
@@ -148,12 +155,25 @@ public sealed partial class WebCatalogPublishingTests
         var shipmentPath = $"/api/v1/shipping-orders/{shipment.Id}";
         using var dispatch = await PostJourneyAsync(admin, shipmentPath + "/dispatch", "journey-dispatch", new { trackingNo = "LAST-ONE" });
         await ExpectJourneyStatusAsync(dispatch, HttpStatusCode.OK);
+
+        const string bestSelling = PublicProducts + "?sort=BestSelling&salesDays=1";
+        var beforeDelivery = (await guest.GetFromJsonAsync<PagedResult<WebCatalogProduct>>(bestSelling, Token)).ShouldNotBeNull();
+        beforeDelivery.Items.Select(item => item.Id).ShouldBe(new[] { unsoldListing.Id, listing.Id });
+
         using var delivery = await PostJourneyAsync(admin, shipmentPath + "/deliver", "journey-delivery", new { codCollected = 40m });
         await ExpectJourneyStatusAsync(delivery, HttpStatusCode.OK);
         var tracked = (await account.GetFromJsonAsync<WebOrderDetails>(orders + $"/{order.Id}", OrderJson, Token))!
             .Shipment.ShouldNotBeNull();
         tracked.Status.ShouldBe(ShippingStatus.Delivered);
         tracked.Number.ShouldBe(shipment.Number);
+
+        var bestSellingFirst = (await guest.GetFromJsonAsync<PagedResult<WebCatalogProduct>>(
+            bestSelling + "&pageSize=1", Token)).ShouldNotBeNull();
+        bestSellingFirst.TotalCount.ShouldBe(2);
+        bestSellingFirst.Items.ShouldHaveSingleItem().Id.ShouldBe(listing.Id);
+        var bestSellingSecond = (await guest.GetFromJsonAsync<PagedResult<WebCatalogProduct>>(
+            bestSelling + "&pageSize=1&page=2", Token)).ShouldNotBeNull();
+        bestSellingSecond.Items.ShouldHaveSingleItem().Id.ShouldBe(unsoldListing.Id);
 
         using var guestList = await guest.GetAsync(orders, Token);
         await ExpectJourneyStatusAsync(guestList, HttpStatusCode.Unauthorized);
@@ -232,7 +252,8 @@ public sealed partial class WebCatalogPublishingTests
         }
     }
 
-    private async Task<ProductVariant> PurchaseJourneyItemAsync(HttpClient client, AppDbContext db, int branch, string name)
+    private async Task<ProductVariant> PurchaseJourneyItemAsync(HttpClient client, AppDbContext db, int branch, string name,
+        string idempotencyKey = "journey-purchase")
     {
         var product = new Product { Name = name, SearchText = name.ToUpperInvariant() };
         var supplier = new Supplier { Kind = SupplierKind.Company, Name = name + " supplier" };
@@ -241,7 +262,7 @@ public sealed partial class WebCatalogPublishingTests
         var variant = Variant(product.Id, name);
         db.ProductVariants.Add(variant);
         await db.SaveChangesAsync(Token);
-        using var purchase = await PostJourneyAsync(client, "/api/v1/purchase-invoices", "journey-purchase", new CreatePurchaseInvoiceRequest
+        using var purchase = await PostJourneyAsync(client, "/api/v1/purchase-invoices", idempotencyKey, new CreatePurchaseInvoiceRequest
         {
             BranchId = branch, SupplierId = supplier.Id,
             Lines = [new() { VariantId = variant.Id, Quantity = 1, UnitCost = 10m }],

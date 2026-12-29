@@ -142,11 +142,14 @@ public sealed class WebCatalogDiscovery(IAppDbContext db, WebCatalogListings lis
         return Result<WebCatalogSuggestions>.Success(new(matches, related));
     }
 
-    private IOrderedQueryable<WebListing> OrderBySales(IQueryable<WebListing> query, int branch, int salesDays)
+    private IQueryable<WebListing> OrderBySales(IQueryable<WebListing> query, int branch, int salesDays)
     {
         var scores = SalesScores(branch, clock.UtcNow.AddDays(-salesDays));
-        return query.OrderByDescending(row => scores.Where(score => score.ListingId == row.Id)
-            .Select(score => score.Net).FirstOrDefault()).ThenBy(row => row.Id);
+        return from listing in query
+               join score in scores on listing.Id equals score.ListingId into listingScores
+               from score in listingScores.DefaultIfEmpty()
+               orderby ((long?)score!.Net ?? 0L) descending, listing.Id
+               select listing;
     }
 
     private IQueryable<SaleScore> SalesScores(int branch, DateTime periodStart)
