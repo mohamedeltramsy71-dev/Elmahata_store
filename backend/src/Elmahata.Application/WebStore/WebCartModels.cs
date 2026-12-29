@@ -29,3 +29,5 @@ public sealed record WebCartLineDetails(long ListingVariantId, long? ListingId, 
 public sealed record WebCartDetails(long? Id, byte[]? Version, IReadOnlyList<WebCartLineDetails> Items);
 public sealed record WebCartMergePreview(WebCartDetails Guest, WebCartDetails Account);
 public sealed record WebFavoriteDetails(long ListingId, string Slug, string Title, DateTime CreatedAtUtc);
+public sealed record WebFavoriteCursor(DateTimeOffset CreatedAtUtc, long Id);
+public sealed record WebFavoritePage(IReadOnlyList<WebFavoriteDetails> Items, WebFavoriteCursor? Next);

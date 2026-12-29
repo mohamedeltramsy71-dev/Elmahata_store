@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -152,6 +153,104 @@ public sealed partial class WebCatalogPublishingTests
         using var remove = await client.DeleteAsync(FavoritesRoute + $"/{listing}", Token);
         remove.StatusCode.ShouldBe(HttpStatusCode.NoContent);
         (await db.WebFavorites.IgnoreQueryFilters().CountAsync(Token)).ShouldBe(0);
+    }
+
+    [Fact]
+    public async Task Favorites_pages_use_timestamp_and_id_with_account_and_branch_scope()
+    {
+        await SeedAsync();
+        var (first, _, _) = await ArrangeCartListingAsync();
+        await using var scope = CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var store = await db.WebStoreSettings.IgnoreQueryFilters().SingleAsync(Token);
+        using var admin = Factory.CreateClient();
+        await UseTokenAsync(admin, await ReadyOwnerAsync());
+        var category = await CreateCategoryAsync(admin, "favorite-phones");
+        long second = await PublishFavoriteAsync("favorite-second");
+        long older = await PublishFavoriteAsync("favorite-older");
+
+        const string pageRoute = FavoritesRoute + "/page";
+        using var guest = Factory.CreateClient();
+        using var anonymous = await guest.GetAsync(pageRoute, Token);
+        anonymous.StatusCode.ShouldBe(HttpStatusCode.Unauthorized);
+
+        using var client = Factory.CreateClient();
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
+            await CreateCartCustomerAsync("favorite-owner", "+201012345678"));
+        foreach (long id in new[] { first, second, older })
+        {
+            using var added = await client.PostAsJsonAsync(FavoritesRoute, new { listingId = id }, Token);
+            added.StatusCode.ShouldBe(HttpStatusCode.NoContent);
+        }
+
+        DateTime sameTimestamp = Factory.Clock.UtcNow;
+        (await db.WebFavorites.IgnoreQueryFilters().Where(row => row.ListingId == first || row.ListingId == second)
+            .ExecuteUpdateAsync(set => set.SetProperty(row => row.CreatedAtUtc, sameTimestamp), Token)).ShouldBe(2);
+        DateTime olderTimestamp = sameTimestamp.AddDays(-1);
+        (await db.WebFavorites.IgnoreQueryFilters().Where(row => row.ListingId == older)
+            .ExecuteUpdateAsync(set => set.SetProperty(row => row.CreatedAtUtc, olderTimestamp), Token)).ShouldBe(1);
+
+        using var invalidSize = await client.GetAsync(pageRoute + "?pageSize=101", Token);
+        invalidSize.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+        using var halfCursor = await client.GetAsync(pageRoute + "?beforeId=1", Token);
+        halfCursor.StatusCode.ShouldBe(HttpStatusCode.BadRequest);
+
+        using var firstResponse = await client.GetAsync(pageRoute + "?pageSize=1", Token);
+        firstResponse.EnsureSuccessStatusCode();
+        firstResponse.Headers.CacheControl!.NoStore.ShouldBeTrue();
+        var firstPage = (await firstResponse.Content.ReadFromJsonAsync<WebFavoritePage>(Token)).ShouldNotBeNull();
+        firstPage.Items.ShouldHaveSingleItem().ListingId.ShouldBe(second);
+        string nextPage = Continue(firstPage.Next.ShouldNotBeNull());
+        var secondPage = (await client.GetFromJsonAsync<WebFavoritePage>(nextPage, Token)).ShouldNotBeNull();
+        secondPage.Items.ShouldHaveSingleItem().ListingId.ShouldBe(first);
+        secondPage.Items[0].CreatedAtUtc.ShouldBe(firstPage.Items[0].CreatedAtUtc);
+        var lastPage = (await client.GetFromJsonAsync<WebFavoritePage>(Continue(secondPage.Next.ShouldNotBeNull()), Token)).ShouldNotBeNull();
+        lastPage.Items.ShouldHaveSingleItem().ListingId.ShouldBe(older);
+        lastPage.Next.ShouldBeNull();
+        (await client.GetFromJsonAsync<WebFavoriteDetails[]>(FavoritesRoute, Token)).ShouldNotBeNull()
+            .Select(item => item.ListingId).ShouldBe(new[] { second, first, older });
+
+        using var other = Factory.CreateClient();
+        other.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer",
+            await CreateCartCustomerAsync("favorite-other", "+201123456789"));
+        using var otherFavorite = await other.PostAsJsonAsync(FavoritesRoute, new { listingId = second }, Token);
+        otherFavorite.StatusCode.ShouldBe(HttpStatusCode.NoContent);
+        var otherPage = (await other.GetFromJsonAsync<WebFavoritePage>(pageRoute, Token)).ShouldNotBeNull();
+        otherPage.Items.ShouldHaveSingleItem().ListingId.ShouldBe(second);
+        otherPage.Next.ShouldBeNull();
+        (await other.GetFromJsonAsync<WebFavoritePage>(nextPage, Token)).ShouldNotBeNull().Items.ShouldBeEmpty();
+
+        using var deleted = await client.DeleteAsync(FavoritesRoute + $"/{second}", Token);
+        deleted.StatusCode.ShouldBe(HttpStatusCode.NoContent);
+        var listing = await db.WebListings.IgnoreQueryFilters().SingleAsync(row => row.Id == first, Token);
+        listing.HiddenAtUtc = Factory.Clock.UtcNow;
+        await db.SaveChangesAsync(Token);
+        var afterChanges = (await client.GetFromJsonAsync<WebFavoritePage>(nextPage, Token)).ShouldNotBeNull();
+        afterChanges.Items.ShouldHaveSingleItem().ListingId.ShouldBe(older);
+        afterChanges.Next.ShouldBeNull();
+
+        int otherBranch = await AddBranchAsync();
+        store.Enabled = false;
+        await db.SaveChangesAsync(Token);
+        db.WebStoreSettings.Add(new WebStoreSettings { BranchId = otherBranch, Enabled = true });
+        await db.SaveChangesAsync(Token);
+        (await client.GetFromJsonAsync<WebFavoritePage>(pageRoute, Token)).ShouldNotBeNull().Items.ShouldBeEmpty();
+        (await client.GetFromJsonAsync<WebFavoritePage>(nextPage, Token)).ShouldNotBeNull().Items.ShouldBeEmpty();
+
+        async Task<long> PublishFavoriteAsync(string slug)
+        {
+            var variant = await PurchaseJourneyItemAsync(admin, db, store.BranchId, slug, slug);
+            var published = await CreatePublishedAsync(admin, new WebListingRequest
+            {
+                ProductId = variant.ProductId, CategoryId = category.Id, Slug = slug,
+                Title = slug, VariantIds = [variant.Id],
+            });
+            return published.Id;
+        }
+
+        static string Continue(WebFavoriteCursor cursor) =>
+            pageRoute + $"?pageSize=1&beforeId={cursor.Id}&beforeCreatedAtUtc=" +
+            Uri.EscapeDataString(cursor.CreatedAtUtc.ToString("O", CultureInfo.InvariantCulture));
     }
 
     private async Task<(long Listing, long Option, int Variant)> ArrangeCartListingAsync()
