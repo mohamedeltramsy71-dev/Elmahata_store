@@ -80,10 +80,36 @@ public sealed partial class WebCatalogPublishingTests(ApiFactory factory) : Acce
         using var read = await shopper.GetAsync($"/api/v1/store/images/{photo.Id}", Token);
         read.StatusCode.ShouldBe(HttpStatusCode.OK);
         read.Content.Headers.ContentType?.MediaType.ShouldBe("image/png");
+        var publicTag = read.Headers.ETag.ShouldNotBeNull();
+        publicTag.IsWeak.ShouldBeFalse();
+        read.Headers.CacheControl!.Public.ShouldBeTrue();
+        read.Headers.CacheControl.NoCache.ShouldBeTrue();
+        read.Headers.CacheControl.NoStore.ShouldBeFalse();
+
+        using var revalidate = new HttpRequestMessage(HttpMethod.Get, $"/api/v1/store/images/{photo.Id}");
+        revalidate.Headers.IfNoneMatch.Add(new EntityTagHeaderValue(publicTag.Tag, isWeak: true));
+        using var cached = await shopper.SendAsync(revalidate, Token);
+        cached.StatusCode.ShouldBe(HttpStatusCode.NotModified);
+        cached.Headers.ETag.ShouldBe(publicTag);
+        cached.Headers.CacheControl!.NoCache.ShouldBeTrue();
+        (await cached.Content.ReadAsByteArrayAsync(Token)).ShouldBeEmpty();
+
+        using var staffRead = new HttpRequestMessage(HttpMethod.Get, $"/api/v1/web-admin/images/{photo.Id}");
+        staffRead.Headers.IfNoneMatch.Add(publicTag);
+        using var staffImage = await admin.SendAsync(staffRead, Token);
+        staffImage.StatusCode.ShouldBe(HttpStatusCode.OK);
+        staffImage.Headers.CacheControl!.NoStore.ShouldBeTrue();
+        staffImage.Headers.ETag.ShouldBeNull();
+
         using var secondUpload = await UploadAsync(admin, listing.Id, variant.ListingVariantId, Convert.FromBase64String(Png));
         secondUpload.StatusCode.ShouldBe(HttpStatusCode.OK);
         var second = (await secondUpload.Content.ReadFromJsonAsync<WebProductImageDetails>(Token))!;
         second.IsCover.ShouldBeFalse();
+        using var staleTag = new HttpRequestMessage(HttpMethod.Get, $"/api/v1/store/images/{second.Id}");
+        staleTag.Headers.IfNoneMatch.Add(publicTag);
+        using var different = await shopper.SendAsync(staleTag, Token);
+        different.StatusCode.ShouldBe(HttpStatusCode.OK);
+        different.Headers.ETag.ShouldNotBeNull().ShouldNotBe(publicTag);
         using var changeCover = await admin.PutAsJsonAsync(AdminProducts + $"/{listing.Id}/images/{second.Id}",
             new { altText = "Second colour image", sortOrder = 1, isCover = true }, Token);
         changeCover.StatusCode.ShouldBe(HttpStatusCode.OK);
@@ -102,8 +128,11 @@ public sealed partial class WebCatalogPublishingTests(ApiFactory factory) : Acce
         using var hidden = await admin.DeleteAsync(AdminProducts + $"/{listing.Id}", Token);
         hidden.StatusCode.ShouldBe(HttpStatusCode.NoContent);
         (await shopper.GetFromJsonAsync<PagedResult<WebCatalogProduct>>(PublicProducts, Token))!.Items.ShouldBeEmpty();
-        using var hiddenImage = await shopper.GetAsync($"/api/v1/store/images/{photo.Id}", Token);
+        using var hiddenRequest = new HttpRequestMessage(HttpMethod.Get, $"/api/v1/store/images/{photo.Id}");
+        hiddenRequest.Headers.IfNoneMatch.Add(publicTag);
+        using var hiddenImage = await shopper.SendAsync(hiddenRequest, Token);
         hiddenImage.StatusCode.ShouldBe(HttpStatusCode.NotFound);
+        hiddenImage.Headers.CacheControl!.NoStore.ShouldBeTrue();
     }
 
     [Fact]

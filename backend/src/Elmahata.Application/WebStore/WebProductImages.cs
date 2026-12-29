@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore;
 namespace Elmahata.Application.WebStore;
 
 public sealed record WebProductImageDetails(long Id, long? ListingVariantId, string? AltText, int SortOrder, bool IsCover);
+public sealed record WebStoredCatalogImage(Guid ObjectKey, string ContentType, byte[] Bytes);
 
 public sealed class WebProductImages(IAppDbContext db, IClock clock, WebCatalogListings listings)
 {
@@ -24,14 +25,28 @@ public sealed class WebProductImages(IAppDbContext db, IClock clock, WebCatalogL
             .ToListAsync(token);
     }
 
-    public async Task<Result<WebStoredImage>> ReadAsync(int branch, long id, bool publicOnly, CancellationToken token)
+    public async Task<Result<WebStoredCatalogImage>> ReadAsync(int branch, long id, bool publicOnly, CancellationToken token)
+    {
+        var image = await CatalogContent(branch, id, publicOnly)
+            .Select(content => new WebStoredCatalogImage(content.Media.ObjectKey, content.Media.ContentType, content.Bytes))
+            .SingleOrDefaultAsync(token);
+        return image is null ? Result<WebStoredCatalogImage>.Failure(Missing) : Result<WebStoredCatalogImage>.Success(image);
+    }
+
+    public async Task<Result<Guid>> PublicVersionAsync(int branch, long id, CancellationToken token)
+    {
+        var key = await CatalogContent(branch, id, publicOnly: true)
+            .Select(content => (Guid?)content.Media.ObjectKey).SingleOrDefaultAsync(token);
+        return key is Guid version ? Result<Guid>.Success(version) : Result<Guid>.Failure(Missing);
+    }
+
+    private IQueryable<WebCatalogImageContent> CatalogContent(int branch, long id, bool publicOnly)
     {
         var images = publicOnly ? PublicImages(branch) : db.WebProductImages.AsNoTracking().Where(row => row.BranchId == branch);
-        var image = await (from link in images
-                           join content in db.WebCatalogImageContents.AsNoTracking() on link.MediaId equals content.MediaId
-                           where link.Id == id && content.Media.BranchId == branch && content.Media.Purpose == WebMediaPurpose.Catalog
-                           select new WebStoredImage(content.Media.ContentType, content.Bytes)).SingleOrDefaultAsync(token);
-        return image is null ? Result<WebStoredImage>.Failure(Missing) : Result<WebStoredImage>.Success(image);
+        return from link in images
+               join content in db.WebCatalogImageContents.AsNoTracking() on link.MediaId equals content.MediaId
+               where link.Id == id && content.Media.BranchId == branch && content.Media.Purpose == WebMediaPurpose.Catalog
+               select content;
     }
 
     public async Task<Result<WebProductImageDetails>> UploadAsync(int branch, long listing, long? variant,
