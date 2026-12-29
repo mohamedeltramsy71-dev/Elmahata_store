@@ -18,6 +18,17 @@ public sealed class StoreFavoritesController(WebStoreIdentity identity, WebFavor
         return owner.IsSuccess ? Ok(await favorites.ReadAsync(owner.Value, token)) : owner.Error.ToResponse();
     }
 
+    [HttpGet(Path + "/page")]
+    public async Task<ActionResult<WebFavoritePage>> Page([FromQuery] DateTimeOffset? beforeCreatedAtUtc, [FromQuery] long? beforeId,
+        [FromQuery] int pageSize = 20, CancellationToken token = default)
+    {
+        var owner = await identity.ResolveCustomerAsync(CustomerSessionAuthentication.AccountId(User), token);
+        if (owner.IsFailure) return owner.Error.ToResponse();
+
+        var result = await favorites.PageAsync(owner.Value, pageSize, beforeCreatedAtUtc, beforeId, token);
+        return result.IsSuccess ? Ok(result.Value) : result.Error.ToResponse();
+    }
+
     [HttpPost(Path)]
     public async Task<IActionResult> Add(WebFavoriteRequest request, CancellationToken token)
     {

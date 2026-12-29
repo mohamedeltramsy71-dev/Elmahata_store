@@ -74,6 +74,16 @@ and latest accepted total, plus a nullable `nextBefore`. Pass that UUID as
 A cursor outside the current account and branch returns 404. Open the existing
 GET `/api/v1/store/orders/{publicId}` for details.
 
+### Favorites pages
+
+Call GET `/api/v1/store/me/favorites/page?pageSize=20` with the customer
+session. Append `items` to the list and save the response's `next` cursor.
+For the next request, send `next.createdAtUtc` as `beforeCreatedAtUtc` and
+`next.id` as `beforeId`. Preserve the full timestamp string and let the
+HTTP client URL-encode it. Stop when `next` is null. Restart from the first
+page after switching account or branch. Add and remove favorites by listing
+ID using [the existing endpoints](../deploy/WEB-CARTS.md).
+
 ### Delivery address proposal
 
 Use the existing staff requote action with an optional address object
