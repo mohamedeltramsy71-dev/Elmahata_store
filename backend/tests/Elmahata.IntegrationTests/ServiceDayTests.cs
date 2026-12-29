@@ -194,6 +194,10 @@ public sealed class ServiceDayTests(ApiFactory factory) : CatalogTestBase(factor
         using var missingResponse = await owner.PostAsJsonAsync($"/api/v1/service-providers/{machine.ProviderId}/machines",
             new { code = "M-02", displayName = "Pending terminal", initialBalance = 0m }, Token);
         missingResponse.StatusCode.ShouldBe(HttpStatusCode.Created);
+        var pending = (await missingResponse.Content.ReadFromJsonAsync<ServiceMachineDetails>(Token)).ShouldNotBeNull();
+        using var pendingTopUp = await SendAsync(owner, $"/api/v1/service-machines/{pending.Id}/top-ups",
+            new { pending.RowVersion, operationId = Guid.NewGuid(), amount = 12m });
+        pendingTopUp.StatusCode.ShouldBe(HttpStatusCode.OK);
 
         var closed = await CloseAsync(owner, machine.Id, machine.StartDate, machine.RowVersion, 75m);
         using var correction = await SendAsync(owner, DayPath(machine.Id, machine.StartDate) + "/corrections",
@@ -213,10 +217,38 @@ public sealed class ServiceDayTests(ApiFactory factory) : CatalogTestBase(factor
         report.Days.Items.ShouldHaveSingleItem().Revision.ShouldBe(2);
         report.Days.TotalCount.ShouldBe(1);
         report.History.TotalCount.ShouldBe(3);
+        report.History.Items.ShouldHaveSingleItem().Kind.ShouldBe(ServiceOperationKind.CloseDay);
         report.Providers.ShouldHaveSingleItem().Totals.ShouldBe(report.Totals);
         report.Branches.ShouldHaveSingleItem().BranchId.ShouldBe(machine.BranchId);
 
-        using var workbookResponse = await owner.GetAsync(url + "/export/xlsx" + filters, Token);
+        var secondHistory = (await owner.GetFromJsonAsync<ServiceProviderReport>(
+            url + filters + "&page=2&historyPage=2", Json, Token)).ShouldNotBeNull();
+        secondHistory.Days.Items.ShouldBeEmpty();
+        secondHistory.History.TotalCount.ShouldBe(3);
+        secondHistory.History.Items.ShouldHaveSingleItem().Revision.ShouldBe(2);
+        secondHistory.Totals.ShouldBe(report.Totals);
+        var thirdHistory = (await owner.GetFromJsonAsync<ServiceProviderReport>(
+            url + filters + "&historyPage=3", Json, Token)).ShouldNotBeNull();
+        thirdHistory.Days.Items.ShouldHaveSingleItem().Revision.ShouldBe(2);
+        thirdHistory.History.Items.ShouldHaveSingleItem().SignedAmount.ShouldBe(5m);
+        var afterLast = (await owner.GetFromJsonAsync<ServiceProviderReport>(
+            url + filters + "&historyPage=4", Json, Token)).ShouldNotBeNull();
+        afterLast.History.Items.ShouldBeEmpty();
+        afterLast.History.TotalCount.ShouldBe(3);
+
+        var open = (await owner.GetFromJsonAsync<ServiceProviderReport>(
+            url + filters.Replace("status=Closed", "status=Open", StringComparison.Ordinal), Json, Token)).ShouldNotBeNull();
+        open.Days.Items.ShouldHaveSingleItem().MachineId.ShouldBe(pending.Id);
+        open.History.TotalCount.ShouldBe(1);
+        open.History.Items.ShouldHaveSingleItem().SignedAmount.ShouldBe(12m);
+        open.Totals.ShouldBe(report.Totals);
+
+        var unfiltered = (await owner.GetFromJsonAsync<ServiceProviderReport>(
+            url + $"?from={date}&to={date}&providerId={machine.ProviderId}&pageSize=10", Json, Token)).ShouldNotBeNull();
+        unfiltered.History.Items.Select(row => row.MachineId).ShouldBe(new[] { machine.Id, machine.Id, machine.Id, pending.Id });
+        unfiltered.Totals.ShouldBe(report.Totals);
+
+        using var workbookResponse = await owner.GetAsync(url + "/export/xlsx" + filters + "&page=2&historyPage=4", Token);
         workbookResponse.StatusCode.ShouldBe(HttpStatusCode.OK);
         using var book = new ClosedXML.Excel.XLWorkbook(await workbookResponse.Content.ReadAsStreamAsync(Token));
         var dayRows = book.Worksheet("الأيام");
