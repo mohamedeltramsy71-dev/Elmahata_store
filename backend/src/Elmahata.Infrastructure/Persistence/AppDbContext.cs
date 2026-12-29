@@ -1,6 +1,4 @@
-using System.Text.Json;
 using Elmahata.Application.Abstractions;
-using Elmahata.Application.ServiceProviders;
 using Elmahata.Application.WebStore;
 using Elmahata.Domain.Activity;
 using Elmahata.Domain.Branches;
@@ -83,15 +81,6 @@ public sealed class AppDbContext : DbContext, IAppDbContext
     public DbSet<ServiceOperation> ServiceOperations => Set<ServiceOperation>();
     public DbSet<ServiceTopUp> ServiceTopUps => Set<ServiceTopUp>();
     public DbSet<ServiceDayClosureRevision> ServiceDayClosures => Set<ServiceDayClosureRevision>();
-
-    IQueryable<ServiceReportMachineRank> IAppDbContext.ServiceReportMachineRanks(IReadOnlyList<ServiceReportMachineRank> ranks)
-    {
-        var json = JsonSerializer.Serialize(ranks);
-        return Database.SqlQuery<ServiceReportMachineRank>($"""
-            SELECT [MachineId], [CodeRank]
-            FROM OPENJSON({json}) WITH ([MachineId] bigint '$.MachineId', [CodeRank] int '$.CodeRank')
-            """);
-    }
 
     public DbSet<ShippingCompany> ShippingCompanies => Set<ShippingCompany>();
     public DbSet<Governorate> Governorates => Set<Governorate>();

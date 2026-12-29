@@ -1,4 +1,3 @@
-using Elmahata.Application.ServiceProviders;
 using Elmahata.Domain.Activity;
 using Elmahata.Domain.Branches;
 using Elmahata.Domain.Catalog;
@@ -72,7 +71,6 @@ public interface IAppDbContext
     DbSet<ServiceOperation> ServiceOperations { get; }
     DbSet<ServiceTopUp> ServiceTopUps { get; }
     DbSet<ServiceDayClosureRevision> ServiceDayClosures { get; }
-    IQueryable<ServiceReportMachineRank> ServiceReportMachineRanks(IReadOnlyList<ServiceReportMachineRank> ranks);
 
     DbSet<ShippingCompany> ShippingCompanies { get; }
     DbSet<Governorate> Governorates { get; }

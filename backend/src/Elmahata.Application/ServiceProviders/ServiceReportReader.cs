@@ -94,9 +94,12 @@ public sealed class ServiceReportReader(IAppDbContext db, ICurrentUser user, Sto
 
         // A day-status filter narrows the detail and audit rows without hiding missing days from the period totals.
         var visible = days.Where(row => query.Status == null || row.Status == query.Status).ToArray();
-        var history = await ReadHistoryAsync(machines, scopes, topUpRows, first, last, query.Status,
-            export ? 1 : query.HistoryPage, export ? ExportLimit : query.PageSize, limit, token);
+        var history = await ReadHistoryAsync(machines, topUpRows, first, last, limit, token);
         if (history is null) return Result<ServiceProviderReport>.Failure(TooLarge);
+        var keys = visible.Select(row => (row.MachineId, row.BusinessDate)).ToHashSet();
+        var historyRows = history.Where(row => keys.Contains((row.MachineId, row.BusinessDate)))
+            .OrderBy(row => row.BranchId).ThenBy(row => row.MachineCode).ThenBy(row => row.BusinessDate)
+            .ThenBy(row => row.OperationRowId).ThenBy(row => row.TopUpId).ThenBy(row => row.ClosureId).ToArray();
 
         var branchNames = scopes.GroupBy(row => row.BranchId).ToDictionary(group => group.Key, group => group.First().BranchName);
         var branchGroups = days.GroupBy(row => row.BranchId)
@@ -111,7 +114,8 @@ public sealed class ServiceReportReader(IAppDbContext db, ICurrentUser user, Sto
         await transaction.CommitAsync(token);
         return Result<ServiceProviderReport>.Success(new ServiceProviderReport(branchId, query.AllBranches, query.ProviderId,
             query.MachineId, query.Status, first, requestedLast, today, Summarize(days), branchGroups, providerGroups, machineGroups,
-            Page(visible, export ? 1 : query.Page, export ? ExportLimit : query.PageSize), history));
+            Page(visible, export ? 1 : query.Page, export ? ExportLimit : query.PageSize),
+            Page(historyRows, export ? 1 : query.HistoryPage, export ? ExportLimit : query.PageSize)));
     }
 
     private IQueryable<ServiceDayClosureRevision> RelatedClosures(IQueryable<MachineRange> machines, DateOnly first, DateOnly last) =>
@@ -126,91 +130,30 @@ public sealed class ServiceReportReader(IAppDbContext db, ICurrentUser user, Sto
         where row.BusinessDate >= first && row.BusinessDate <= last
         select row;
 
-    private async Task<PagedResult<ServiceReportHistory>?> ReadHistoryAsync(IQueryable<MachineRange> machines,
-        IReadOnlyList<MachineRange> scopes, IQueryable<ServiceTopUp> topUpRows, DateOnly first, DateOnly last,
-        ServiceDayStatus? status, int page, int size, int limit, CancellationToken token)
+    private async Task<IReadOnlyList<ServiceReportHistory>?> ReadHistoryAsync(IQueryable<MachineRange> machines,
+        IQueryable<ServiceTopUp> topUpRows, DateOnly first, DateOnly last, int limit, CancellationToken token)
     {
-        if (scopes.Count == 0) return new([], page, size, 0);
         var operations = db.ServiceOperations.AsNoTracking();
         var movements = from row in topUpRows
                         join operation in operations on new { row.BranchId, row.MachineId, Id = row.OperationRowId }
                             equals new { operation.BranchId, operation.MachineId, operation.Id }
                         join machine in machines on new { row.BranchId, row.MachineId } equals new { machine.BranchId, machine.MachineId }
-                        select new
-                        {
-                            OperationRowId = operation.Id, operation.OperationId, row.BranchId, machine.ProviderId,
-                            row.MachineId, machine.MachineCode, machine.StartDate, machine.RetiredOn,
-                            row.BusinessDate, operation.Kind, operation.ActorId, operation.RecordedAtUtc, operation.Reference, operation.Reason,
-                            TopUpId = (long?)row.Id, SignedAmount = (decimal?)row.SignedAmount, row.ReversalOfId,
-                            ClosureId = (long?)null, Revision = (int?)null, SupersedesId = (long?)null,
-                            OpeningBalance = (decimal?)null, NetTopUps = (decimal?)null,
-                            ClosingBalance = (decimal?)null, ConsumedAmount = (decimal?)null,
-                        };
+                        select new ServiceReportHistory(operation.Id, operation.OperationId, row.BranchId, machine.ProviderId,
+                            row.MachineId, machine.MachineCode, row.BusinessDate, operation.Kind, operation.ActorId, operation.RecordedAtUtc,
+                            operation.Reference, operation.Reason, row.Id, row.SignedAmount, row.ReversalOfId,
+                            null, null, null, null, null, null, null);
         var closures = from row in RelatedClosures(machines, first, last)
                        join operation in operations on new { row.BranchId, row.MachineId, Id = row.OperationRowId }
                            equals new { operation.BranchId, operation.MachineId, operation.Id }
                        join machine in machines on new { row.BranchId, row.MachineId } equals new { machine.BranchId, machine.MachineId }
-                       select new
-                       {
-                           OperationRowId = operation.Id, operation.OperationId, row.BranchId, machine.ProviderId,
-                           row.MachineId, machine.MachineCode, machine.StartDate, machine.RetiredOn,
-                           row.BusinessDate, operation.Kind, operation.ActorId, operation.RecordedAtUtc, operation.Reference, operation.Reason,
-                           TopUpId = (long?)null, SignedAmount = (decimal?)null, ReversalOfId = (long?)null,
-                           ClosureId = (long?)row.Id, Revision = (int?)row.Revision, row.SupersedesId,
-                           OpeningBalance = (decimal?)row.OpeningBalance, NetTopUps = (decimal?)row.NetTopUps,
-                           ClosingBalance = (decimal?)row.ClosingBalance, ConsumedAmount = (decimal?)row.ConsumedAmount,
-                       };
-
-        var history = movements.Concat(closures);
-        // The limit applies to the entire period, including rows hidden by the day-status filter.
-        if (await history.Take(limit + 1).CountAsync(token) > limit) return null;
-
-        var visible = history.Where(row => row.BusinessDate >= row.StartDate &&
-            (row.RetiredOn == null || row.BusinessDate <= row.RetiredOn));
-        if (status is { } filter)
-        {
-            var revisions = db.ServiceDayClosures.AsNoTracking();
-            visible = visible.Where(row =>
-                (revisions.Any(day => day.BranchId == row.BranchId && day.MachineId == row.MachineId && day.BusinessDate == row.BusinessDate)
-                    ? ServiceDayStatus.Closed
-                    : row.BusinessDate == row.StartDate || revisions.Any(day => day.BranchId == row.BranchId &&
-                        day.MachineId == row.MachineId && day.BusinessDate == row.BusinessDate.AddDays(-1))
-                        ? ServiceDayStatus.Open
-                        : ServiceDayStatus.AwaitingPriorClose) == filter);
-        }
-
-        int total = await visible.CountAsync(token);
-        int offset = (page - 1) * size;
-        if (offset >= total) return new([], page, size, total);
-
-        var ordered = from row in visible
-                      join machine in HistoryOrder(scopes) on row.MachineId equals machine.MachineId
-                      orderby row.BranchId, machine.CodeRank, row.BusinessDate, row.OperationRowId, row.TopUpId, row.ClosureId
-                      select row;
-        var items = await ordered.Skip(offset).Take(size)
-            .Select(row => new ServiceReportHistory(row.OperationRowId, row.OperationId, row.BranchId, row.ProviderId,
-                row.MachineId, row.MachineCode, row.BusinessDate, row.Kind, row.ActorId, row.RecordedAtUtc,
-                row.Reference, row.Reason, row.TopUpId, row.SignedAmount, row.ReversalOfId,
-                row.ClosureId, row.Revision, row.SupersedesId, row.OpeningBalance, row.NetTopUps, row.ClosingBalance, row.ConsumedAmount))
-            .ToArrayAsync(token);
-        return new(items, page, size, total);
-    }
-
-    private IQueryable<ServiceReportMachineRank> HistoryOrder(IReadOnlyList<MachineRange> scopes)
-    {
-        // Use the report's existing .NET machine-code ordering independently of the database collation.
-        var comparer = Comparer<string>.Default;
-        string? previousCode = null;
-        int rank = 0;
-        var machines = new List<ServiceReportMachineRank>(scopes.Count);
-        foreach (var machine in scopes.OrderBy(row => row.MachineCode, comparer))
-        {
-            if (comparer.Compare(previousCode, machine.MachineCode) != 0) rank++;
-            machines.Add(new ServiceReportMachineRank { MachineId = machine.MachineId, CodeRank = rank });
-            previousCode = machine.MachineCode;
-        }
-
-        return db.ServiceReportMachineRanks(machines);
+                       select new ServiceReportHistory(operation.Id, operation.OperationId, row.BranchId, machine.ProviderId,
+                           row.MachineId, machine.MachineCode, row.BusinessDate, operation.Kind, operation.ActorId, operation.RecordedAtUtc,
+                           operation.Reference, operation.Reason, null, null, null, row.Id, row.Revision, row.SupersedesId,
+                           row.OpeningBalance, row.NetTopUps, row.ClosingBalance, row.ConsumedAmount);
+        var history = await movements.Take(limit + 1).ToListAsync(token);
+        if (history.Count > limit) return null;
+        history.AddRange(await closures.Take(limit - history.Count + 1).ToListAsync(token));
+        return history.Count > limit ? null : history;
     }
 
     private static ServiceReportTotals Summarize(IEnumerable<ServiceReportDay> source)
