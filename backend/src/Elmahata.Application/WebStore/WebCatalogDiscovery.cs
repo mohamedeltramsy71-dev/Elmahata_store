@@ -46,7 +46,26 @@ public sealed class WebCatalogDiscovery(IAppDbContext db, WebCatalogListings lis
             return Result<PagedResult<WebCatalogProduct>>.Success(new(cards, request.Page, request.PageSize, count));
         }
 
-        var found = Rank(await ProjectSearch(query).ToListAsync(token), request.Q);
+        Dictionary<long, Candidate>? searchCards = null;
+        List<SearchCandidate> searchRows;
+        if (priceFilter)
+        {
+            searchRows = await ProjectSearch(query).ToListAsync(token);
+        }
+        else
+        {
+            var rows = await query.Select(row => new
+            {
+                Search = new SearchCandidate(row.Id, row.Slug, row.Title, row.Category.Name, row.Product.Name, row.FeaturedRank),
+                Card = new Candidate(row.Id, row.Slug, row.Title, row.Description, row.CategoryId,
+                    row.Product.Brand != null && row.Product.Brand.IsActive ? row.Product.BrandId : null,
+                    row.Product.Brand != null && row.Product.Brand.IsActive ? row.Product.Brand.Name : null, row.FeaturedRank),
+            }).ToListAsync(token);
+            searchRows = rows.Select(row => row.Search).ToList();
+            searchCards = rows.ToDictionary(row => row.Card.Id, row => row.Card);
+        }
+
+        var found = Rank(searchRows, request.Q);
         var ranking = request.Sort == WebCatalogSort.BestSelling
             ? await SalesScores(branch, clock.UtcNow.AddDays(-request.SalesDays)).ToDictionaryAsync(row => row.ListingId, row => row.Net, token)
             : null;
@@ -78,8 +97,8 @@ public sealed class WebCatalogDiscovery(IAppDbContext db, WebCatalogListings lis
         }
         else
         {
-            var pageIds = ordered.Skip(skip).Take(request.PageSize).Select(item => item.Row.Id).ToArray();
-            var pageRows = await LoadPageRowsAsync(query, pageIds, token);
+            var pageRows = ordered.Skip(skip).Take(request.PageSize)
+                .Select(item => searchCards![item.Row.Id]).ToArray();
             page = await LoadAsync(branch, pageRows, false, token);
         }
 
