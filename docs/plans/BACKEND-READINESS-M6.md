@@ -1,0 +1,5 @@
+# Backend readiness M6 - Observe order expiry cycles
+
+Filter the application logs for `WebOrderExpiryCycle`. One entry records the work and stopping reason for a cycle. An initial scan with no due orders produces no entry. `ElapsedMs` is wall-clock time measured inside the worker. `BatchesRead` counts completed reads, including an empty final result. `Attempted`, `Succeeded` and `NeedsRetry` count work in the cycle. `Succeeded` includes orders already resolved when the worker rechecked them. During cancellation, an attempt can be counted before a result is available.
+
+`StopReason` can be `no_due_orders`, `partial_batch`, `no_progress`, `batch_limit`, `time_budget`, `cancelled` or `scan_failed`. `no_due_orders` means the last completed scan returned no eligible orders. A partial batch means the scan returned fewer than 100 rows. The entry exposes the stopping reason, aggregate counts and elapsed time. Repeated `no_progress`, `time_budget` or `scan_failed` entries indicate that the cycle ended early and help explain a remaining backlog.

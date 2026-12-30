@@ -3,7 +3,7 @@ using Elmahata.Application.WebStore;
 
 namespace Elmahata.API.Services;
 
-internal sealed class WebOrderExpiryWorker(IServiceScopeFactory scopes, ILogger<WebOrderExpiryWorker> logger) : BackgroundService
+internal sealed partial class WebOrderExpiryWorker(IServiceScopeFactory scopes, ILogger<WebOrderExpiryWorker> logger) : BackgroundService
 {
     private const int MaxBatchesPerCycle = 5;
     private static readonly TimeSpan CycleBudget = TimeSpan.FromSeconds(20);
@@ -28,22 +28,79 @@ internal sealed class WebOrderExpiryWorker(IServiceScopeFactory scopes, ILogger<
     {
         long started = Stopwatch.GetTimestamp();
         var attempted = new HashSet<WebOrderExpiry>();
-        for (int batch = 0; batch < MaxBatchesPerCycle && Stopwatch.GetElapsedTime(started) < CycleBudget; batch++)
+        int batchesRead = 0;
+        int succeeded = 0;
+        int needsRetry = 0;
+        string stopReason = "batch_limit";
+        try
         {
-            token.ThrowIfCancellationRequested();
-            var items = await ReadBatchAsync(token);
-            bool progressed = false;
-
-            foreach (var item in items)
+            for (int batch = 0; batch < MaxBatchesPerCycle; batch++)
             {
-                token.ThrowIfCancellationRequested();
-                if (Stopwatch.GetElapsedTime(started) >= CycleBudget) return;
-                if (attempted.Add(item) && await TryExpireAsync(item, token)) progressed = true;
-            }
+                if (Stopwatch.GetElapsedTime(started) >= CycleBudget)
+                {
+                    stopReason = "time_budget";
+                    return;
+                }
 
-            if (!progressed || items.Count < WebOrderLifecycle.ExpiryBatchSize) return;
+                token.ThrowIfCancellationRequested();
+                var items = await ReadBatchAsync(token);
+                batchesRead++;
+                if (items.Count == 0)
+                {
+                    stopReason = "no_due_orders";
+                    return;
+                }
+
+                int succeededBefore = succeeded;
+                foreach (var item in items)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (Stopwatch.GetElapsedTime(started) >= CycleBudget)
+                    {
+                        stopReason = "time_budget";
+                        return;
+                    }
+
+                    if (!attempted.Add(item)) continue;
+                    if (await TryExpireAsync(item, token)) succeeded++;
+                    else needsRetry++;
+                }
+
+                if (succeeded == succeededBefore)
+                {
+                    stopReason = "no_progress";
+                    return;
+                }
+
+                if (items.Count < WebOrderLifecycle.ExpiryBatchSize)
+                {
+                    stopReason = "partial_batch";
+                    return;
+                }
+            }
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            stopReason = "cancelled";
+            throw;
+        }
+        catch
+        {
+            stopReason = "scan_failed";
+            throw;
+        }
+        finally
+        {
+            if (attempted.Count > 0 || stopReason != "no_due_orders")
+                LogCycle(logger, stopReason, batchesRead, attempted.Count, succeeded, needsRetry,
+                    Stopwatch.GetElapsedTime(started).TotalMilliseconds);
         }
     }
+
+    [LoggerMessage(EventName = "WebOrderExpiryCycle", Level = LogLevel.Information,
+        Message = "Web order expiry cycle stopped ({StopReason}). Read {BatchesRead} batches, attempted {Attempted}, succeeded {Succeeded}, needs retry {NeedsRetry}, elapsed {ElapsedMs} ms.")]
+    private static partial void LogCycle(ILogger logger, string stopReason, int batchesRead, int attempted,
+        int succeeded, int needsRetry, double elapsedMs);
 
     private async Task<IReadOnlyList<WebOrderExpiry>> ReadBatchAsync(CancellationToken token)
     {
