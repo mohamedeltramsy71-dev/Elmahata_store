@@ -105,11 +105,18 @@ public sealed class WebStoreConfiguration(IAppDbContext db, ShippingQuoteService
     }
 
     internal async Task<WebSettingsDetails?> ActiveAsync(CancellationToken token) =>
-        await (from settings in db.WebStoreSettings.IgnoreQueryFilters().AsNoTracking()
-               join branch in db.Branches.AsNoTracking() on settings.BranchId equals branch.Id
-               where settings.Enabled && branch.IsActive && (scope.BranchId == null || settings.BranchId == scope.BranchId)
-               select new WebSettingsDetails(settings.BranchId, settings.Enabled, settings.HoldMinutes))
+        await ActiveSettings().Select(settings => new WebSettingsDetails(settings.BranchId, settings.Enabled, settings.HoldMinutes))
             .SingleOrDefaultAsync(token);
+
+    internal Task<WebCategoryVersion?> ActiveCategoryVersionAsync(CancellationToken token) =>
+        ActiveSettings().Select(settings => new WebCategoryVersion(settings.BranchId, settings.RowVersion))
+            .SingleOrDefaultAsync(token);
+
+    private IQueryable<WebStoreSettings> ActiveSettings() =>
+        from settings in db.WebStoreSettings.IgnoreQueryFilters().AsNoTracking()
+        join branch in db.Branches.AsNoTracking() on settings.BranchId equals branch.Id
+        where settings.Enabled && branch.IsActive && (scope.BranchId == null || settings.BranchId == scope.BranchId)
+        select settings;
 
     public async Task<Result<ShippingQuote>> QuoteAsync(int governorateId, CancellationToken token)
     {

@@ -162,7 +162,7 @@ public sealed partial class WebCatalogPublishingTests
         var (first, _, _) = await ArrangeCartListingAsync();
         await using var scope = CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        var store = await db.WebStoreSettings.IgnoreQueryFilters().SingleAsync(Token);
+        var store = await db.WebStoreSettings.IgnoreQueryFilters().AsNoTracking().SingleAsync(Token);
         using var admin = Factory.CreateClient();
         await UseTokenAsync(admin, await ReadyOwnerAsync());
         var category = await CreateCategoryAsync(admin, "favorite-phones");
@@ -230,10 +230,9 @@ public sealed partial class WebCatalogPublishingTests
         afterChanges.Next.ShouldBeNull();
 
         int otherBranch = await AddBranchAsync();
-        store.Enabled = false;
-        await db.SaveChangesAsync(Token);
-        db.WebStoreSettings.Add(new WebStoreSettings { BranchId = otherBranch, Enabled = true });
-        await db.SaveChangesAsync(Token);
+        using var switched = await admin.PutAsJsonAsync($"/api/v1/web-admin/settings/branches/{otherBranch}",
+            new WebSettingsRequest(true, store.HoldMinutes), Token);
+        switched.StatusCode.ShouldBe(HttpStatusCode.OK);
         (await client.GetFromJsonAsync<WebFavoritePage>(pageRoute, Token)).ShouldNotBeNull().Items.ShouldBeEmpty();
         (await client.GetFromJsonAsync<WebFavoritePage>(nextPage, Token)).ShouldNotBeNull().Items.ShouldBeEmpty();
 
