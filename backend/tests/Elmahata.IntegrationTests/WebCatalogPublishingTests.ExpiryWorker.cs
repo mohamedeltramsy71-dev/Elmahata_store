@@ -5,10 +5,10 @@ using Elmahata.Application.WebStore;
 using Elmahata.Domain.Shipping;
 using Elmahata.Domain.WebStore;
 using Elmahata.Infrastructure.Persistence;
+using Elmahata.IntegrationTests.Support;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
 using Shouldly;
 
 namespace Elmahata.IntegrationTests;
@@ -71,19 +71,22 @@ public sealed partial class WebCatalogPublishingTests
         (await stock.Select(row => row.ReservedQuantity).SingleAsync(Token)).ShouldBe(units);
         int originalMoneyTransactions = await db.MoneyTransactions.IgnoreQueryFilters().CountAsync(Token);
         var serviceScopes = Factory.Services.GetRequiredService<IServiceScopeFactory>();
-        var logger = new ExpiryWarningCounter();
+        var logger = new ExpiryCycleLog();
         using (var worker = new WebOrderExpiryWorker(serviceScopes, logger))
             await worker.RunCycleAsync(Token);
 
         await AssertExpiredAsync();
-        logger.Count.ShouldBe(1);
+        logger.Warnings.ShouldBe(1);
+        logger.AssertCycle(0, "partial_batch", batchesRead: 2, attempted: 106, succeeded: 105, needsRetry: 1);
 
         // A later cycle can retry the blocked order and must not release stock again.
         using (var restarted = new WebOrderExpiryWorker(serviceScopes, logger))
             await restarted.RunCycleAsync(Token);
 
         await AssertExpiredAsync();
-        logger.Count.ShouldBe(2);
+        logger.Warnings.ShouldBe(2);
+        logger.Cycles.ShouldBe(2);
+        logger.AssertCycle(1, "no_progress", batchesRead: 1, attempted: 1, succeeded: 0, needsRetry: 1);
 
         async Task AssertExpiredAsync()
         {
@@ -153,21 +156,6 @@ public sealed partial class WebCatalogPublishingTests
             var order = (await created.Content.ReadFromJsonAsync<WebOrderDetails>(OrderJson, Token)).ShouldNotBeNull();
             order.Status.ShouldBe(WebOrderStatus.PendingReview);
             return order.Id;
-        }
-    }
-
-    private sealed class ExpiryWarningCounter : ILogger<WebOrderExpiryWorker>
-    {
-        public int Count { get; private set; }
-
-        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
-
-        public bool IsEnabled(LogLevel logLevel) => logLevel == LogLevel.Warning;
-
-        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
-            Func<TState, Exception?, string> formatter)
-        {
-            if (IsEnabled(logLevel)) Count++;
         }
     }
 }
