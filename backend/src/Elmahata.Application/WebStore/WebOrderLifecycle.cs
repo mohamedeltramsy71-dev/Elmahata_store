@@ -10,6 +10,8 @@ namespace Elmahata.Application.WebStore;
 public sealed class WebOrderLifecycle(IAppDbContext db, IClock clock, ICurrentUser staff, WebBranchScope scope,
     WebRequestReplay replay, WebOrderBenefits benefits, WebOrderRepricing repricing, WebOrderPayments payments)
 {
+    public const int ExpiryBatchSize = 100;
+
     private static readonly Error Missing = Error.NotFound("طلب المتجر غير متاح.", "web_order_not_found");
     private static readonly Error Closed = Error.Conflict("حالة الطلب الحالية لا تسمح بالإجراء.", "web_order_state_conflict");
 
@@ -145,7 +147,7 @@ public sealed class WebOrderLifecycle(IAppDbContext db, IClock clock, ICurrentUs
         return await db.WebOrders.IgnoreQueryFilters().AsNoTracking()
             .Where(row => (row.Status == WebOrderStatus.PendingReview || row.Status == WebOrderStatus.AwaitingApproval)
                 && row.ExpiresAtUtc <= now)
-            .OrderBy(row => row.ExpiresAtUtc).ThenBy(row => row.Id).Take(100)
+            .OrderBy(row => row.ExpiresAtUtc).ThenBy(row => row.Id).Take(ExpiryBatchSize)
             .Select(row => new WebOrderExpiry(row.BranchId, row.Id)).ToListAsync(token);
     }
 

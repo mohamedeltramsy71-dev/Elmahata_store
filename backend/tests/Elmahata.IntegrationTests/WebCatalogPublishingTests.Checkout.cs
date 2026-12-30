@@ -386,8 +386,8 @@ public sealed partial class WebCatalogPublishingTests
         Factory.Clock.Advance(TimeSpan.FromHours(24));
         using var worker = new WebOrderExpiryWorker(Factory.Services.GetRequiredService<IServiceScopeFactory>(),
             NullLogger<WebOrderExpiryWorker>.Instance);
-        await worker.RunBatchAsync(Token);
-        await worker.RunBatchAsync(Token);
+        await worker.RunCycleAsync(Token);
+        await worker.RunCycleAsync(Token);
 
         var expired = (await guest.GetFromJsonAsync<WebOrderDetails>(orders + $"/{order.Id}", OrderJson, Token))!;
         expired.Status.ShouldBe(WebOrderStatus.Expired);
