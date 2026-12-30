@@ -7,7 +7,8 @@ using Microsoft.EntityFrameworkCore.Metadata.Builders;
 namespace Elmahata.Infrastructure.Persistence.Configurations;
 
 internal sealed class WebMediaConfigurations : IEntityTypeConfiguration<WebMedia>, IEntityTypeConfiguration<WebProductImage>,
-    IEntityTypeConfiguration<WebCatalogImageContent>, IEntityTypeConfiguration<WebPaymentProofContent>
+    IEntityTypeConfiguration<WebCatalogImageContent>, IEntityTypeConfiguration<WebCatalogImageVariant>,
+    IEntityTypeConfiguration<WebPaymentProofContent>
 {
     public void Configure(EntityTypeBuilder<WebMedia> builder)
     {
@@ -53,6 +54,20 @@ internal sealed class WebMediaConfigurations : IEntityTypeConfiguration<WebMedia
         builder.HasKey(row => row.MediaId);
         builder.HasOne(row => row.Media).WithOne().HasForeignKey<WebCatalogImageContent>(row => row.MediaId)
             .OnDelete(DeleteBehavior.Restrict);
+    }
+
+    public void Configure(EntityTypeBuilder<WebCatalogImageVariant> builder)
+    {
+        builder.ToTable(table =>
+        {
+            table.HasCheckConstraint("CK_WebCatalogImageVariants_Width", "[Width] IN (320, 640, 1280)");
+            table.HasCheckConstraint("CK_WebCatalogImageVariants_Height", "[Height] BETWEEN 1 AND 4096");
+            table.HasCheckConstraint("CK_WebCatalogImageVariants_Bytes", "DATALENGTH([Bytes]) BETWEEN 1 AND 5242880");
+        });
+        builder.HasKey(row => new { row.MediaId, row.Width });
+        builder.Property(row => row.ObjectKey).ValueGeneratedNever();
+        builder.HasOne(row => row.Original).WithMany(row => row.Variants).HasForeignKey(row => row.MediaId)
+            .OnDelete(DeleteBehavior.Cascade);
     }
 
     public void Configure(EntityTypeBuilder<WebPaymentProofContent> builder)

@@ -120,6 +120,7 @@ if (!builder.Environment.IsEnvironment("Testing"))
 }
 builder.Services.AddScoped<WebFavorites>();
 builder.Services.AddScoped<WebProductImages>();
+builder.Services.AddScoped<IWebCatalogImageEncoder, Elmahata.Infrastructure.Exports.WebCatalogImageEncoder>();
 builder.Services.AddScoped<WebPaymentProofMedia>();
 builder.Services.AddScoped<WebPaymentProofs>();
 builder.Services.AddScoped<WebReceiptPosting>();

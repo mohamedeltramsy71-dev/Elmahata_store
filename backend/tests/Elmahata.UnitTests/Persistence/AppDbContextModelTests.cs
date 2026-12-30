@@ -2,6 +2,7 @@ using Elmahata.Domain.Common;
 using Elmahata.Domain.Identity;
 using Elmahata.Domain.Settings;
 using Elmahata.Domain.Shifts;
+using Elmahata.Domain.WebStore;
 using Elmahata.Infrastructure.Persistence;
 using Elmahata.UnitTests.Fakes;
 using Microsoft.EntityFrameworkCore;
@@ -28,7 +29,9 @@ public class AppDbContextModelTests
     {
         using var context = CreateContext();
 
-        GetModel(context).GetEntityTypes().Count().ShouldBe(146);
+        var model = GetModel(context);
+        model.GetEntityTypes().Count().ShouldBe(147);
+        model.FindEntityType(typeof(WebCatalogImageVariant))!.GetQueryFilter().ShouldNotBeNull();
     }
 
     [Fact]
@@ -69,7 +72,11 @@ public class AppDbContextModelTests
             .Order()
             .ToArray();
 
-        cascading.ShouldBe(new[] { "BarcodeLabelSettings", "ReceiptSettings", "RolePermission" });
+        cascading.ShouldBe(new[] { "BarcodeLabelSettings", "ReceiptSettings", "RolePermission", "WebCatalogImageVariant" });
+
+        var variants = foreignKeys.Single(key => key.DeclaringEntityType.ClrType == typeof(WebCatalogImageVariant));
+        variants.PrincipalEntityType.ClrType.ShouldBe(typeof(WebCatalogImageContent));
+        variants.DeleteBehavior.ShouldBe(DeleteBehavior.Cascade);
 
         foreignKeys
             .Where(key => key.DeleteBehavior != DeleteBehavior.Cascade)

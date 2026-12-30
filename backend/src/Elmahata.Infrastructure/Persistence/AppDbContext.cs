@@ -74,6 +74,7 @@ public sealed class AppDbContext : DbContext, IAppDbContext
     public DbSet<WebMedia> WebMedia => Set<WebMedia>();
     public DbSet<WebProductImage> WebProductImages => Set<WebProductImage>();
     public DbSet<WebCatalogImageContent> WebCatalogImageContents => Set<WebCatalogImageContent>();
+    public DbSet<WebCatalogImageVariant> WebCatalogImageVariants => Set<WebCatalogImageVariant>();
     public DbSet<WebPaymentProofContent> WebPaymentProofContents => Set<WebPaymentProofContent>();
 
     public DbSet<ServiceCompany> ServiceProviders => Set<ServiceCompany>();
@@ -369,6 +370,8 @@ public sealed class AppDbContext : DbContext, IAppDbContext
             row => HasAllBranchAccess || (CurrentBranchId != null && row.BranchId == CurrentBranchId));
         modelBuilder.Entity<WebCatalogImageContent>().HasQueryFilter(
             row => HasAllBranchAccess || (CurrentBranchId != null && row.Media.BranchId == CurrentBranchId));
+        modelBuilder.Entity<WebCatalogImageVariant>().HasQueryFilter(
+            row => HasAllBranchAccess || (CurrentBranchId != null && row.Original.Media.BranchId == CurrentBranchId));
         modelBuilder.Entity<WebPaymentProofContent>().HasQueryFilter(
             row => HasAllBranchAccess || (CurrentBranchId != null && row.Media.BranchId == CurrentBranchId));
     }

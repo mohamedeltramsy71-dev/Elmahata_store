@@ -6284,6 +6284,36 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                     b.ToTable("WebCatalogImageContents");
                 });
 
+            modelBuilder.Entity("Elmahata.Domain.WebStore.WebCatalogImageVariant", b =>
+                {
+                    b.Property<long>("MediaId")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("Width")
+                        .HasColumnType("int");
+
+                    b.Property<byte[]>("Bytes")
+                        .IsRequired()
+                        .HasColumnType("varbinary(max)");
+
+                    b.Property<int>("Height")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("ObjectKey")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("MediaId", "Width");
+
+                    b.ToTable("WebCatalogImageVariants", t =>
+                        {
+                            t.HasCheckConstraint("CK_WebCatalogImageVariants_Bytes", "DATALENGTH([Bytes]) BETWEEN 1 AND 5242880");
+
+                            t.HasCheckConstraint("CK_WebCatalogImageVariants_Height", "[Height] BETWEEN 1 AND 4096");
+
+                            t.HasCheckConstraint("CK_WebCatalogImageVariants_Width", "[Width] IN (320, 640, 1280)");
+                        });
+                });
+
             modelBuilder.Entity("Elmahata.Domain.WebStore.WebCategory", b =>
                 {
                     b.Property<long>("Id")
@@ -10298,6 +10328,17 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
                     b.Navigation("Media");
                 });
 
+            modelBuilder.Entity("Elmahata.Domain.WebStore.WebCatalogImageVariant", b =>
+                {
+                    b.HasOne("Elmahata.Domain.WebStore.WebCatalogImageContent", "Original")
+                        .WithMany("Variants")
+                        .HasForeignKey("MediaId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Original");
+                });
+
             modelBuilder.Entity("Elmahata.Domain.WebStore.WebCategory", b =>
                 {
                     b.HasOne("Elmahata.Domain.Branches.Branch", null)
@@ -11061,6 +11102,11 @@ namespace Elmahata.Infrastructure.Persistence.Migrations
             modelBuilder.Entity("Elmahata.Domain.WebStore.WebCart", b =>
                 {
                     b.Navigation("Items");
+                });
+
+            modelBuilder.Entity("Elmahata.Domain.WebStore.WebCatalogImageContent", b =>
+                {
+                    b.Navigation("Variants");
                 });
 
             modelBuilder.Entity("Elmahata.Domain.WebStore.WebCorrection", b =>
