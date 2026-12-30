@@ -5,7 +5,6 @@ namespace Elmahata.API.Health;
 
 internal static class HealthRegistration
 {
-    private const string HealthPath = "/health";
     private const string DatabaseCheck = "database";
 
     // Shorter than the connection timeout, so a monitor gets its answer in time.
@@ -22,14 +21,23 @@ internal static class HealthRegistration
     // Anyone may call it, so it says only whether things work. The reason of a failure is logged.
     public static IEndpointRouteBuilder MapApiHealth(this IEndpointRouteBuilder endpoints)
     {
-        endpoints.MapHealthChecks(HealthPath, new HealthCheckOptions { ResponseWriter = WriteAsync })
-            .AllowAnonymous();
+        var readiness = new HealthCheckOptions { ResponseWriter = WriteReadinessAsync };
+        endpoints.MapHealthChecks("/health", readiness).AllowAnonymous();
+        endpoints.MapHealthChecks("/health/ready", readiness).AllowAnonymous();
+        endpoints.MapHealthChecks("/health/live", new HealthCheckOptions
+        {
+            Predicate = _ => false,
+            ResponseWriter = WriteLivenessAsync,
+        }).AllowAnonymous();
 
         return endpoints;
     }
 
-    private static Task WriteAsync(HttpContext context, HealthReport report) =>
+    private static Task WriteReadinessAsync(HttpContext context, HealthReport report) =>
         context.Response.WriteAsJsonAsync(
             new HealthResponse(report.Status.ToString(), report.Entries[DatabaseCheck].Status.ToString()),
             context.RequestAborted);
+
+    private static Task WriteLivenessAsync(HttpContext context, HealthReport report) =>
+        context.Response.WriteAsJsonAsync(new { Status = report.Status.ToString() }, context.RequestAborted);
 }
