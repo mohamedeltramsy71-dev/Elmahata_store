@@ -19,7 +19,12 @@ public sealed class StoreImagesController(WebCatalogScope scope, WebProductImage
     }
 
     [HttpGet("~/api/v1/store/images/{id:long}")]
-    public async Task<IActionResult> Get(long id, CancellationToken token)
+    public Task<IActionResult> Get(long id, CancellationToken token) => ReadAsync(id, null, token);
+
+    [HttpGet("~/api/v1/store/images/{id:long}/variants/{width:int}")]
+    public Task<IActionResult> GetVariant(long id, int width, CancellationToken token) => ReadAsync(id, width, token);
+
+    private async Task<IActionResult> ReadAsync(long id, int? width, CancellationToken token)
     {
         var branch = await scope.PublicAsync(token);
         if (branch.IsFailure)
@@ -30,7 +35,7 @@ public sealed class StoreImagesController(WebCatalogScope scope, WebProductImage
         var headers = Request.GetTypedHeaders();
         if (headers.IfNoneMatch.Count > 0 && headers.IfMatch.Count == 0)
         {
-            var version = await images.PublicVersionAsync(branch.Value, id, token);
+            var version = await images.PublicVersionAsync(branch.Value, id, token, width);
             if (version.IsFailure) return version.Error.ToResponse();
             var tag = CatalogTag(version.Value);
             if (headers.IfNoneMatch.Any(candidate => candidate.Equals(EntityTagHeaderValue.Any) ||
@@ -42,7 +47,7 @@ public sealed class StoreImagesController(WebCatalogScope scope, WebProductImage
             }
         }
 
-        var result = await images.ReadAsync(branch.Value, id, publicOnly: true, token);
+        var result = await images.ReadAsync(branch.Value, id, publicOnly: true, token, width);
         if (result.IsFailure) return result.Error.ToResponse();
         Response.Headers.CacheControl = "public, no-cache";
         return new FileContentResult(result.Value.Bytes, result.Value.ContentType)

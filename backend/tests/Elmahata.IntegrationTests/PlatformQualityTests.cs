@@ -57,6 +57,7 @@ public partial class PlatformQualityTests : AccessTest
         "GET api/v1/store/suggestions",
         "GET api/v1/store/products/{listingid:long}/images",
         "GET api/v1/store/images/{id:long}",
+        "GET api/v1/store/images/{id:long}/variants/{width:int}",
         "GET api/v1/store/cart",
         "POST api/v1/store/checkout/quote",
         "POST api/v1/store/orders",

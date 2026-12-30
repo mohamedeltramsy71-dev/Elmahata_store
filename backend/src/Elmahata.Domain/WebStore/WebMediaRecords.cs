@@ -26,6 +26,17 @@ public sealed class WebCatalogImageContent
     public long MediaId { get; set; }
     public WebMedia Media { get; set; } = null!;
     public byte[] Bytes { get; set; } = [];
+    public ICollection<WebCatalogImageVariant> Variants { get; set; } = [];
+}
+
+public sealed class WebCatalogImageVariant
+{
+    public long MediaId { get; set; }
+    public WebCatalogImageContent Original { get; set; } = null!;
+    public int Width { get; set; }
+    public int Height { get; set; }
+    public Guid ObjectKey { get; set; }
+    public byte[] Bytes { get; set; } = [];
 }
 
 public sealed class WebPaymentProofContent
