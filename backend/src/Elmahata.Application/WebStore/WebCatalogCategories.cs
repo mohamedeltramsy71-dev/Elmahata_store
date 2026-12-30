@@ -55,6 +55,7 @@ public sealed class WebCatalogCategories(IAppDbContext db)
             db.WebCategories.Add(category);
         }
 
+        await MarkStoreVersionChangedAsync(branch, token);
         await db.SaveChangesAsync(token);
         await transaction.CommitAsync(token);
         return Result<WebCategoryDetails>.Success(new(category.Id, category.ParentId, category.Name,
@@ -84,9 +85,20 @@ public sealed class WebCatalogCategories(IAppDbContext db)
         }
 
         category.IsActive = active;
+        await MarkStoreVersionChangedAsync(branch, token);
         await db.SaveChangesAsync(token);
         await transaction.CommitAsync(token);
         return Result.Success();
+    }
+
+    private async Task MarkStoreVersionChangedAsync(int branch, CancellationToken token)
+    {
+        var settings = await db.WebStoreSettings.SingleOrDefaultAsync(row => row.BranchId == branch, token);
+        if (settings is not null)
+        {
+            // Advancing the settings rowversion in this transaction invalidates every API instance.
+            db.Entry(settings).Property(row => row.HoldMinutes).IsModified = true;
+        }
     }
 
     private static Error NotFound() => Error.NotFound("قسم المتجر غير موجود.", "web_category_not_found");

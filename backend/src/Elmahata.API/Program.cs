@@ -103,6 +103,7 @@ builder.Services.AddScoped<WebReportReader>();
 builder.Services.AddScoped<WebStaffDirectory>();
 builder.Services.AddScoped<WebCatalogScope>();
 builder.Services.AddScoped<WebCatalogCategories>();
+builder.Services.AddSingleton<Elmahata.API.Common.StoreCategoryCache>();
 builder.Services.AddScoped<WebCatalogListings>();
 builder.Services.AddScoped<WebCatalogDiscovery>();
 builder.Services.AddScoped<WebCarts>();

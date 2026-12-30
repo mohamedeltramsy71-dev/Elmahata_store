@@ -8,14 +8,16 @@ namespace Elmahata.API.Controllers;
 
 [AllowAnonymous]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
-public sealed class StoreCatalogController(WebCatalogScope scope, WebCatalogCategories categories, WebCatalogDiscovery discovery)
+public sealed class StoreCatalogController(WebCatalogScope scope, WebCatalogCategories categories, WebCatalogDiscovery discovery,
+    StoreCategoryCache categoryCache)
     : ApiControllerBase
 {
     [HttpGet("~/api/v1/store/categories")]
     public async Task<ActionResult<IReadOnlyList<WebCategoryDetails>>> Categories(CancellationToken token)
     {
-        var branch = await scope.PublicAsync(token);
-        return branch.IsSuccess ? Ok(await categories.ListAsync(branch.Value, publicOnly: true, token)) : branch.Error.ToResponse();
+        var version = await scope.PublicCategoryVersionAsync(token);
+        if (version.IsFailure) return version.Error.ToResponse();
+        return Ok(await categoryCache.GetAsync(version.Value, categories, token));
     }
 
     [HttpGet("~/api/v1/store/products")]
