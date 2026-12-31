@@ -168,9 +168,14 @@ public class StockRowLockTests : DatabaseTest
         }
 
         failures.ShouldHaveSingleItem();
-        failures[0].ShouldBeOfType<SqlException>().Number.ShouldBe(1205);
-        first.Scope.ServiceProvider.GetRequiredService<ISaveConflictDetector>()
-            .Detect(failures[0])
+        var sqlException = failures[0].ShouldBeOfType<SqlException>();
+        sqlException.Number.ShouldBe(1205);
+        var detector = first.Scope.ServiceProvider.GetRequiredService<ISaveConflictDetector>();
+        detector.Detect(sqlException).ShouldBe(SaveConflict.LockConflict);
+        detector.Detect(new InvalidOperationException("SQL Server operation failed.", sqlException))
+            .ShouldBe(SaveConflict.LockConflict);
+        var updateException = new DbUpdateException("Saving changes failed.", sqlException);
+        detector.Detect(new InvalidOperationException("SQL Server operation failed.", updateException))
             .ShouldBe(SaveConflict.LockConflict);
     }
 
