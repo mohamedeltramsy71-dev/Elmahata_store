@@ -85,8 +85,8 @@ public sealed class WebOrders(IAppDbContext db, WebCarts carts, WebCheckout chec
 
     private async Task<Result<WebRequestResult>> CreateAsync(WebStoreAccess owner, Guid quoteId, string key, CancellationToken token)
     {
-        var prior = await Owned(owner).AsNoTracking().SingleOrDefaultAsync(row =>
-            row.SubmitPrincipalKind == owner.PrincipalKind && row.SubmitPrincipalKey == owner.PrincipalKey && row.SubmitKey == key, token);
+        var previousOrders = db.SubmittedWebOrders(owner.BranchId, owner.PrincipalKind, owner.PrincipalKey, key);
+        var prior = await Owned(owner, previousOrders).AsNoTracking().SingleOrDefaultAsync(token);
         if (prior is not null)
         {
             return prior.SubmittedQuoteId == quoteId
@@ -94,7 +94,7 @@ public sealed class WebOrders(IAppDbContext db, WebCarts carts, WebCheckout chec
                 : Result<WebRequestResult>.Failure(Error.Conflict("تغيّر محتوى الطلب للمفتاح نفسه.", "web_request_key_reused"));
         }
 
-        var prepared = await checkout.PrepareAsync(owner, quoteId, token);
+        var prepared = await checkout.PrepareAsync(owner, quoteId, token, forSubmission: true);
         if (prepared.IsFailure)
         {
             return Result<WebRequestResult>.Failure(prepared.Error);
@@ -206,10 +206,10 @@ public sealed class WebOrders(IAppDbContext db, WebCarts carts, WebCheckout chec
         return Result<WebRequestResult>.Success(new(order.Id, 201));
     }
 
-    private IQueryable<WebOrder> Owned(WebStoreAccess owner)
+    private IQueryable<WebOrder> Owned(WebStoreAccess owner, IQueryable<WebOrder>? source = null)
     {
         carts.EnsureAccess(owner);
-        var orders = db.WebOrders.Where(row => row.BranchId == owner.BranchId);
+        var orders = (source ?? db.WebOrders).Where(row => row.BranchId == owner.BranchId);
         return owner.PrincipalKind == WebPrincipalKind.Customer
             ? orders.Where(row => row.AccountId == owner.PrincipalKey && row.GuestSessionId == null)
             : orders.Where(row => row.GuestSessionId == owner.PrincipalKey && row.AccountId == null);

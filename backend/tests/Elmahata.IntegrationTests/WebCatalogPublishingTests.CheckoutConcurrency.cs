@@ -15,8 +15,10 @@ namespace Elmahata.IntegrationTests;
 
 public sealed partial class WebCatalogPublishingTests
 {
-    [Fact]
-    public async Task Independent_guest_orders_can_retry_a_lock_conflict_without_duplicate_reservations()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Independent_guest_orders_reserve_once_and_replay(bool allowLockConflictRetry)
     {
         const string orders = "/api/v1/store/orders";
         await SeedAsync();
@@ -107,7 +109,7 @@ public sealed partial class WebCatalogPublishingTests
 
         async Task<WebOrderDetails> CompleteAsync(HttpClient guest, Guid quote, HttpResponseMessage response)
         {
-            if (response.StatusCode == HttpStatusCode.Conflict)
+            if (allowLockConflictRetry && response.StatusCode == HttpStatusCode.Conflict)
             {
                 using var body = await response.Content.ReadFromJsonAsync<JsonDocument>(Token);
                 body.ShouldNotBeNull().RootElement.GetProperty("code").GetString().ShouldBe(ErrorCodes.LockConflict);

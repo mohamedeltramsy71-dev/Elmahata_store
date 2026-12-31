@@ -301,6 +301,17 @@ public sealed class AppDbContext : DbContext, IAppDbContext
         };
     }
 
+    public IQueryable<WebOrder> SubmittedWebOrders(int branchId, WebPrincipalKind principalKind, long principalKey, string submitKey)
+    {
+        // WebRequestReplay has already claimed this exact request key. Avoid retaining a
+        // range lock on a missing order while checkout waits for the stock lock.
+        return WebOrders.FromSqlInterpolated($"""
+            SELECT * FROM [dbo].[WebOrders] WITH (REPEATABLEREAD)
+            WHERE [BranchId] = {branchId} AND [SubmitPrincipalKind] = {(int)principalKind}
+                AND [SubmitPrincipalKey] = {principalKey} AND [SubmitKey] = {submitKey}
+            """);
+    }
+
     public IQueryable<Customer> CustomersForCreation(string normalizedPhone)
     {
         if (Database.CurrentTransaction?.GetDbTransaction().IsolationLevel != System.Data.IsolationLevel.Serializable)
