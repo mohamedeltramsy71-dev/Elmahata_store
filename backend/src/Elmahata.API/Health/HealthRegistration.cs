@@ -23,12 +23,12 @@ internal static class HealthRegistration
     {
         var readiness = new HealthCheckOptions { ResponseWriter = WriteReadinessAsync };
         endpoints.MapHealthChecks("/health", readiness).AllowAnonymous();
-        endpoints.MapHealthChecks("/health/ready", readiness).AllowAnonymous();
+        endpoints.MapHealthChecks("/health/ready", readiness).WithMetadata(new HealthProbeEndpoint()).AllowAnonymous();
         endpoints.MapHealthChecks("/health/live", new HealthCheckOptions
         {
             Predicate = _ => false,
             ResponseWriter = WriteLivenessAsync,
-        }).AllowAnonymous();
+        }).WithMetadata(new HealthProbeEndpoint()).AllowAnonymous();
 
         return endpoints;
     }
@@ -41,3 +41,5 @@ internal static class HealthRegistration
     private static Task WriteLivenessAsync(HttpContext context, HealthReport report) =>
         context.Response.WriteAsJsonAsync(new { Status = report.Status.ToString() }, context.RequestAborted);
 }
+
+internal sealed class HealthProbeEndpoint { }
