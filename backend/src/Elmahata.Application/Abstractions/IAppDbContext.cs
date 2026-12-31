@@ -228,6 +228,8 @@ public interface IAppDbContext
     DbSet<SupplierPayment> SupplierPayments { get; }
 
     DbSet<Customer> Customers { get; }
+    Task<bool> TryLockCustomerPhoneForCreationAsync(string normalizedPhone, CancellationToken cancellationToken);
+    IQueryable<Customer> CustomersForCreation(string normalizedPhone);
 
     DbSet<CustomerBranchBalance> CustomerBranchBalances { get; }
 

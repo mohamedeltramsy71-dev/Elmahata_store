@@ -43,6 +43,12 @@ public sealed class CustomerService
             return Result<CustomerCreation>.Failure(InvalidPhone);
         }
 
+        if (!await _context.TryLockCustomerPhoneForCreationAsync(phone, cancellationToken))
+        {
+            return Result<CustomerCreation>.Failure(Error.Conflict(
+                "تعذر إتمام العملية بسبب تعارض مؤقت. حاول مرة أخرى.", ErrorCodes.LockConflict));
+        }
+
         var existing = await ByPhoneAsync(phone, cancellationToken);
         if (existing is not null)
         {
@@ -189,7 +195,7 @@ public sealed class CustomerService
             invoice.CustomerId == id && (branchId == null || invoice.BranchId == branchId));
 
     private Task<CustomerItem?> ByPhoneAsync(string phone, CancellationToken cancellationToken) =>
-        _context.Customers.AsNoTracking().Where(customer => customer.NormalizedPhone == phone)
+        _context.CustomersForCreation(phone).AsNoTracking()
             .Select(ToItem).SingleOrDefaultAsync(cancellationToken);
 
     private static Result<CustomerCreation> Existing(CustomerItem customer) => customer.IsActive
