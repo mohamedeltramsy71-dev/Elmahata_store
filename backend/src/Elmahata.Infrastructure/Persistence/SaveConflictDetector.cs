@@ -17,6 +17,11 @@ internal sealed class SaveConflictDetector : ISaveConflictDetector
         DbUpdateConcurrencyException => SaveConflict.Concurrency,
         SqlException { Number: Deadlock or LockTimeout }
             or DbUpdateException { InnerException: SqlException { Number: Deadlock or LockTimeout } }
+            or InvalidOperationException
+            {
+                InnerException: SqlException { Number: Deadlock or LockTimeout }
+                    or DbUpdateException { InnerException: SqlException { Number: Deadlock or LockTimeout } },
+            }
             => SaveConflict.LockConflict,
         DbUpdateException
         {
