@@ -38,6 +38,7 @@ public interface IAppDbContext
     DbSet<WebCart> WebCarts { get; }
     DbSet<WebCheckoutQuote> WebCheckoutQuotes { get; }
     DbSet<WebOrder> WebOrders { get; }
+    IQueryable<WebOrder> SubmittedWebOrders(int branchId, WebPrincipalKind principalKind, long principalKey, string submitKey);
     DbSet<WebReview> WebReviews { get; }
     DbSet<WebPage> WebPages { get; }
     DbSet<WebVideo> WebVideos { get; }

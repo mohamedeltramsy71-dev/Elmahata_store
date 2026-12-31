@@ -2,6 +2,7 @@ using System.Text.Json;
 using Elmahata.Application.Abstractions;
 using Elmahata.Application.Common;
 using Elmahata.Application.Promotions;
+using Elmahata.Application.Stock;
 using Elmahata.Domain.Customers;
 using Elmahata.Domain.Promotions;
 using Elmahata.Domain.WebStore;
@@ -10,7 +11,7 @@ using Microsoft.EntityFrameworkCore;
 namespace Elmahata.Application.WebStore;
 
 public sealed class WebCheckout(IAppDbContext db, IClock clock, WebCarts carts, WebStoreConfiguration store,
-    WebCartPricing pricing, PromotionQuoteService promotions, WebCatalogListings catalog)
+    WebCartPricing pricing, PromotionQuoteService promotions, WebCatalogListings catalog, IStockRowLock stockLocks)
 {
     private static readonly Error Changed = Error.Conflict("السلة أو السعر أو التوصيل اتغير. اطلب معاينة جديدة.", "web_quote_changed");
     private static readonly Error Missing = Error.NotFound("معاينة الطلب غير متاحة.", "web_quote_not_found");
@@ -68,7 +69,8 @@ public sealed class WebCheckout(IAppDbContext db, IClock clock, WebCarts carts, 
         return Result<WebCheckoutDetails>.Success(result.Value.Details);
     }
 
-    internal async Task<Result<PreparedQuote>> PrepareAsync(WebStoreAccess owner, Guid id, CancellationToken token)
+    internal async Task<Result<PreparedQuote>> PrepareAsync(WebStoreAccess owner, Guid id, CancellationToken token,
+        bool forSubmission = false)
     {
         carts.EnsureAccess(owner);
         var quote = await db.WebCheckoutQuotes.AsNoTracking()
@@ -104,7 +106,7 @@ public sealed class WebCheckout(IAppDbContext db, IClock clock, WebCarts carts, 
         }
 
         var rebuilt = await BuildAsync(owner, quote.CartVersion, snapshot.Address, quote.ExtraListingVariantId,
-            code, id, quote.ExpiresAtUtc, token);
+            code, id, quote.ExpiresAtUtc, token, forSubmission);
         if (rebuilt.IsFailure || rebuilt.Value.CartId != quote.CartId ||
             rebuilt.Value.Details.Fingerprint != snapshot.Fingerprint ||
             rebuilt.Value.Details.Shipping.RateId != snapshot.Shipping.RateId ||
@@ -139,7 +141,7 @@ public sealed class WebCheckout(IAppDbContext db, IClock clock, WebCarts carts, 
     }
 
     private async Task<Result<BuiltQuote>> BuildAsync(WebStoreAccess owner, byte[] version, WebCheckoutAddress address,
-        long? extra, string? code, Guid id, DateTime expires, CancellationToken token)
+        long? extra, string? code, Guid id, DateTime expires, CancellationToken token, bool forSubmission = false)
     {
         var account = Account(owner);
         if (account is null && !string.IsNullOrWhiteSpace(code))
@@ -154,14 +156,25 @@ public sealed class WebCheckout(IAppDbContext db, IClock clock, WebCarts carts, 
             return Result<BuiltQuote>.Failure(Changed);
         }
 
-        var options = await carts.OptionsAsync(owner.BranchId, goods.Select(row => row.ListingVariantId).ToArray(), token);
-        if (options.Count != goods.Length)
+        var listingIds = goods.Select(row => row.ListingVariantId).ToArray();
+        var requiredIds = forSubmission && extra is long selected
+            ? listingIds.Append(selected).Distinct().ToArray()
+            : listingIds;
+        var options = await carts.OptionsAsync(owner.BranchId, requiredIds, token);
+        if (options.Count != requiredIds.Length)
         {
             return Result<BuiltQuote>.Failure(Changed);
         }
 
         var requested = goods.Select(row => new BasketGoodsInput(options[row.ListingVariantId].VariantId, row.Quantity)).ToArray();
         var quantities = requested.GroupBy(row => row.VariantId).ToDictionary(group => group.Key, group => group.Sum(row => row.Quantity));
+        if (forSubmission)
+        {
+            // Take update locks before the serializable availability read can take shared locks.
+            await stockLocks.LockAsync(options.Values.Select(option =>
+                StockLockTarget.Goods(option.VariantId, owner.BranchId)), token);
+        }
+
         var available = await carts.AvailableAsync(owner.BranchId, options.Values, token);
         if (quantities.Any(row => available.GetValueOrDefault(row.Key) < row.Value))
         {
@@ -188,7 +201,10 @@ public sealed class WebCheckout(IAppDbContext db, IClock clock, WebCarts carts, 
             return Result<BuiltQuote>.Failure(context.Error);
         }
 
-        var extras = await ExtrasAsync(context.Value, baseQuote.Value, quantities, token);
+        // Submission only needs to validate the selected extra. Other candidates are for previews.
+        IReadOnlyList<Extra> extras = forSubmission && extra is null
+            ? []
+            : await ExtrasAsync(context.Value, baseQuote.Value, quantities, token, forSubmission ? extra : null);
         var selection = extra is long key ? extras.SingleOrDefault(item => item.Option.Id == key) : null;
         if (extra is not null && selection is null)
         {
@@ -216,7 +232,7 @@ public sealed class WebCheckout(IAppDbContext db, IClock clock, WebCarts carts, 
     }
 
     private async Task<IReadOnlyList<Extra>> ExtrasAsync(PromotionContext context, WebCartQuote quote,
-        IReadOnlyDictionary<int, int> quantities, CancellationToken token)
+        IReadOnlyDictionary<int, int> quantities, CancellationToken token, long? selectedListingId)
     {
         var goods = quote.Lines.Select(line => new BasketPriceLine(line.VariantId, line.Quantity, line.Winner.UnitPrice)).ToArray();
         var offers = await promotions.BasketOffersAsync(context, null, token, trustedWebOrder: true);
@@ -230,6 +246,7 @@ public sealed class WebCheckout(IAppDbContext db, IClock clock, WebCarts carts, 
         var listingIds = await (from option in db.WebListingVariants.AsNoTracking()
                                 join listing in catalog.PublishedListings(context.BranchId) on option.ListingId equals listing.Id
                                 where option.BranchId == context.BranchId && option.IsVisible && variants.Contains(option.VariantId)
+                                      && (selectedListingId == null || option.Id == selectedListingId)
                                 select option.Id).ToArrayAsync(token);
         var options = await carts.OptionsAsync(context.BranchId, listingIds, token);
         var available = await carts.AvailableAsync(context.BranchId, options.Values, token);
