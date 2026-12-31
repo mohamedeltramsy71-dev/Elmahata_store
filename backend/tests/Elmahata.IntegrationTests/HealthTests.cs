@@ -49,6 +49,31 @@ public class HealthTests : NetworkTest
             .ShouldBe("""{"status":"Unhealthy","database":"Unhealthy"}""");
     }
 
+    [Fact]
+    public async Task Health_probes_and_application_requests_have_independent_rate_budgets()
+    {
+        const string appInfo = "/api/v1/app/info";
+        using var factory = CreateFactory(("RateLimits:GeneralPerMinute", "2"));
+        using var client = factory.CreateClient();
+
+        await ExpectAsync(appInfo, HttpStatusCode.OK);
+        await ExpectAsync(appInfo, HttpStatusCode.OK);
+        await ExpectAsync(appInfo, HttpStatusCode.TooManyRequests);
+        await ExpectAsync("/health/live", HttpStatusCode.OK);
+        await ExpectAsync("/health/ready", HttpStatusCode.OK);
+        await ExpectAsync("/health/ready", HttpStatusCode.TooManyRequests);
+
+        async Task ExpectAsync(string path, HttpStatusCode expected)
+        {
+            using var response = await SendAsync(client, HttpMethod.Get, path);
+            response.StatusCode.ShouldBe(expected);
+            if (expected == HttpStatusCode.TooManyRequests)
+            {
+                response.Headers.RetryAfter.ShouldNotBeNull();
+            }
+        }
+    }
+
     // The same server as the other tests, with a database that was never created.
     private string MissingDatabase()
     {

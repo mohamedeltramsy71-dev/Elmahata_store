@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Threading.RateLimiting;
 using Elmahata.API.Errors;
+using Elmahata.API.Health;
 using Elmahata.Application.Common;
 using Microsoft.AspNetCore.Cors.Infrastructure;
 using Microsoft.AspNetCore.HttpOverrides;
@@ -102,7 +103,8 @@ internal static class NetworkProtectionRegistration
         services.AddRateLimiter(options =>
         {
             options.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(
-                context => PerAddress(context, settings => settings.GeneralPerMinute));
+                context => PerAddress(context, settings => settings.GeneralPerMinute,
+                    isHealthProbe: context.GetEndpoint()?.Metadata.GetMetadata<HealthProbeEndpoint>() is not null));
             options.AddPolicy(
                 RateLimitPolicies.Login,
                 context => PerAddress(context, settings => settings.LoginPerMinute));
@@ -116,15 +118,22 @@ internal static class NetworkProtectionRegistration
 
     private static RateLimitPartition<string> PerAddress(
         HttpContext context,
-        Func<RateLimitSettings, int> limit)
+        Func<RateLimitSettings, int> limit,
+        bool isHealthProbe = false)
     {
         var settings = context.RequestServices.GetRequiredService<IOptions<RateLimitSettings>>().Value;
 
         var address = context.Connection.RemoteIpAddress;
         if (address is { IsIPv4MappedToIPv6: true }) address = address.MapToIPv4();
 
+        var partition = address?.ToString() ?? string.Empty;
+        if (isHealthProbe)
+        {
+            partition = "health:" + partition;
+        }
+
         return RateLimitPartition.GetFixedWindowLimiter(
-            address?.ToString() ?? string.Empty,
+            partition,
             _ => new FixedWindowRateLimiterOptions
             {
                 PermitLimit = limit(settings),
