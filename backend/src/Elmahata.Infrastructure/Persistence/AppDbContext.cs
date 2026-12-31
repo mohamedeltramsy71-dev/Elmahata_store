@@ -273,6 +273,48 @@ public sealed class AppDbContext : DbContext, IAppDbContext
             : null
         : _currentUser.BranchId;
 
+    public async Task<bool> TryLockCustomerPhoneForCreationAsync(string normalizedPhone, CancellationToken cancellationToken)
+    {
+        if (Database.CurrentTransaction?.GetDbTransaction().IsolationLevel != System.Data.IsolationLevel.Serializable)
+        {
+            return true;
+        }
+
+        // Lock the phone before the first customer read, including when no row exists.
+        var hash = System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(normalizedPhone));
+        var resource = "CustomerCreation:" + Convert.ToHexString(hash);
+        var result = new Microsoft.Data.SqlClient.SqlParameter("lockResult", System.Data.SqlDbType.Int)
+        {
+            Direction = System.Data.ParameterDirection.Output,
+        };
+        await Database.ExecuteSqlInterpolatedAsync($"""
+            EXEC {result} = sys.sp_getapplock @Resource = {resource}, @LockMode = 'Exclusive',
+                @LockOwner = 'Transaction', @LockTimeout = 5000;
+            """, cancellationToken);
+
+        cancellationToken.ThrowIfCancellationRequested();
+        return result.Value switch
+        {
+            0 or 1 => true,
+            -1 or -3 => false,
+            var code => throw new InvalidOperationException($"Could not acquire the customer creation lock (code {code})."),
+        };
+    }
+
+    public IQueryable<Customer> CustomersForCreation(string normalizedPhone)
+    {
+        if (Database.CurrentTransaction?.GetDbTransaction().IsolationLevel != System.Data.IsolationLevel.Serializable)
+        {
+            return Customers.Where(customer => customer.NormalizedPhone == normalizedPhone);
+        }
+
+        // Keep existing rows stable, and let the unique index arbitrate inserts for absent keys.
+        return Customers.FromSqlInterpolated($"""
+            SELECT * FROM [dbo].[Customers] WITH (REPEATABLEREAD, INDEX([IX_Customers_NormalizedPhone]), FORCESEEK)
+            WHERE [NormalizedPhone] = {normalizedPhone}
+            """);
+    }
+
     public Task<IDbContextTransaction> BeginConsistentReadAsync(CancellationToken cancellationToken) =>
         Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
 
