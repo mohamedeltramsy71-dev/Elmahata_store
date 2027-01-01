@@ -44,7 +44,7 @@ internal static class DataProtectionRegistration
         X509Certificate2 certificate;
         try
         {
-            certificate = new X509Certificate2(certificatePath, password, X509KeyStorageFlags.EphemeralKeySet);
+            certificate = LoadCertificate(certificatePath, password);
         }
         catch (CryptographicException)
         {
@@ -69,6 +69,22 @@ internal static class DataProtectionRegistration
             throw;
         }
     }
+
+    private static X509Certificate2 LoadCertificate(string path, string password)
+    {
+        try
+        {
+            return new X509Certificate2(path, password, X509KeyStorageFlags.EphemeralKeySet);
+        }
+        catch (CryptographicException exception) when (OperatingSystem.IsWindows() &&
+            exception.HResult == unchecked((int)0x80070002))
+        {
+            // Some IIS application pools can import the PFX only with the machine key context.
+            return new X509Certificate2(path, password,
+                X509KeyStorageFlags.MachineKeySet | X509KeyStorageFlags.EphemeralKeySet);
+        }
+    }
+
 
     private sealed class CertificateBackedProvider(IDataProtectionProvider provider, X509Certificate2 certificate)
         : IDataProtectionProvider, IDisposable
